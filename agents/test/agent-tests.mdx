@@ -573,7 +573,7 @@ A batch runs all tests attached to an agent, or a chosen subset, with Simulation
 </Tab>
 <Tab title="API" icon="code">
 
-- **Start a batch.** Call [Run Tests](/api-reference/endpoint/agent/run-tests) with `{"all": true}` to run every test attached to the agent, `test_ids` to run specific tests, or `folder_id` to run the attached tests of one folder. Send one scope per request, as combining two scopes, setting `all` to `false`, or passing an empty `test_ids` array is rejected with `422`. A request without a scope (no body or `{}`) still runs every attached test and is deprecated, use `{"all": true}` instead. Pass `repeat_count` to override each test's repeat count for that batch.
+- **Start a batch.** Call [Run Tests](/api-reference/endpoint/agent/run-tests) with `{"all": true}` to run every test attached to the agent, `test_ids` to run specific tests, or `folder_id` to run the attached tests of one folder. Send one scope per request, as combining two scopes, setting `all` to `false`, or passing an empty `test_ids` array is rejected with `422`. A request without a scope (no body or `{}`) still runs every attached test and is deprecated, use `{"all": true}` instead. Pass `repeat_count` to override each test's repeat count for that batch. Pass an optional `name` to tell runs apart in [Run history](#run-history), for example the pull request a CI run belongs to.
 - **Poll with counts only.** Poll [Get Test Batch](/api-reference/endpoint/agent/get-test-batch) with `include_runs=false` until `completed` is `true`. That returns the batch counts with an empty `runs` array instead of every run's full payload. Omit `include_runs` to include every run in full.
 
 | Field              | What it counts                                                                                  |
@@ -633,6 +633,7 @@ Every batch run for an agent is recorded in its history, whether started from th
 
 - Switch to **Run history** on the agent's **Tests** page to list every batch from the console and the API, newest first.
 - Open a run to inspect each test's result from that run, which stays readable even if the test is later edited or deleted.
+- Open a run and click the pencil next to its title to name it, rename it, or clear the name at any time. Runs started from the console, including **Rerun failed**, begin unnamed.
 - While an opened run is still in progress and has a **Queued** test, **Cancel run** cancels it.
 - On a finished run with non-passing tests, **Rerun failed** starts a new run of those still attached to the agent (with their current definitions and repeat counts) and opens it.
 
@@ -640,6 +641,7 @@ Every batch run for an agent is recorded in its history, whether started from th
 <Tab title="API" icon="code">
 
 - **List and fetch batches.** [List Test Batches](/api-reference/endpoint/agent/list-test-batches) returns an agent's batches with their status counts, newest first, ordered by each batch's newest run. Each batch carries `trigger_source` (`console` or `api`), `created_at` (when its first run was created), `finished_at` (when its last run finished), and `cancelled_at`. Call [Get Test Batch](/api-reference/endpoint/agent/get-test-batch) to inspect a single batch and its runs.
+- **Name or rename a batch.** Every batch carries `name`, `null` when it has none. Call [Update Test Batch](/api-reference/endpoint/agent/update-test-batch) with `{"name": "..."}` to set or change it at any time, or `{"name": null}` to clear it. Names are 1 to 120 characters after trimming whitespace and need not be unique.
 - **List runs by status.** To see which runs in a batch did not pass, call [List Test Runs](/api-reference/endpoint/agent/list-test-runs) with `batch_id` and `status=failed`, `status=error`, or `status=cancelled`. `status` accepts one value per request, and `status=error` returns error runs only without cancelled runs. Call [Get Test Run](/api-reference/endpoint/agent/get-test-run) for an individual run's full transcript, verdicts, and tool calls.
 
 </Tab>
@@ -685,13 +687,15 @@ jobs:
         env:
           FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
           AGENT_ID: ${{ vars.AGENT_ID }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           api=https://api.fish.audio/v1/agent
           auth="Authorization: Bearer $FISH_API_KEY"
 
+          body=$(jq -n --arg name "PR #$PR_NUMBER" '{all: true, name: $name}')
           batch=$(curl -sf -X POST "$api/agents/$AGENT_ID/tests/run" \
-            -H "$auth" -H "Content-Type: application/json" -d '{"all": true}' | jq -r .batch_id)
+            -H "$auth" -H "Content-Type: application/json" -d "$body" | jq -r .batch_id)
 
           while true; do
             result=$(curl -sf "$api/agents/$AGENT_ID/test-batches/$batch?include_runs=false" -H "$auth")
@@ -704,7 +708,7 @@ jobs:
           jq -e '.failed == 0 and .errors == 0' <<<"$result" > /dev/null
 ```
 
-- **Run one folder.** Replace `-d '{"all": true}'` with `-d '{"folder_id": "<folder-id>"}'` to run only the attached tests in that folder.
+- **Run one folder.** Replace `{all: true, name: $name}` with `{folder_id: "<folder-id>", name: $name}` to run only the attached tests in that folder.
 - **Gate on pass rate.** Simulation tests take minutes, so give the job a timeout that covers your longest scenarios. To tolerate occasional failures in repeated Simulation tests, gate on `pass_rate` together with `cancelled`, for example `jq -e '.pass_rate >= 0.8 and .cancelled == 0'`. Cancelled runs are left out of `pass_rate`, so checking `.cancelled == 0` prevents a mostly cancelled batch from passing.
 - **Cancellations and failures.** If someone cancels the batch from the console while the pipeline waits, the default gate fails because `errors` includes cancelled runs, and the logged `cancelled` count separates cancellations from errors. To inspect the runs that did not pass, list them by status as described under [Run history](#run-history).
 
