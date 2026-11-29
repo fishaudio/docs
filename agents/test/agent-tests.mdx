@@ -576,20 +576,20 @@ A batch runs all tests attached to an agent, or a chosen subset, with Simulation
 - **Start a batch.** Call [Run Tests](/api-reference/endpoint/agent/run-tests) with `{"all": true}` to run every test attached to the agent, `test_ids` to run specific tests, or `folder_id` to run the attached tests of one folder. Send one scope per request, as combining two scopes, setting `all` to `false`, or passing an empty `test_ids` array is rejected with `422`. A request without a scope (no body or `{}`) still runs every attached test and is deprecated, use `{"all": true}` instead. Pass `repeat_count` to override each test's repeat count for that batch. Pass an optional `name` to tell runs apart in [Run history](#run-history), for example the pull request a CI run belongs to.
 - **Poll with counts only.** Poll [Get Test Batch](/api-reference/endpoint/agent/get-test-batch) with `include_runs=false` until `completed` is `true`. That returns the batch counts with an empty `runs` array instead of every run's full payload. Omit `include_runs` to include every run in full.
 
-| Field              | What it counts                                                                                  |
-| ------------------ | ----------------------------------------------------------------------------------------------- |
-| `run_count`        | Every run in the batch, one per test and repeat (`queued + running + passed + failed + errors`) |
-| `queued`           | Runs that have not started                                                                      |
-| `running`          | Runs in progress                                                                                |
-| `passed`, `failed` | Runs that finished with a verdict                                                               |
-| `errors`           | Runs that finished without a verdict, combining `error` and `cancelled`                         |
-| `cancelled`        | Runs in status `cancelled`, which `errors` counts too                                           |
+| Field              | What it counts                                                                                              |
+| ------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `run_count`        | Every run in the batch, one per test and repeat (`queued + running + passed + failed + errors + cancelled`) |
+| `queued`           | Runs that have not started                                                                                  |
+| `running`          | Runs in progress                                                                                            |
+| `passed`, `failed` | Runs that finished with a verdict                                                                           |
+| `errors`           | Runs in status `error`                                                                                      |
+| `cancelled`        | Runs in status `cancelled`, counted separately from `errors`                                                |
 
 - **Gate on the counts**
-  - Finished runs equal `run_count - queued - running`, and runs that ended in an error equal `errors - cancelled`.
-  - To require every run to pass, gate on `failed == 0` and `errors == 0`. Because `errors` includes cancelled runs, a cancelled batch fails this gate too.
+  - Finished runs equal `run_count - queued - running`.
+  - To require every run to pass, check `passed == run_count` once `completed` is `true`, which also holds if new statuses are added later. Checking `failed == 0` and `errors == 0` alone passes a cancelled batch, because cancelled runs are in neither count.
   - When gating on `pass_rate` (`passed / (passed + failed)`), require `cancelled == 0` as well. Runs without a verdict are excluded from `pass_rate`, so a mostly cancelled batch could otherwise still meet a pass rate threshold.
-  - Decide in your pipeline whether `error` runs (`errors - cancelled`) should fail the build or trigger a retry.
+  - Decide in your pipeline whether `errors` should fail the build or trigger a retry.
 
 </Tab>
 </Tabs>
@@ -672,7 +672,7 @@ Everything on this page is also available over the REST API with an [API key](/d
 
 Runs always use the agent's current draft. A pipeline that changes the agent should update the draft first ([Configure through the API](/agents/build/configuration#configure-through-the-api)), run the tests, and publish only when they pass.
 
-This GitHub Actions workflow runs every test attached to an agent, logs progress while polling, and fails the build if any run fails, errors, or is cancelled.
+This GitHub Actions workflow runs every test attached to an agent, logs progress while polling, and fails the build unless every run passes.
 
 ```yaml .github/workflows/agent-tests.yml
 name: Agent tests
@@ -704,13 +704,13 @@ jobs:
             sleep 15
           done
 
-          jq '{passed, failed, errors, cancelled, pass_rate}' <<<"$result"
-          jq -e '.failed == 0 and .errors == 0' <<<"$result" > /dev/null
+          jq '{run_count, passed, failed, errors, cancelled, pass_rate}' <<<"$result"
+          jq -e '.passed == .run_count' <<<"$result" > /dev/null
 ```
 
 - **Run one folder.** Replace `{all: true, name: $name}` with `{folder_id: "<folder-id>", name: $name}` to run only the attached tests in that folder.
 - **Gate on pass rate.** Simulation tests take minutes, so give the job a timeout that covers your longest scenarios. To tolerate occasional failures in repeated Simulation tests, gate on `pass_rate` together with `cancelled`, for example `jq -e '.pass_rate >= 0.8 and .cancelled == 0'`. Cancelled runs are left out of `pass_rate`, so checking `.cancelled == 0` prevents a mostly cancelled batch from passing.
-- **Cancellations and failures.** If someone cancels the batch from the console while the pipeline waits, the default gate fails because `errors` includes cancelled runs, and the logged `cancelled` count separates cancellations from errors. To inspect the runs that did not pass, list them by status as described under [Run history](#run-history).
+- **Cancellations and failures.** If someone cancels the batch from the console while the pipeline waits, `.passed == .run_count` fails the build, and the logged `cancelled` count shows why. To inspect the runs that did not pass, list them by status as described under [Run history](#run-history).
 
 ## Billing
 
