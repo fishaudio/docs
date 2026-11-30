@@ -615,7 +615,7 @@
     "/v1/agent/sessions": {
       "get": {
         "summary": "List Agent Sessions",
-        "description": "List your team's sessions, newest first. Filter by agent, status,\nconversation status, end reason, caller number, SIP Call-ID, end user ID, call_sid, or creation\ntime. Paginate with `cursor` (recommended; follow `next_cursor` while\n`has_more` is true) or with `page` for offset pagination with a `total`\ncount. The two are mutually exclusive.",
+        "description": "List your team's sessions, newest first. Filter by agent, status,\nconversation status, end reason, rejection reason, caller number, SIP\nCall-ID, end user ID, call_sid, or creation time. Paginate with `cursor`\n(recommended; follow `next_cursor` while `has_more` is true) or with\n`page` for offset pagination with a `total` count. The two are mutually\nexclusive.",
         "security": [
           {
             "BearerAuth": []
@@ -663,7 +663,7 @@
           {
             "in": "query",
             "name": "end_reason",
-            "description": "Comma-separated end reason filter (user_hangup/agent_hangup/escalated/conversation_timeout/heartbeat_timeout/agent_join_timeout/internal_error/llm_endpoint_failure/room_join_timeout/cancelled/dial_failed).",
+            "description": "Comma-separated end reason filter (user_hangup/agent_hangup/escalated/conversation_timeout/heartbeat_timeout/agent_join_timeout/internal_error/llm_endpoint_failure/room_join_timeout/cancelled/dial_failed/call_rejected).",
             "required": false,
             "schema": {
               "anyOf": [
@@ -676,6 +676,25 @@
               ],
               "default": null,
               "title": "End Reason"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "rejection_reason",
+            "description": "Comma-separated rejection reason filter for call_rejected sessions (missing_dynamic_variables/agent_not_published/number_unassigned/number_not_active/out_of_credit/concurrency_limit_exceeded).",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rejection Reason"
             },
             "deprecated": false
           },
@@ -1609,7 +1628,8 @@
                             "llm_endpoint_failure",
                             "room_join_timeout",
                             "cancelled",
-                            "dial_failed"
+                            "dial_failed",
+                            "call_rejected"
                           ],
                           "type": "string"
                         },
@@ -1624,6 +1644,40 @@
                       "description": "How the conversation went, derived from `status` and `end_reason`. Current values: `active` is still going; `resolved` ended normally, which does not mean the caller's problem was solved; `escalated` was transferred to a person; `missed` is a call nobody connected to; `error` is a conversation the platform ended because something failed. New values may be added, so treat an unknown value as a status you do not recognise rather than an error. Filter the list with `conversation_status`, which accepts only the values above.",
                       "title": "Conversation Status",
                       "type": "string"
+                    },
+                    "rejection_reason": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "missing_dynamic_variables",
+                            "agent_not_published",
+                            "number_unassigned",
+                            "number_not_active",
+                            "out_of_credit",
+                            "concurrency_limit_exceeded"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Why an inbound phone call was refused before entering a session (when end_reason is call_rejected). Null on all other sessions.",
+                      "title": "Rejection Reason"
+                    },
+                    "rejection_detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Human-readable detail for rejection_reason when extra context is available, such as missing dynamic variable names or phone number status. Null when no extra context applies. Intended for display, wording is not guaranteed to stay stable.",
+                      "title": "Rejection Detail"
                     },
                     "source": {
                       "enum": [
@@ -25289,7 +25343,8 @@
                   "llm_endpoint_failure",
                   "room_join_timeout",
                   "cancelled",
-                  "dial_failed"
+                  "dial_failed",
+                  "call_rejected"
                 ],
                 "type": "string"
               },
@@ -25304,6 +25359,40 @@
             "description": "How the conversation went, derived from `status` and `end_reason`. Current values: `active` is still going; `resolved` ended normally, which does not mean the caller's problem was solved; `escalated` was transferred to a person; `missed` is a call nobody connected to; `error` is a conversation the platform ended because something failed. New values may be added, so treat an unknown value as a status you do not recognise rather than an error. Filter the list with `conversation_status`, which accepts only the values above.",
             "title": "Conversation Status",
             "type": "string"
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing_dynamic_variables",
+                  "agent_not_published",
+                  "number_unassigned",
+                  "number_not_active",
+                  "out_of_credit",
+                  "concurrency_limit_exceeded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why an inbound phone call was refused before entering a session (when end_reason is call_rejected). Null on all other sessions.",
+            "title": "Rejection Reason"
+          },
+          "rejection_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Human-readable detail for rejection_reason when extra context is available, such as missing dynamic variable names or phone number status. Null when no extra context applies. Intended for display, wording is not guaranteed to stay stable.",
+            "title": "Rejection Detail"
           },
           "source": {
             "enum": [
@@ -26410,18 +26499,6 @@
             "description": "True when the transcript still looked cut short after the analysis waited for it, so the summary, data and criteria may rest on an incomplete conversation. Can be true for completed and skipped.",
             "title": "Transcript Incomplete",
             "type": "boolean"
-          },
-          "input_tokens": {
-            "default": 0,
-            "description": "Tokens the analysis read. 0 when no language model was called.",
-            "title": "Input Tokens",
-            "type": "integer"
-          },
-          "output_tokens": {
-            "default": 0,
-            "description": "Tokens the analysis wrote. 0 when no language model was called.",
-            "title": "Output Tokens",
-            "type": "integer"
           },
           "finished_at": {
             "anyOf": [
@@ -27704,6 +27781,19 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Occurred At"
           }
         },
         "required": [
