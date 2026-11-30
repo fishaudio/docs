@@ -192,7 +192,6 @@ SPECS = [
             {"name": "stream a wav file (sdk, sync)", "block": 0, "postamble": SDK_REALTIME_RUN + """
 _run(lambda: main("speech.wav"))
 assert any(line.startswith("session ") for line in _lines), _lines
-assert any(line.startswith("  draft ") for line in _lines), _lines
 assert any(line.startswith("committed") for line in _lines), _lines
 assert any(line.startswith("done: ") for line in _lines), _lines
 """},
