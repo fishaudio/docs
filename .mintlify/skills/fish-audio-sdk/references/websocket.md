@@ -4,7 +4,7 @@ Stream text in and get audio out as it's generated, ideal for piping an LLM's to
 
 ## Python: `client.tts.stream_websocket`
 
-The first argument is an **iterable of text chunks** (plain `str`, or `TextEvent` / `FlushEvent` for fine control). The sync method returns an `Iterator[bytes]`; the async method must be awaited and returns an `AsyncIterator[bytes]`.
+The first argument is an **iterable of text chunks** (plain `str`, or `TextEvent` / `FlushEvent` for fine control). The sync method returns an `Iterator[bytes]`; the async method is an async generator: iterate it with `async for`, without `await` on the call.
 
 ### Sync
 
@@ -20,7 +20,7 @@ def text_chunks():
     yield "streaming speech."
 
 # Consume audio chunks as they arrive...
-for chunk in client.tts.stream_websocket(text_chunks(), reference_id="<voice-id>", model="s2-pro"):
+for chunk in client.tts.stream_websocket(text_chunks(), reference_id="<voice-id>", model="s2.1-pro"):
     sink.write(chunk)
 
 # ...or just play the whole stream locally:
@@ -39,7 +39,7 @@ async def text_chunks():
 
 async def main():
     async with AsyncFishAudio() as client:
-        audio_stream = await client.tts.stream_websocket(text_chunks())
+        audio_stream = client.tts.stream_websocket(text_chunks())
         with open("out.mp3", "wb") as f:
             async for chunk in audio_stream:
                 f.write(chunk)
@@ -47,7 +47,7 @@ async def main():
 asyncio.run(main())
 ```
 
-`stream_websocket` keyword params mirror `convert`: `reference_id`, `references`, `format`, `latency`, `speed`, `config`, `model` (default `"s2-pro"`), plus `ws_options` (a `WebSocketOptions` for keepalive/message-size tuning). The sync version also accepts `max_workers` (default `10`) for its background sender thread; the async version does not.
+`stream_websocket` keyword params mirror `convert`: `reference_id`, `references`, `format`, `latency`, `speed`, `config`, `model` (default `"s2.1-pro"`), plus `ws_options` (a `WebSocketOptions` for keepalive/message-size tuning). The sync version also accepts `max_workers` (default `10`) for its background sender thread; the async version does not.
 
 For manual control, yield events instead of strings:
 
