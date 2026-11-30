@@ -5,7 +5,7 @@ description: "Get an HTTP POST when a call ends and when its analysis settles, a
 icon: "bell"
 ---
 
-Point your agent at one or more endpoints on your server and Fish Audio calls them when things happen: `call.ended` the moment a session reaches a terminal state, `call.analyzed` with the transcript once [post-call analysis](/agents/monitor/post-call-analysis) settles, and, on [outbound phone calls](/agents/telephony/outbound-calls), `phone_call.dial_finished` as soon as the dial attempt resolves. Use them to write results into your CRM, ticketing system, or data warehouse without polling the sessions API.
+Point your agent at one or more endpoints on your server and Fish Audio calls them when things happen: `call.ended` the moment a session reaches a terminal state, `call.analyzed` with the transcript once [post-call analysis](/agents/monitor/post-call-analysis) settles, and, on [outbound phone calls](/agents/telephony/outbound-calls), `phone_call.dial_finished` as soon as the dial attempt resolves. While a call is running, `call.llm_fallback` tells you each time a reply moves to another model. Use them to write results into your CRM, ticketing system, or data warehouse without polling the sessions API.
 
 Inbound phone calls also have an [inbound call webhook](#inbound-call-webhook) that runs before the agent answers, so your server can look up the caller and hand back the values for the prompt's `{{placeholders}}`.
 
@@ -16,10 +16,13 @@ Inbound phone calls also have an [inbound call webhook](#inbound-call-webhook) t
 | `call.ended`               | When a session reaches a terminal state: every real call, whether or not analysis is configured | Session facts plus the reason the call ended                          |
 | `call.analyzed`            | After the transcript is complete and post-call analysis settles: completed, skipped, or error   | Session facts, the full `analysis` entity, and the transcript `items` |
 | `phone_call.dial_finished` | When an outbound call's dial attempt resolves: answered, busy, no answer, or failed             | Session facts plus `dial_status`, `dial_sip_status`, `dial_sip_reason` and `answered_by` |
+| `call.llm_fallback`        | During a call, each time a reply moves to another model                                         | Session facts at that moment plus the switch in `fallback`            |
 
 For a given session, `call.ended` is sent first, and every answered production call produces both events. `call.ended` does not carry the transcript. `call.analyzed` is sent after the transcript is complete, and it carries the full timeline in `items`. It is sent even when no analysis is configured. When analysis has nothing to work with (the caller never spoke, or analysis is disabled) or fails, `call.analyzed` still arrives, with `analysis.status` set to `skipped` or `error` and empty result sections.
 
 `phone_call.dial_finished` fires only for outbound calls, and it fires whether or not anyone picks up. An answered outbound call produces all three events, `phone_call.dial_finished` first; an outbound call that is never answered (a `dial_status` of `busy`, `no_answer`, or `failed`) produces `phone_call.dial_finished` and nothing else. Unanswered calls are not billed and not analyzed.
+
+`call.llm_fallback` is the one event sent while the call is still running. It fires each time a reply moves to another model, so most calls produce none. See [Model switch events](#model-switch-events).
 
 <Note>
   Only `call.analyzed` carries the transcript. To read it while the call is
@@ -93,7 +96,7 @@ The list is replaced as a whole on each update, so send every endpoint you want 
 
 ## Payload
 
-Every payload carries the `event` name, a unique `event_id`, and a `session` object with the session facts. `session_id`, `started_at` and `ended_at` use the same names and carry the same values as the [sessions API](/agents/monitor/conversation-history), apart from the time format described [below](#session-fields-and-the-sessions-api). `call.ended` adds `ended_reason` and `llm_endpoint_errors`. `call.analyzed` adds the `analysis` entity and the transcript `items`. `phone_call.dial_finished` adds top-level `dial_status`, `dial_sip_status`, `dial_sip_reason` and `answered_by`. The `session` object is the same on every event. The `phone_call.dial_finished` example shows it in full, the others are shortened.
+Every payload carries the `event` name, a unique `event_id`, and a `session` object with the session facts. `session_id`, `started_at` and `ended_at` use the same names and carry the same values as the [sessions API](/agents/monitor/conversation-history), apart from the time format described [below](#session-fields-and-the-sessions-api). `call.ended` adds `ended_reason`, `llm_endpoint_errors` and `llm_fallbacks`. `call.analyzed` adds the `analysis` entity and the transcript `items`. `phone_call.dial_finished` adds top-level `dial_status`, `dial_sip_status`, `dial_sip_reason` and `answered_by`. `call.llm_fallback` adds `fallback`. The `session` object is the same on every event. The `phone_call.dial_finished` example shows it in full, the others are shortened.
 
 <CodeGroup>
 
@@ -120,7 +123,8 @@ Every payload carries the `event` name, a unique `event_id`, and a `session` obj
     "config_hash": "sha256:9c41…"
   },
   "ended_reason": "user_hangup",
-  "llm_endpoint_errors": []
+  "llm_endpoint_errors": [],
+  "llm_fallbacks": []
 }
 ```
 
@@ -222,6 +226,44 @@ Every payload carries the `event` name, a unique `event_id`, and a `session` obj
 }
 ```
 
+```json call.llm_fallback
+{
+  "event": "call.llm_fallback",
+  "event_id": "evt_5b0e7c1d9a2f4e63b8c7d6e5f4a3b2c1",
+  "session": {
+    "id": "sess_5f3e…",
+    "session_id": "sess_5f3e…",
+    "agent_id": "a1b2…",
+    "branch_id": "b7d4…",
+    "source": "phone",
+    "status": "active",
+    "end_reason": null,
+    "conversation_started_at": "2026-07-23T12:01:12Z",
+    "conversation_ended_at": null,
+    "started_at": "2026-07-23T12:01:12Z",
+    "ended_at": null,
+    "duration_seconds": null,
+    "end_user_id": "customer-42",
+    "metadata": { "order_ref": "SO-1042" },
+    "agent_name": "Support agent",
+    "config_hash": "sha256:9c41…"
+  },
+  "fallback": {
+    "occurred_at": "2026-07-23T12:02:05.310000+00:00",
+    "turn_id": 2,
+    "from": {
+      "model": null,
+      "custom": {
+        "base_url": "https://llm.example.com/v1",
+        "model": "my-model"
+      }
+    },
+    "to": { "model": "google/gemini-3.5-flash-lite", "custom": null },
+    "reason": "error"
+  }
+}
+```
+
 </CodeGroup>
 
 `event_id` is `evt_` followed by 32 hex characters. It identifies one event. Every endpoint and every retry of that event gets the same value, and it is also sent in the `X-Fish-Webhook-Id` header. Use it to drop duplicates. See [Idempotency](#idempotency).
@@ -231,6 +273,29 @@ Every payload carries the `event` name, a unique `event_id`, and a `session` obj
 `ended_reason` is the same value as `session.end_reason` and uses the [sessions API vocabulary](/agents/monitor/conversation-history#status-and-end-reason): `user_hangup`, `agent_hangup`, `escalated`, `conversation_timeout`, `heartbeat_timeout`, `agent_join_timeout`, `internal_error`, or `llm_endpoint_failure`. `call.ended` is only sent for sessions in which a participant connected, so the never-connected reasons (`room_join_timeout`, `cancelled`, `dial_failed`) do not appear here; query the sessions API with `status=failed` for those. A caller who connected and waited for an agent that never joined does produce `call.ended`, with `session.status` set to `failed` and `ended_reason` set to `agent_join_timeout`. In the rare case the reason is not settled yet at delivery time, both fields are `null`. New values may be added; treat unrecognized values as informational rather than rejecting the event.
 
 `call.ended` also carries `llm_endpoint_errors`. It lists the failures of your [custom LLM](/agents/build/custom-llm#see-what-your-endpoint-returned) endpoint during the session, in the same shape as the [sessions API](/agents/monitor/conversation-history#llm-endpoint-errors). It is empty on platform models. It is `null` in the rare case the list could not be read at delivery time.
+
+`call.llm_fallback` carries one switch in `fallback`. `call.ended` carries every switch of the session in `llm_fallbacks`, oldest first. Each is an item of `llm_fallbacks` in the [sessions API](/agents/monitor/conversation-history#llm-fallbacks). The same switch has the same `occurred_at` in all three places, so you can match them.
+
+- `occurred_at` is when the switch happened. It uses the sessions API time format, for example `2026-07-23T12:02:05.310000+00:00`.
+- `turn_id` is the turn the reply belonged to, the same numbering as `message` items. It can be `null`.
+- `from` and `to` each name a model. One of `model` and `custom` is set and the other is `null`. `model` is a platform model id. `custom` is the `base_url` and `model` of a [custom LLM](/agents/build/custom-llm) endpoint. The endpoint's key is never included.
+- `reason` says why the reply moved:
+
+  | `reason`        | Meaning                                                                                                                           |
+  | --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+  | `error`         | The model's provider returned an error.                                                                                           |
+  | `timeout`       | No reply within the platform's own time limit (outside `manual` mode).                                                            |
+  | `ttft_timeout`  | The model did not [start its reply](/agents/build/llm-fallback#when-a-reply-has-started) within its `ttft_timeout_ms`.            |
+  | `total_timeout` | The model's `total_timeout_ms` ran out before it started its reply.                                                               |
+  | `empty`         | The response stream broke off with no output and no end signal.                                                                   |
+  | `refused`       | The model's provider ended the reply as a refusal with no output, for example a content filter. The next model was asked instead. |
+  | `kick_in`       | The fallback ran in parallel and its reply was used. The agent's own model had not started its reply within `kick_in_ms`.         |
+
+  New reasons may be added.
+
+`llm_fallbacks` on `call.ended` is `[]` when no reply moved to another model. It is `null` in the rare case the list could not be read at delivery time. In that case, fetch the session from the sessions API.
+
+The `session` object on `call.llm_fallback` is taken while the call is running. `status` is `pending` or `active`. Fields that are only known once the call is over, such as `ended_at`, `duration_seconds` and `end_reason`, are `null`. The final values arrive with `call.ended`.
 
 `dial_status` is `answered`, `busy`, `no_answer`, or `failed`. `dial_sip_status` is the final SIP response code of a call that did not connect and `dial_sip_reason` is the reason text sent with it. Both are `null` on answered calls and when the carrier gave none. See [Why a call did not connect](/agents/telephony/outbound-calls#why-a-call-did-not-connect). `answered_by` is deprecated: answering-machine detection has been removed, so it is `unknown` once the call is answered and `null` before (older events may carry `human` or `voicemail`). These facts also appear on the session, alongside `direction` (`inbound` or `outbound`) and `batch_call_id` (reserved, always `null` today). These session fields are present in every webhook payload, with the dial fields `null` on inbound sessions. The `phone_call.dial_finished` snapshot is taken when the dial resolves, so on an answered call `ended_at` and `duration_seconds` are still `null`. The final numbers arrive with `call.ended`.
 
@@ -357,7 +422,7 @@ Respond with a `2xx` status within the timeout. Acknowledge first and process as
 | `408`, `429`, or any `5xx` | Retried on the schedule above         |
 | Any other `4xx`            | Not retried. That delivery is dropped |
 
-Deliveries can arrive more than once, and a retry can arrive after a later event for the same session. Don't assume `call.analyzed` arrives after `call.ended`.
+Deliveries can arrive more than once, and a retry can arrive after a later event for the same session. Don't assume `call.analyzed` arrives after `call.ended`. `call.llm_fallback` events can arrive out of order on first attempts too. See [Model switch events](#model-switch-events).
 
 <Note>
   [Preview calls](/agents/test/preview-calls) made from the Builder never
@@ -380,6 +445,130 @@ Payloads change additively. This applies to every webhook on this page, includin
 - Enum fields such as `status` and `ended_reason` can gain new values.
 
 Parse payloads without rejecting unknown fields. A receiver that validates against a strict schema breaks when a field is added. Treat an enum value you don't recognize as a generic case instead of failing.
+
+## Model switch events
+
+`call.llm_fallback` tells you during the call that a reply moved to another model. [LLM Fallback](/agents/build/llm-fallback) explains when that happens. Use the event to notice an outage of a model, or of your [custom LLM](/agents/build/custom-llm) endpoint, while calls are still running.
+
+- One event is sent per switch. A reply that tries three models sends two events.
+- It goes to the same `post_call` endpoints as the other events, with the same signature and the same retries.
+- `call.ended` repeats every switch of the session in `llm_fallbacks`.
+- [Preview calls](/agents/test/preview-calls), simulations and [agent tests](/agents/test/agent-tests) never send it.
+
+### Rules for your receiver
+
+Each switch is delivered on its own. A slow delivery does not hold back the next one. The order events arrive in is not guaranteed to match `fallback.occurred_at`. This applies to first attempts too, and to two switches in the same turn.
+
+1. **Drop duplicates by `event_id`.** Every retry and every endpoint gets the same `event_id` for the same switch. It is also in the `X-Fish-Webhook-Id` header.
+2. **Order by `fallback.occurred_at`, not by arrival.** Parse it into a timestamp before you compare. An older event must not replace a newer switch you already hold.
+3. **Reconcile when the call ends.** `llm_fallbacks` on `call.ended` and on [`GET /v1/agent/sessions/{session_id}`](/agents/monitor/conversation-history#llm-fallbacks) is the authoritative list. Its order and content win over what the live events told you.
+4. **Treat `session` as a snapshot.** It shows the session as it was when the event was first sent. A retry carries the same snapshot and can arrive after `call.ended`. Do not let it overwrite what `call.ended` told you, for example by turning a `completed` session back to `pending`.
+
+### Example receiver
+
+`handleEvent` keeps the session facts and the latest switch for each call. A switch only affects the reply that moved, so this is the latest switch, not the model of the next reply. The two stores are in memory here. Use your database in production.
+
+<CodeGroup>
+
+```javascript Node.js
+const seen = new Set(); // event_id values already handled. Swap for your database.
+const calls = new Map(); // session_id -> what you know about the call. Swap for your database.
+
+function handleEvent(payload) {
+  if (seen.has(payload.event_id)) return "duplicate"; // a retry of an event you already handled
+  seen.add(payload.event_id);
+
+  const sessionId = payload.session.session_id;
+  const call = calls.get(sessionId) ?? {
+    session: null,
+    ended: false,
+    latestFallback: null,
+  };
+  calls.set(sessionId, call);
+
+  if (payload.event === "call.ended") {
+    call.ended = true;
+    call.session = payload.session; // the final session facts
+    if (Array.isArray(payload.llm_fallbacks)) {
+      // The authoritative list, oldest first. It replaces what the live events built.
+      call.latestFallback = payload.llm_fallbacks.at(-1) ?? null;
+    }
+    return "ended";
+  }
+
+  if (payload.event === "call.llm_fallback") {
+    // call.ended already settled this call. A late event must not change it.
+    if (call.ended) return "ignored_after_end";
+
+    const occurredAt = Date.parse(payload.fallback.occurred_at);
+    const latestAt = call.latestFallback
+      ? Date.parse(call.latestFallback.occurred_at)
+      : -Infinity;
+    // An older switch arrived after a newer one. Keep the newer one.
+    if (occurredAt <= latestAt) return "ignored_older";
+
+    call.latestFallback = payload.fallback;
+    call.session = payload.session; // a snapshot from when the event was sent
+    return "applied";
+  }
+
+  return "ignored_event";
+}
+```
+
+```python Python
+from datetime import datetime
+
+seen: set[str] = set()  # event_id values already handled. Swap for your database.
+calls: dict[str, dict] = {}  # session_id -> what you know about the call. Swap for your database.
+
+
+def handle_event(payload: dict) -> str:
+    if payload["event_id"] in seen:
+        return "duplicate"  # a retry of an event you already handled
+    seen.add(payload["event_id"])
+
+    call = calls.setdefault(
+        payload["session"]["session_id"],
+        {"session": None, "ended": False, "latest_fallback": None},
+    )
+
+    if payload["event"] == "call.ended":
+        call["ended"] = True
+        call["session"] = payload["session"]  # the final session facts
+        fallbacks = payload.get("llm_fallbacks")
+        if isinstance(fallbacks, list):
+            # The authoritative list, oldest first. It replaces what the live events built.
+            call["latest_fallback"] = fallbacks[-1] if fallbacks else None
+        return "ended"
+
+    if payload["event"] == "call.llm_fallback":
+        # call.ended already settled this call. A late event must not change it.
+        if call["ended"]:
+            return "ignored_after_end"
+
+        fallback = payload["fallback"]
+        latest = call["latest_fallback"]
+        # An older switch arrived after a newer one. Keep the newer one.
+        if latest and datetime.fromisoformat(
+            fallback["occurred_at"]
+        ) <= datetime.fromisoformat(latest["occurred_at"]):
+            return "ignored_older"
+
+        call["latest_fallback"] = fallback
+        call["session"] = payload["session"]  # a snapshot from when the event was sent
+        return "applied"
+
+    return "ignored_event"
+```
+
+</CodeGroup>
+
+Call it after you verify the signature and acknowledge the request, as the handler in [Auto-ticket unresolved calls](#auto-ticket-unresolved-calls) does. The return value is there for your logs.
+
+- Two switches of one turn that arrive in the wrong order leave the later one in place.
+- A retry that arrives after `call.ended` changes nothing, so the session stays `completed`.
+- When `llm_fallbacks` on `call.ended` is `null`, the latest switch from the live events is kept. Fetch the session from the sessions API to reconcile.
 
 ## Inbound call webhook
 
