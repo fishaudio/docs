@@ -196,13 +196,21 @@ export const VideoPreview = ({
             <span className="text-xs font-mono tabular-nums text-gray-500 dark:text-gray-400 min-w-[35px]">
               {formatTime(currentTime)}
             </span>
-            <div className="flex-1 relative h-1 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-              <div
-                className="absolute top-0 left-0 h-full bg-gray-400 dark:bg-gray-500 transition-all duration-100"
-                style={{
-                  width: `${duration ? (currentTime / duration) * 100 : 0}%`,
-                }}
-              />
+            <div
+              className={`flex-1 relative rounded-full focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 ${
+                isFullscreen
+                  ? "focus-within:outline-gray-300"
+                  : "focus-within:outline-gray-600 dark:focus-within:outline-gray-300"
+              }`}
+            >
+              <div className="relative h-1 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+                <div
+                  className="absolute top-0 left-0 h-full bg-gray-400 dark:bg-gray-500 transition-all duration-100"
+                  style={{
+                    width: `${duration ? (currentTime / duration) * 100 : 0}%`,
+                  }}
+                />
+              </div>
               <input
                 type="range"
                 min="0"
@@ -211,7 +219,7 @@ export const VideoPreview = ({
                 value={currentTime}
                 onChange={handleProgressChange}
                 aria-label="Seek"
-                className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
+                className="absolute left-0 top-1/2 -translate-y-1/2 w-full h-5 opacity-0 cursor-pointer"
               />
             </div>
             <span className="text-xs font-mono tabular-nums text-gray-500 dark:text-gray-400 min-w-[35px]">
