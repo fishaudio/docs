@@ -21,7 +21,7 @@ audio = client.tts.convert(
 )
 
 # Pick a model and adjust speed
-audio = client.tts.convert(text="Speaking faster.", model="s2.1-pro", speed=1.5)
+audio = client.tts.convert(text="Speaking faster.", model="s3-pro", speed=1.5)
 ```
 
 ### `tts.convert` parameters
@@ -113,7 +113,7 @@ const client = new FishAudioClient();
 // model only
 const audio = await client.textToSpeech.convert(
   { text: "Hello, world!" },
-  "s2.1-pro"
+  "s3-pro"
 );
 await play(audio);
 
@@ -123,14 +123,14 @@ const audio2 = await client.textToSpeech.convert(
     text: "Using a saved voice.",
     reference_id: "9a9cf47702da476aa4629e2506d4a857",
   },
-  "s2.1-pro" // <-- positional backend, not { backend: "s2.1-pro" }
+  "s3-pro" // <-- positional backend, not { backend: "s3-pro" }
 );
 
 // write to a file instead of playing (writeFile consumes the stream chunk by chunk)
 await writeFile("out.mp3", audio2);
 ```
 
-`TTSRequest` (the first argument) fields: `text` (required), `reference_id?` (a voice ID, or an array of IDs for multi-speaker text with `<|speaker:N|>` tags, S2 family only), `references?`, `format?`, `latency?` (`"low" | "normal" | "balanced"`), `prosody?: { speed?; volume?; normalize_loudness? }`, `temperature?`, `top_p?`, `chunk_length?`, `mp3_bitrate?`, `opus_bitrate?` (bits per second: `-1000 | 24000 | 32000 | 48000 | 64000`), `sample_rate?`, `normalize?`, plus the advanced generation knobs (`max_new_tokens`, `repetition_penalty`, `min_chunk_length`, `condition_on_previous_chunks`, `early_stop_threshold`, `features`). Field names are `snake_case`, matching the API.
+`TTSRequest` (the first argument) fields: `text` (required), `reference_id?` (a voice ID, or an array of IDs for multi-speaker text with `<|speaker:N|>` tags, on `s3-pro`, the S2 models, and `drama-3`), `references?`, `format?`, `latency?` (`"low" | "normal" | "balanced"`), `prosody?: { speed?; volume?; normalize_loudness? }`, `temperature?`, `top_p?`, `chunk_length?`, `mp3_bitrate?`, `opus_bitrate?` (bits per second: `-1000 | 24000 | 32000 | 48000 | 64000`), `sample_rate?`, `normalize?`, plus the advanced generation knobs (`max_new_tokens`, `repetition_penalty`, `min_chunk_length`, `condition_on_previous_chunks`, `early_stop_threshold`, `features`). Field names are `snake_case`, matching the API.
 
 > The JS `Backends` type (`fish-audio` 0.2.0) is `'s1' | 's2-pro' | 's2.1-pro' | 's2.1-pro-free' | 'drama-3'` plus any other string, so do not cast. Prefer `s3-pro`, the recommended model. Do not choose `s1`. Code written for 0.1.0 may still have `as Backends` casts; they are harmless but unnecessary.
 

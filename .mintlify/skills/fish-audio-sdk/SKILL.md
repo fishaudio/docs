@@ -106,7 +106,7 @@ The two SDKs do **not** use the same names. Use this map when porting code betwe
 | Update / delete voice | `client.voices.update(id, ...)` / `delete(id)`    | `client.voices.update(id, ...)` / `delete(id)`             |
 | Credit balance        | `client.account.get_credits()`                    | `client.user.get_api_credit()`                             |
 | Subscription package  | `client.account.get_package()`                    | `client.user.get_package()`                                |
-| Choose model          | `model="s2.1-pro"` keyword arg                    | positional `backend` arg, e.g. `convert(req, "s2-pro")`    |
+| Choose model          | `model="s3-pro"` keyword arg                      | positional `backend` arg, e.g. `convert(req, "s3-pro")`    |
 | ASR model (header)    | `RequestOptions(additional_headers=...)`          | `convert({ audio, model: "transcribe-1-pro" })`            |
 
 ## Decision shortcuts
