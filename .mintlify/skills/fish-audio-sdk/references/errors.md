@@ -116,7 +116,7 @@ All of these extend `FishAudioError`. `err.statusCode` is set when the handshake
 - Tune per call via `requestOptions` (the trailing argument on every HTTP method; `speechToText.convertRealtime` takes only `abortSignal` and `timeoutInSeconds`, and `textToSpeech.convertRealtime` takes none):
 
 ```ts
-const audio = await client.textToSpeech.convert({ text: "Hello!" }, "s2-pro", {
+const audio = await client.textToSpeech.convert({ text: "Hello!" }, "s3-pro", {
   maxRetries: 5,
   timeoutInSeconds: 30,
   abortSignal: controller.signal,
