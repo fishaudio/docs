@@ -102,7 +102,7 @@ with client.tts.stream_with_timestamps(text="Long passage...", format="opus") as
 
 ## JavaScript: `client.textToSpeech`
 
-`convert(request, backend?, requestOptions?)` resolves to a `ReadableStream<Uint8Array>` you can `play()` or pipe to a file. `backend` is the **second positional** argument, **not** a named option. It defaults to `"s2.1-pro"` in `fish-audio` 0.2.0 (0.1.0 defaulted to the deprecated `"s1"`, so pass it explicitly if a project is still on 0.1.0).
+`convert(request, backend?, requestOptions?)` resolves to a `ReadableStream<Uint8Array>` you can `play()` or pipe to a file. `backend` is the **second positional** argument, **not** a named option. It defaults to `"s3-pro"` in `fish-audio` 0.4.0 and later (`"s2.1-pro"` in 0.2.0 and 0.3.0; 0.1.0 defaulted to the deprecated `"s1"`, so pass it explicitly if a project is still on 0.1.0).
 
 ```ts
 import { FishAudioClient, play } from "fish-audio";
