@@ -47,7 +47,7 @@ Required headers:
 
 Optional headers:
 
-- `model`: values `s1` (deprecated), `s2-pro`, `s2.1-pro`, `drama-3`, `s3-pro`. If omitted or unrecognized, the server falls back to `s2.1-pro`. Default to `s3-pro`, the recommended model. Do not choose `s1` for new code: S1 is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s2.1-pro`. Migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`.
+- `model`: values `s1` (deprecated), `s2-pro`, `s2.1-pro`, `drama-3`, `s3-pro`. If omitted or unrecognized, the server falls back to `s3-pro`. Default to `s3-pro`, the recommended model. Do not choose `s1` for new code: S1 is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s2.1-pro`. Migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`.
 
 Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set by `format`. Write to a file or pipe to a player. There is **no JSON wrapper** on success.
 
@@ -492,7 +492,7 @@ For low-latency / streaming TTS (e.g. LLM token stream → speech). All frames a
 ### Connection headers
 
 - `Authorization: Bearer <FISH_API_KEY>`
-- `model`: optional; values `s1` (deprecated, retires December 31, 2026, then served by `s2.1-pro`), `s2-pro`, `s2.1-pro`, `drama-3`, `s3-pro` (falls back to `s2.1-pro` when omitted or unrecognized)
+- `model`: optional; values `s1` (deprecated, retires December 31, 2026, then served by `s2.1-pro`), `s2-pro`, `s2.1-pro`, `drama-3`, `s3-pro`; when omitted or unrecognized, the server uses `s3-pro`
 
 ### Event sequence
 
