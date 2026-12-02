@@ -5,9 +5,19 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# One run at a time: every run regenerates and uploads all page audio with the
+# same API key. A run that starts while another is going waits instead.
+concurrency:
+  group: tts
+  cancel-in-progress: false
+
 jobs:
   generate-tts:
     runs-on: ubuntu-latest
+    # Every run regenerates all page audio. The full rebuild with s3-pro on
+    # 12-02 took 5 h 36 min (128 pages), close to GitHub's 6-hour job limit;
+    # this stops the job just before it so the cause shows as a timeout.
+    timeout-minutes: 355
 
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +34,9 @@ jobs:
 
       # speak-mintlify is pinned in package.json. scripts/tts-generate.mjs runs
       # its CLI and sends TTS_MODEL with every request (without it, the SDK
-      # speak-mintlify uses sends `s1`).
+      # speak-mintlify uses sends `s1`). It also retries a request whose audio
+      # stops arriving, drops <|...|> tags from page text, and fails the step
+      # when any page fails.
       - name: Generate TTS audio
         run: node scripts/tts-generate.mjs generate . $FORCE_FLAG
         env:
