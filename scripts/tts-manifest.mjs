@@ -70,8 +70,8 @@ export function voicesToGenerate(manifest, file, hashes, force = false) {
 }
 
 export function recordVoice(manifest, file, voiceId, entry) {
-  const page = (manifest.pages[file] ??= { voices: {} });
-  page.voices[voiceId] = entry;
+  const page = (manifest.pages[file] ??= {});
+  (page.voices ??= {})[voiceId] = entry;
 }
 
 // Drops pages that no longer exist. Their audio stays in R2: a page player

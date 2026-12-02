@@ -7,22 +7,35 @@
 // speaker-config.yaml, the R2 uploader and its paths, and the TTS client with
 // its retries. What this script adds:
 //
+// - Only pages that show the player (`<AudioTranscript page="…" />`, outside
+//   code and comments) get audio; see scripts/tts-pages.mjs. A player whose
+//   `page` is not the page's audio path fails that page.
 // - Unchanged audio is skipped. audio/_manifest.json in R2 records a hash of
 //   the text sent, the model and the voice for each page and voice (see
-//   scripts/tts-manifest.mjs). Only audio whose hash changed is generated;
-//   `--force` regenerates everything. The manifest is saved after each page,
-//   and audio that failed is not recorded, so the next run retries it.
+//   scripts/tts-manifest.mjs). Only audio whose hash changed is generated.
+//   The manifest is saved after each page, and audio that failed is not
+//   recorded, so the next run retries it. Pages that are gone or lost their
+//   player leave the manifest; their audio stays in R2.
+// - `--force` regenerates everything. It starts a new, empty manifest and
+//   saves it first, so a forced run that stops early leaves the rest to the
+//   next run.
+// - The run stops before any TTS when the manifest cannot be read or is
+//   damaged (`--force` replaces a damaged one), when no MDX file or no player
+//   is found, or when two player pages share an audio path.
 // - Every request sends TTS_MODEL (default s3-pro). speak-mintlify 1.2.0
 //   calls `textToSpeech.convert({ text, reference_id })` without a model, and
 //   the fish-audio 0.1 SDK then sends `model: s1`.
 // - A request fails when no audio arrives for TTS_STREAM_IDLE_SECONDS
 //   (default 300), and the client's retry runs it again. The SDK's own
 //   timeout ends at the response headers, and the audio is read with no
-//   limit. A long page that keeps streaming is not cut off.
+//   limit. A long page that keeps streaming is not cut off. An empty
+//   response fails too.
+// - Each R2 request gives up after TTS_R2_TIMEOUT_SECONDS (default 60).
 // - `<|...|>` tokens are removed from the text: a literal `<|speaker:N|>` is
 //   rejected with 400 "malformed speaker token", and a valid `<|speaker:0|>`
 //   switches speakers mid-page.
 // - The script exits 1 when any page fails.
+// - A .env in the working directory is read, as speak-mintlify's CLI does.
 //
 // Pages are not edited: they use the `page=` form of the player.
 //
@@ -41,6 +54,7 @@ import {
   recordVoice,
   voicesToGenerate,
 } from "./tts-manifest.mjs";
+import { findPlayer } from "./tts-pages.mjs";
 
 export const DEFAULT_MODEL = "s3-pro";
 
@@ -51,16 +65,30 @@ export function resolveModel(env = process.env) {
   return model || DEFAULT_MODEL;
 }
 
-export function resolveIdleMs(env = process.env) {
-  const raw = (env.TTS_STREAM_IDLE_SECONDS ?? "").trim();
-  if (!raw) return DEFAULT_IDLE_SECONDS * 1000;
+export const DEFAULT_R2_TIMEOUT_SECONDS = 60;
+
+function secondsFromEnv(env, name, fallback) {
+  const raw = (env[name] ?? "").trim();
+  if (!raw) return fallback * 1000;
   const seconds = Number(raw);
   if (!Number.isFinite(seconds) || seconds <= 0) {
-    throw new Error(
-      `TTS_STREAM_IDLE_SECONDS must be a positive number, got "${raw}"`
-    );
+    throw new Error(`${name} must be a positive number, got "${raw}"`);
   }
   return seconds * 1000;
+}
+
+export function resolveIdleMs(env = process.env) {
+  return secondsFromEnv(env, "TTS_STREAM_IDLE_SECONDS", DEFAULT_IDLE_SECONDS);
+}
+
+// The limit for one R2 request (manifest read and write, audio upload),
+// retries included.
+export function resolveR2TimeoutMs(env = process.env) {
+  return secondsFromEnv(
+    env,
+    "TTS_R2_TIMEOUT_SECONDS",
+    DEFAULT_R2_TIMEOUT_SECONDS
+  );
 }
 
 // Removes <|...|> tokens, and any stray `<|` or `|>`, from text sent to TTS.
@@ -173,7 +201,7 @@ function speakMintlify() {
   };
 }
 
-async function readManifest(s3, uploader, key, force) {
+async function readManifest(s3, uploader, key) {
   let body;
   try {
     const response = await uploader.client.send(
@@ -190,13 +218,32 @@ async function readManifest(s3, uploader, key, force) {
   try {
     return parseManifest(body);
   } catch (error) {
-    if (!force) {
+    throw new Error(
+      `${error.message} (${key}). Run with --force to regenerate all audio and write a new one.`
+    );
+  }
+}
+
+// Every request the client sends (speak-mintlify's audio uploads included)
+// gives up after timeoutMs, so an R2 call that hangs fails instead of holding
+// the job.
+function limitRequests(client, timeoutMs) {
+  const send = client.send.bind(client);
+  client.send = (command, options) =>
+    send(command, { abortSignal: AbortSignal.timeout(timeoutMs), ...options });
+}
+
+// Two pages whose paths give the same slug would write the same audio files.
+function checkSlugs(uploader, files) {
+  const owners = new Map();
+  for (const file of files) {
+    const slugKey = uploader.generateKey(file, "");
+    if (owners.has(slugKey)) {
       throw new Error(
-        `${error.message} (${key}). Run with --force to regenerate all audio and write a new one.`
+        `${owners.get(slugKey)} and ${file} would share the audio path ${slugKey}*.mp3; rename one or add it to .speakignore`
       );
     }
-    console.log(`Ignoring ${key} (--force): ${error.message}`);
-    return emptyManifest();
+    owners.set(slugKey, file);
   }
 }
 
@@ -232,6 +279,7 @@ export function parseArgs(argv) {
 export async function generate({ directory, force, dryRun }) {
   const model = resolveModel();
   const idleMs = resolveIdleMs();
+  const r2TimeoutMs = resolveR2TimeoutMs();
   const sm = speakMintlify();
   const [
     { resolveConfig },
@@ -264,6 +312,7 @@ export async function generate({ directory, force, dryRun }) {
     publicUrl: config.s3PublicUrl,
     pathPrefix: config.s3PathPrefix,
   });
+  limitRequests(uploader.client, r2TimeoutMs);
   const key = manifestKey(config.s3PathPrefix);
 
   console.log(`TTS model: ${model}`);
@@ -272,13 +321,54 @@ export async function generate({ directory, force, dryRun }) {
   if (force) console.log("--force: regenerating all audio.");
   if (dryRun) console.log("--dry-run: no audio is generated or uploaded.");
 
-  const manifest = await readManifest(s3, uploader, key, force);
   const files = await findMDXFiles(config.pattern, directory);
   console.log(`Found ${files.length} MDX file(s)`);
-
-  const counts = { generated: 0, unchanged: 0, noText: 0, failed: 0 };
+  // No pages means a wrong directory or .speakignore, not a site without
+  // pages; going on would empty the manifest.
+  if (files.length === 0) {
+    throw new Error(`no MDX files found in ${directory}`);
+  }
+  // Only pages that show the player get audio.
+  const pages = [];
   for (const file of files) {
     const content = await readFile(path.join(directory, file));
+    const player = findPlayer(content);
+    if (player) pages.push({ file, content, player });
+  }
+  const noPlayer = files.length - pages.length;
+  console.log(
+    `${pages.length} page(s) with an <AudioTranscript> player; skipping ${noPlayer} without one`
+  );
+  if (pages.length === 0) {
+    throw new Error(
+      `no page in ${directory} has an <AudioTranscript> player; refusing to empty the manifest`
+    );
+  }
+  checkSlugs(
+    uploader,
+    pages.map(page => page.file)
+  );
+
+  // --force starts from an empty manifest and saves it before generating, so
+  // a forced run that fails or is stopped leaves the pages it did not finish
+  // out of the manifest, and the next run generates them.
+  const manifest = force
+    ? emptyManifest()
+    : await readManifest(s3, uploader, key);
+  if (force && !dryRun) await writeManifest(s3, uploader, key, manifest);
+
+  const counts = { generated: 0, unchanged: 0, noText: 0, failed: 0 };
+  for (const { file, content, player } of pages) {
+    // The player reads audio/<page>/…: a `page` that is not the path the
+    // audio is uploaded to would play nothing.
+    const slug = uploader.generateKey(file, "").split("/").at(-2);
+    if (player.page !== null && player.page !== slug) {
+      console.log(
+        `✗ ${file}: <AudioTranscript page="${player.page}"> does not match the audio path; use page="${slug}"`
+      );
+      counts.failed += 1;
+      continue;
+    }
     const text = stripTagTokens(await extractCleanText(content));
     if (!text.trim()) {
       console.log(`- ${file}: no extractable text`);
@@ -308,6 +398,7 @@ export async function generate({ directory, force, dryRun }) {
     for (const voiceId of todo) {
       try {
         const audio = await fish.generateTTS(text, voiceId);
+        if (audio.length === 0) throw new Error("the TTS response was empty");
         await uploader.uploadAudio(audio, file, voiceId);
         recordVoice(manifest, file, voiceId, {
           hash: hashes[voiceId],
@@ -333,15 +424,19 @@ export async function generate({ directory, force, dryRun }) {
     }
   }
 
-  const removed = prunePages(manifest, files);
+  const removed = prunePages(
+    manifest,
+    pages.map(page => page.file)
+  );
   if (removed.length > 0 && !dryRun) {
     console.log(
-      `Removed ${removed.length} page(s) that no longer exist from the manifest.`
+      `Removed ${removed.length} page(s) that no longer exist or no longer have a player from the manifest.`
     );
     await writeManifest(s3, uploader, key, manifest);
   }
 
   console.log("\nSummary:");
+  console.log(`  Skipped (no player): ${noPlayer}`);
   console.log(
     `  ${dryRun ? "Would generate" : "Generated"}: ${counts.generated}`
   );
@@ -352,6 +447,12 @@ export async function generate({ directory, force, dryRun }) {
 }
 
 async function main() {
+  // A local .env, as speak-mintlify's CLI reads; set variables win.
+  try {
+    process.loadEnvFile();
+  } catch {
+    // no .env
+  }
   const failed = await generate(parseArgs(process.argv.slice(2)));
   if (failed > 0) {
     console.error(`${failed} page(s) failed; exiting with status 1.`);
