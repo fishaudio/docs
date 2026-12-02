@@ -84,7 +84,7 @@ async function* textStream() {
 const connection = await client.textToSpeech.convertRealtime(
   { text: "", reference_id: "<voice-id>" },
   textStream()
-  // optional positional backend, e.g. "s2-pro"
+  // optional positional backend, e.g. "s3-pro"
 );
 
 const chunks: Buffer[] = [];
