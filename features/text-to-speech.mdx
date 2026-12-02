@@ -107,7 +107,7 @@ curl --request POST https://api.fish.audio/v1/tts \
 
 ### Models
 
-- **`s3-pro`**: the recommended model. Tied for #1 overall on the Artificial Analysis Text to Speech leaderboard, #1 on Artificial Analysis Pronunciation Robustness and on the Cekura TTS benchmark, with lower latency than S2.1-Pro. It has the same `[bracket]` natural-language control and multi-speaker dialogue as the S2 models. See [S3 Pro benchmarks](/developer-guide/models-pricing/models-overview#fish-audio-s3-pro-benchmarks).
+- **`s3-pro`**: the recommended model. Tied for #1 overall on the Artificial Analysis Speech Arena, #1 on Artificial Analysis Pronunciation Robustness and on the Cekura TTS benchmark, with lower latency than S2.1-Pro. It has the same `[bracket]` natural-language control and multi-speaker dialogue as the S2 models. See [S3 Pro benchmarks](/developer-guide/models-pricing/models-overview#fish-audio-s3-pro-benchmarks).
 - **`s2.1-pro`**: improved quality, latency, and throughput over S2-Pro, with TTFA and DPA guarantees for production.
 - **`drama-3`**: model you direct in plain language, with sounds, pauses, and paired tags for specific words. See [Drama 3](/features/text-to-speech/drama-3).
 - **`s2-pro`**: previous-generation S2 model with multi-speaker and natural-language expression control.
@@ -271,7 +271,7 @@ audio = client.tts.convert(
 
 - `latency="balanced"` (default): lower time-to-first-audio (~300ms). Good for interactive use.
 - `latency="normal"`: most stable output, at slightly higher latency.
-- `chunk_length` (`100`–`300`, default `200`): smaller chunks start audio sooner; larger chunks are more efficient for long text.
+- `chunk_length` (`100`–`300`, default `200`): smaller chunks start audio sooner; larger chunks are more efficient for long text. With `s3-pro`, the service segments text itself and does not use `chunk_length`.
 
 <CodeGroup>
 ```python Python
@@ -338,7 +338,7 @@ config = TTSConfig(
 audio = client.tts.convert(text="Carefully tuned output.", config=config)
 ```
 
-With `s3-pro`, the service splits your text at punctuation and picks the sampling settings that keep long text stable and natural, so you rarely need these fields.
+With `s3-pro`, the service manages sampling and punctuation-aware text segmentation for the most stable and natural output. It accepts `temperature`, `top_p`, `repetition_penalty`, `chunk_length`, `min_chunk_length`, and `max_new_tokens` without error, so existing requests keep working, but it uses its own values for them. `latency`, `normalize`, `language`, `prosody`, `format`, `reference_id` and `references`, and `condition_on_previous_chunks` work as they do on the other models.
 
 Define a `TTSConfig` once and pass it to many `convert()` calls. See the [full field list](/api-reference/sdk/python/types#ttsconfig-objects) for every parameter and default.
 
@@ -363,6 +363,7 @@ curl --request POST https://api.fish.audio/v1/tts \
 - **Regional conventions**: Spanish without a region follows Spain conventions, so `$300` becomes "trescientos dólares" and decimals use a comma. Send `es-MX` for Mexican readings ("pesos", "punto"). For Traditional Chinese, send `zh-TW`, which uses its own rules. Portuguese follows Brazilian conventions, with or without the `BR` region.
 - **Tags without rules**: a tag with no dedicated normalization rules skips normalization instead of failing. See [Supported normalization languages](#supported-normalization-languages).
 - **Mixed-language text**: leave `language` unset.
+- **`s3-pro`**: regional tags are normalized with their base language. See [S3 Pro normalization](#s3-pro-normalization).
 - **`normalize: false`**: `language` then only affects word timestamps.
 - **Validation**: values longer than 35 characters, or containing anything other than letters, digits, `-`, and `_`, are rejected with HTTP 400.
 
@@ -370,7 +371,7 @@ The same field is accepted by `POST /v1/tts` (JSON and MessagePack), the with-ti
 
 ### Supported normalization languages
 
-Text normalization has dedicated rules for the languages below. Tags match case-insensitively, and `_` is read as `-`.
+Text normalization has dedicated rules for the languages below. `s3-pro` normalizes text differently: see [S3 Pro normalization](#s3-pro-normalization). Tags match case-insensitively, and `_` is read as `-`.
 
 | Language | `language` tags |
 |---|---|
@@ -398,7 +399,12 @@ Each row has its own rules, so the tag you pick changes the readings. For exampl
 - With `language` unset, the language of each chunk is auto-detected among the languages above. Chinese written mostly in Traditional characters uses the Traditional Chinese rules. Portuguese, Turkish, Tagalog, and Malay are detected only when the detection is confident, so set `language` for short texts in these languages. Malay is close to Indonesian, so many longer Malay sentences are missed as well, and a missed sentence can have its numbers read with another language's rules; for text entirely in Malay, set `language` to `ms` regardless of length. Chunks whose language can't be detected are synthesized without normalization.
 - The list grows over time as normalization rules are added.
 
-With `s3-pro`, normalization covers English, Chinese, Japanese, Korean, Spanish, French, German, Portuguese, Russian, Arabic, and Hindi.
+#### S3 Pro normalization
+
+`s3-pro` uses an upgraded neural text normalization for 11 languages: English (`en`), Chinese (`zh`), Japanese (`ja`), Korean (`ko`), Spanish (`es`), French (`fr`), German (`de`), Portuguese (`pt`), Russian (`ru`), Arabic (`ar`), and Hindi (`hi`).
+
+- Text in other languages, such as Italian or Turkish, is passed to the model as written, and S3 Pro reads it directly. No error is returned.
+- `language` still works on `s3-pro`. A regional tag is normalized with its base language: `es-MX` as Spanish, `zh-TW` as Chinese. It is not rejected.
 
 ## Going further
 
