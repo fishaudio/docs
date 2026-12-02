@@ -20,7 +20,7 @@ def text_chunks():
     yield "streaming speech."
 
 # Consume audio chunks as they arrive...
-for chunk in client.tts.stream_websocket(text_chunks(), reference_id="<voice-id>", model="s2.1-pro"):
+for chunk in client.tts.stream_websocket(text_chunks(), reference_id="<voice-id>", model="s3-pro"):
     sink.write(chunk)
 
 # ...or just play the whole stream locally:

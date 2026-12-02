@@ -1690,7 +1690,7 @@
                       "title": "End Reason"
                     },
                     "conversation_status": {
-                      "description": "How the conversation went, derived from `status` and `end_reason`. Current values: `active` is still going; `resolved` ended normally, which does not mean the caller's problem was solved; `escalated` was transferred to a person; `missed` is a call nobody connected to; `error` is a conversation the platform ended because something failed. New values may be added, so treat an unknown value as a status you do not recognise rather than an error. Filter the list with `conversation_status`, which accepts only the values above.",
+                      "description": "How the conversation went, derived from `status` and `end_reason`. Current values: `active` is still going; `resolved` ended normally, which does not mean the caller's problem was solved; `escalated` was transferred to a person; `missed` is a call nobody connected to, or one the caller left before the agent started; `error` is a conversation the platform ended because something failed. New values may be added, so treat an unknown value as a status you do not recognise rather than an error. Filter the list with `conversation_status`, which accepts only the values above.",
                       "title": "Conversation Status",
                       "type": "string"
                     },
@@ -2756,6 +2756,349 @@
             "lang": "bash",
             "label": "End Session",
             "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/agent/sessions/<session-id>/end \\\n  --header 'Authorization: Bearer <token>'"
+          }
+        ]
+      }
+    },
+    "/v1/agent/sessions/{session_id}/analysis/rerun": {
+      "post": {
+        "summary": "Rerun Session Analysis",
+        "description": "Run the session's post-call analysis again when the first run did not give\nyou a usable result. There is no request body.\n\nOnly an analysis that ended in `error` or `skipped`, one that finished on a\ntranscript that was still incomplete, or one that is stuck can be rerun. An\nanalysis is stuck when it has been `queued` for more than 5 minutes, or\n`running` for more than 15 minutes (its processing lease has expired). Any\nother analysis returns 409. A session whose content has been deleted under the data\nretention policy returns 410. A session with no analysis record returns\n404 with `Analysis not found`.\n\nThe rerun uses the analysis settings that were pinned when the session\nstarted, so changing the agent's analysis settings afterwards does not\nchange what a rerun produces. An analysis that completed on a full\ntranscript is rejected with 409.\n\nThe call returns 201 with the analysis as it stands right after it was\nqueued: `status` is usually `queued` and the results are empty. The run\nfinishes in the background, so poll `GET /v1/agent/sessions/{session_id}`\nand read its `analysis` for the outcome. A finished rerun sends the\n`call.analyzed` webhook again.\n\nEach team can make 30 of these calls per minute; the 31st within the same\nminute returns 429 and the count starts again the next minute.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The rerun was queued. The body is the session's analysis as it stands right now: `status` is usually `queued` and the results are empty. Poll `GET /v1/agent/sessions/{session_id}` and read its `analysis` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "The post-call analysis of the session.",
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "queued",
+                        "running",
+                        "completed",
+                        "skipped",
+                        "error"
+                      ],
+                      "title": "Status",
+                      "type": "string"
+                    },
+                    "summary": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Summary"
+                    },
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/AgentSessionAnalysisDataValue"
+                      },
+                      "title": "Data",
+                      "type": "array"
+                    },
+                    "criteria_results": {
+                      "items": {
+                        "$ref": "#/components/schemas/AgentSessionAnalysisCriterionResult"
+                      },
+                      "title": "Criteria Results",
+                      "type": "array"
+                    },
+                    "error": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "error: why the analysis failed. Null for every other status.",
+                      "title": "Error"
+                    },
+                    "transcript_incomplete": {
+                      "default": false,
+                      "description": "True when the transcript still looked cut short after the analysis waited for it, so the summary, data and criteria may rest on an incomplete conversation. Can be true for completed and skipped.",
+                      "title": "Transcript Incomplete",
+                      "type": "boolean"
+                    },
+                    "finished_at": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "When the analysis finished, as an RFC 3339 timestamp in UTC, for example `2026-07-20T06:05:07.250000Z`. Null while it has not finished.",
+                      "title": "Finished At"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflict",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "URI no longer exists and has been permanently removed",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The user has sent too many requests in a given amount of time (\"rate limiting\")",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agent Sessions"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "Rerun Session Analysis",
+            "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/agent/sessions/<session-id>/analysis/rerun \\\n  --header 'Authorization: Bearer <token>'"
           }
         ]
       }
@@ -4135,10 +4478,312 @@
         ]
       }
     },
+    "/v1/agent/agents/{agent_id}/clone": {
+      "post": {
+        "summary": "Clone Agent",
+        "description": "Copy an agent into a new draft agent in the same workspace. The body is\noptional: `name` (1 to 120 characters, like Create Agent) names the copy;\nother fields are rejected with 422. Without a name the copy is named\n`<name> copy`, with the source name cut to 115 characters so the name stays\nwithin 120 and still ends in ` copy`; if that would be identical to the\nsource's own name, the copy is named `<name> copy 2` (cut the same way).\nThe copy keeps the source's\ndescription. It takes the source's draft configuration (including\nsecrets, tools, integration connections and the data retention setting)\nand any workspace knowledge sources. It starts unpublished: publish it\nbefore creating sessions with it. Public access, allowed origins and\nsession overrides start at their defaults.\n\nNot copied: the version history, agent-private knowledge sources, phone\nnumbers and tests. An archived source agent is a 404. Rename the copy with\n`PATCH /v1/agent/agents/{agent_id}`.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Document created, URL follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "agent_id": {
+                      "title": "Agent Id",
+                      "type": "string"
+                    },
+                    "workspace_id": {
+                      "title": "Workspace Id",
+                      "type": "string"
+                    },
+                    "name": {
+                      "title": "Name",
+                      "type": "string"
+                    },
+                    "description": {
+                      "default": "",
+                      "title": "Description",
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "active",
+                        "archived"
+                      ],
+                      "title": "Status",
+                      "type": "string"
+                    },
+                    "publication_state": {
+                      "description": "`live` once at least one version is published; `draft` agents cannot take sessions yet.",
+                      "enum": [
+                        "live",
+                        "draft"
+                      ],
+                      "title": "Publication State",
+                      "type": "string"
+                    },
+                    "public_enabled": {
+                      "default": false,
+                      "title": "Public Enabled",
+                      "type": "boolean"
+                    },
+                    "allowed_origins": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "title": "Allowed Origins",
+                      "type": "array"
+                    },
+                    "restrict_origins": {
+                      "default": false,
+                      "description": "Whether public access is limited to `allowed_origins`. When false, any origin can start a public session.",
+                      "title": "Restrict Origins",
+                      "type": "boolean"
+                    },
+                    "overrides_allowed": {
+                      "items": {
+                        "enum": [
+                          "first_message",
+                          "system_prompt",
+                          "voice_id",
+                          "language",
+                          "asr.model",
+                          "llm.fallback"
+                        ],
+                        "type": "string"
+                      },
+                      "title": "Overrides Allowed",
+                      "type": "array"
+                    },
+                    "created_at": {
+                      "format": "date-time",
+                      "title": "Created At",
+                      "type": "string"
+                    },
+                    "updated_at": {
+                      "format": "date-time",
+                      "title": "Updated At",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "agent_id",
+                    "workspace_id",
+                    "name",
+                    "status",
+                    "publication_state",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agents"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "Clone Agent",
+            "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/agent/agents/<agent-id>/clone \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'Content-Type: application/json' \\\n  --data '{\"name\": \"Aria (Spanish)\"}'"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Name of the copy. Omitted, the copy is named `<source name> copy`."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/agent/agents/{agent_id}/config": {
       "get": {
         "summary": "Get Draft Config",
-        "description": "Read the agent's current draft configuration — the state the next publish\nwill freeze. Sessions run the latest published version, not the draft; use\nthe versions endpoints to see what is live. Webhook signing secrets are\nwrite-only and reported as `has_secret`.",
+        "description": "Read the agent's current draft configuration — the state the next publish\nwill freeze. Sessions run the live version (`is_live: true` in the versions\nendpoints), not the draft, and after a rollback the live version is not\nnecessarily the newest one. Webhook signing secrets are write-only and\nreported as `has_secret`.",
         "security": [
           {
             "BearerAuth": []
@@ -4699,10 +5344,354 @@
         ]
       }
     },
+    "/v1/agent/agents/{agent_id}/llm/custom/test": {
+      "post": {
+        "summary": "Test Custom LLM Endpoint",
+        "description": "Check that the agent's saved custom LLM works. Fish sends one streamed\nchat-completions turn to the endpoint saved in the draft's `llm.custom`,\nusing its `base_url`, `model`, API key and headers, with the draft's\nsystem prompt, a fixed user message and the draft's tools, and reports\nwhat came back. There is no request body.\n\nThe test reads the draft, so a change saved with\n`PATCH /v1/agent/agents/{agent_id}/config` can be tested right away. Calls use the published version: publish once the\ntest passes. To test a different endpoint, save it to `llm.custom` first.\nAn agent with no custom LLM, or one saved without an API key, returns 422.\nAny request body field also returns 422.\n\nProblems with your endpoint (unreachable or blocked host, timeout, a\nnon-2xx status, a reply that is not a server-sent-event stream) are not\nHTTP errors: the call returns 200 and `error` says what went wrong. To\nbranch on the outcome, read `type` and `reason`: they use the same values\nas `llm_endpoint_errors` in the session detail, so an error found here is\nthe one you would see on a call. `error` stays as a readable explanation.\n\nThe test itself has fixed limits. It sends one turn and does not retry.\nFish waits up to 10 seconds for the response headers and up to 10 seconds\nfor the first content, and gives up after 20 seconds in total. It reads at\nmost 256 KB of the response and does not follow redirects. The API key and\nyour custom headers are never written to logs or echoed back; where your\nendpoint's reply quotes them, they are masked in `error`.\n\nEach team can make 30 of these calls per minute; the 31st within the same\nminute returns 429 and the count starts again the next minute.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Result of testing a custom LLM endpoint. A problem with your endpoint is\nreported here, not as an HTTP error: `error` explains it and `type` and\n`reason` name it.",
+                  "properties": {
+                    "status_code": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "HTTP status your endpoint returned; null when it was never reached.",
+                      "title": "Status Code"
+                    },
+                    "streams_content": {
+                      "default": false,
+                      "description": "True when your endpoint streamed at least one chunk with text or a tool call.",
+                      "title": "Streams Content",
+                      "type": "boolean"
+                    },
+                    "tools_sent": {
+                      "default": 0,
+                      "description": "Number of the agent's tools included in the request, in OpenAI function format.",
+                      "title": "Tools Sent",
+                      "type": "integer"
+                    },
+                    "tool_calls_returned": {
+                      "default": 0,
+                      "description": "Number of distinct tool calls your endpoint streamed back.",
+                      "title": "Tool Calls Returned",
+                      "type": "integer"
+                    },
+                    "ttft_ms": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Milliseconds from sending the request to the first chunk with text or a tool call; null when none arrived.",
+                      "title": "Ttft Ms"
+                    },
+                    "latency_ms": {
+                      "description": "Total test time in milliseconds.",
+                      "title": "Latency Ms",
+                      "type": "integer"
+                    },
+                    "error": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Readable explanation when the test failed; null on success. It is written for people and may change, so branch on `type` and `reason` instead.",
+                      "title": "Error"
+                    },
+                    "type": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "http_error",
+                            "timeout",
+                            "connection_error",
+                            "invalid_response"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Kind of failure, with the same values as `type` in a session's `llm_endpoint_errors`: `http_error` (your endpoint answered with a non-2xx status), `timeout`, `connection_error` (no answer) or `invalid_response` (a 2xx reply that was not usable). Null when the test succeeded.",
+                      "title": "Type"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "dns_failed",
+                            "connection_refused",
+                            "connection_reset",
+                            "tls_failed",
+                            "address_not_allowed",
+                            "not_event_stream",
+                            "stream_incomplete",
+                            "empty_reply",
+                            "refused",
+                            "unknown"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Detail for `connection_error` and `invalid_response`, with the same values as `reason` in `llm_endpoint_errors`. For `connection_error`: `dns_failed`, `connection_refused`, `connection_reset`, `tls_failed`, `address_not_allowed` (an address Fish does not call) or `unknown`. For `invalid_response`: `not_event_stream` (the reply was not a stream), `empty_reply` (no text and no tool call) or `unknown` (the stream carried an error). Null otherwise.",
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "latency_ms"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The user has sent too many requests in a given amount of time (\"rate limiting\")",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agents"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "Test Custom LLM Endpoint",
+            "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/agent/agents/<agent-id>/llm/custom/test \\\n  --header 'Authorization: Bearer <token>'"
+          }
+        ]
+      }
+    },
     "/v1/agent/agents/{agent_id}/publish": {
       "post": {
         "summary": "Publish Agent",
-        "description": "Freeze the current draft into an immutable version and make it the live\nconfiguration for new sessions. Each new version gets the next\nversion_number. If the draft already matches the live version, no version\nis created and the live version comes back with `created: false`.\n\nThe response describes what was published:\n- `version_number` and `config_hash` identify the version.\n- `config` is the configuration exactly as published. Check your\n  read-back against it, not against the request you sent.\n- `created` tells whether this call made a new version.\n\nPublishing copies the draft as it is stored. It does not change any field.\nWrites do normalize some values, see Update Draft Config.\n\nThe body is optional:\n- `expected_config_hash` publishes only while the draft still has that\n  config_hash. Take it from Get Draft Config or Update Draft Config. On a\n  mismatch the call returns 409 with `reason: \"draft_changed\"` and the\n  draft's current `config_hash`. Nothing is written.\n- `config` applies draft changes first, in the same shape as Update Draft\n  Config. The changes and the publish are one atomic step. If either fails,\n  the draft stays as it was.\n- With both, `expected_config_hash` is checked against the draft before\n  `config` is applied.\n- `version_title` and `version_description` label a new version.",
+        "description": "Freeze the current draft into an immutable version and make it the live\nconfiguration for new sessions. Each new version gets the next\nversion_number. If the draft already matches the live version, no version\nis created and the live version comes back with `created: false`. A publish\nthat creates a version is recorded, see List Deployments.\n\nThe response describes what was published:\n- `version_number` and `config_hash` identify the version.\n- `config` is the configuration exactly as published. Check your\n  read-back against it, not against the request you sent.\n- `created` tells whether this call made a new version.\n\nPublishing copies the draft as it is stored. It does not change any field.\nWrites do normalize some values, see Update Draft Config.\n\nThe body is optional:\n- `expected_config_hash` publishes only while the draft still has that\n  config_hash. Take it from Get Draft Config or Update Draft Config. On a\n  mismatch the call returns 409 with `reason: \"draft_changed\"` and the\n  draft's current `config_hash`. Nothing is written.\n- `config` applies draft changes first, in the same shape as Update Draft\n  Config. The changes and the publish are one atomic step. If either fails,\n  the draft stays as it was.\n- With both, `expected_config_hash` is checked against the draft before\n  `config` is applied.\n- `version_title` and `version_description` label a new version.",
         "security": [
           {
             "BearerAuth": []
@@ -4766,6 +5755,11 @@
                       "title": "Published At",
                       "type": "string"
                     },
+                    "is_live": {
+                      "description": "Whether this is the version new sessions run. Exactly one version of an agent is live, and after a rollback it is not necessarily the highest version_number.",
+                      "title": "Is Live",
+                      "type": "boolean"
+                    },
                     "config": {
                       "$ref": "#/components/schemas/PublicAgentConfigEntity",
                       "description": "The immutable configuration snapshot this version pinned at publish time."
@@ -4780,6 +5774,7 @@
                     "version_number",
                     "config_hash",
                     "published_at",
+                    "is_live",
                     "config",
                     "created"
                   ],
@@ -5025,7 +6020,7 @@
     "/v1/agent/agents/{agent_id}/versions": {
       "get": {
         "summary": "List Agent Versions",
-        "description": "The publish history, newest first. The highest version_number is what live\nsessions run. Compare a version's config_hash with the draft's to detect\nunpublished changes. A version published before a change in how the hash\nis computed keeps the hash it froze with; a publish that finds the draft\nunchanged realigns the live version's hash instead of creating an\nidentical version. Superseded versions keep their frozen hash.",
+        "description": "The publish history, newest first. The version with `is_live: true` is what\nnew sessions run; after a rollback it is not necessarily the highest\nversion_number. Compare a version's config_hash with the draft's to detect\nunpublished changes. A version published before a change in how the hash\nis computed keeps the hash it froze with; a publish that finds the draft\nunchanged realigns the live version's hash instead of creating an\nidentical version. Superseded versions keep their frozen hash.",
         "security": [
           {
             "BearerAuth": []
@@ -5394,6 +6389,11 @@
                       "title": "Published At",
                       "type": "string"
                     },
+                    "is_live": {
+                      "description": "Whether this is the version new sessions run. Exactly one version of an agent is live, and after a rollback it is not necessarily the highest version_number.",
+                      "title": "Is Live",
+                      "type": "boolean"
+                    },
                     "config": {
                       "$ref": "#/components/schemas/PublicAgentConfigEntity",
                       "description": "The immutable configuration snapshot this version pinned at publish time."
@@ -5403,6 +6403,7 @@
                     "version_number",
                     "config_hash",
                     "published_at",
+                    "is_live",
                     "config"
                   ],
                   "type": "object"
@@ -5524,6 +6525,858 @@
         },
         "tags": [
           "Agents"
+        ]
+      },
+      "patch": {
+        "summary": "Update Version Labels",
+        "description": "Change the title and description of a published version, including the\nlive one. Only the labels change: the frozen configuration and its\n`config_hash` stay as they were. An explicit `null` clears a label, an\nomitted field keeps its value, and `{}` changes nothing.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "path",
+            "name": "version_number",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Version Number",
+              "type": "integer"
+            },
+            "deprecated": false
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicAgentVersionUpdatePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "version_number": {
+                      "title": "Version Number",
+                      "type": "integer"
+                    },
+                    "version_title": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Version Title"
+                    },
+                    "version_description": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Version Description"
+                    },
+                    "config_hash": {
+                      "title": "Config Hash",
+                      "type": "string"
+                    },
+                    "published_at": {
+                      "format": "date-time",
+                      "title": "Published At",
+                      "type": "string"
+                    },
+                    "is_live": {
+                      "description": "Whether this is the version new sessions run. Exactly one version of an agent is live, and after a rollback it is not necessarily the highest version_number.",
+                      "title": "Is Live",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "version_number",
+                    "config_hash",
+                    "published_at",
+                    "is_live"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agents"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "Update Version Labels",
+            "source": "curl --request PATCH \\\n  --url https://api.fish.audio/v1/agent/agents/<agent-id>/versions/3 \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"version_title\": \"Tighter greeting\",\n    \"version_description\": null\n  }'"
+          }
+        ]
+      }
+    },
+    "/v1/agent/agents/{agent_id}/versions/{version_number}/rollback": {
+      "post": {
+        "summary": "Roll Back To Version",
+        "description": "Make a published version the live one: the version new sessions run. The\ntarget can be older or newer than the current live version, so the same\ncall switches back to the latest version after a rollback.\n\nNothing is created and the draft is not touched: it keeps its current\ncontent, including unpublished edits (`GET /config` shows a `config_hash`\ndifferent from the live version's if they differ). Sessions in progress\nkeep the version they started on; new sessions and incoming calls use the\ntarget at once. Agent-level settings (name, description, public access,\nallowed origins, overridable fields) and data retention are not part of a\nversion and do not move.\n\nPublishing after a rollback publishes the draft: if it differs from the\nlive version, a new version is created with the next version_number.\n\nThe response is `version` (the live version, `is_live: true`),\n`previous_version_number` and `changed`. If the target is already live,\nnothing is written and `changed` is `false`. Every change is recorded: see\nList Deployments.\n\nThe body is optional:\n- `expected_live_version` switches only while that is the live version\n  number. Take it from List Agent Versions. Otherwise the call returns 409\n  with `reason: \"live_changed\"` and `live_version_number`. Nothing is\n  written.\n- `reason` is stored on the deployment record.\n\n409 with `reason: \"missing_references\"` means the target version uses\nsomething that no longer exists: a knowledge source (deleted or archived,\nor its pinned revision) or an integration connection (deleted). `missing`\nlists each as `{type, id}`. Restore it or choose another version; the live\nversion stays.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "path",
+            "name": "version_number",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Version Number",
+              "type": "integer"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "version": {
+                      "$ref": "#/components/schemas/PublicAgentVersionSummary",
+                      "description": "The version that is live now (`is_live: true`)."
+                    },
+                    "previous_version_number": {
+                      "description": "The version that was live before the call.",
+                      "title": "Previous Version Number",
+                      "type": "integer"
+                    },
+                    "changed": {
+                      "description": "Whether the live version moved. False when the target was already live; nothing is written then.",
+                      "title": "Changed",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "previous_version_number",
+                    "changed"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflict",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agents"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "Roll Back",
+            "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/agent/agents/<agent-id>/versions/2/rollback \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"expected_live_version\": 3,\n    \"reason\": \"The new booking tool returns 404 until the backend ships\"\n  }'"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "expected_live_version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Switch only while this is the live version number. Otherwise 409 with reason `live_changed` and nothing is written."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Why the live version is moving. Kept on the deployment record."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent/agents/{agent_id}/deployments": {
+      "get": {
+        "summary": "List Deployments",
+        "description": "Every change of the agent's live version, newest first: each publish that\ncreated a version and each rollback. Use it to see what was live when,\nand who or what moved it (`source`: `console`, `api`, or `unknown` for\nchanges from before deployments were recorded).\n\nPaginate with `cursor` (from `next_cursor`) or `page`; the two are mutually\nexclusive.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "description": "",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Cursor"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "description": "1-based page number; mutually exclusive with cursor.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Page"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "include_total",
+            "description": "",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Total",
+              "type": "boolean"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "description": "",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "deployments": {
+                      "items": {
+                        "$ref": "#/components/schemas/PublicAgentDeployment"
+                      },
+                      "title": "Deployments",
+                      "type": "array"
+                    },
+                    "has_more": {
+                      "title": "Has More",
+                      "type": "boolean"
+                    },
+                    "next_cursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Next Cursor"
+                    },
+                    "total": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Total"
+                    }
+                  },
+                  "required": [
+                    "deployments",
+                    "has_more"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agents"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "List Deployments",
+            "source": "curl --request GET \\\n  --url 'https://api.fish.audio/v1/agent/agents/<agent-id>/deployments?page_size=10' \\\n  --header 'Authorization: Bearer <token>'"
+          }
         ]
       }
     },
@@ -9329,7 +11182,7 @@
       },
       "delete": {
         "summary": "Delete Knowledge Source",
-        "description": "Delete a knowledge source. Returns 409 while any agent still references it\n— in its draft or in its currently published version (sessions resolve\nsources at call time, so deleting a published reference would change a\nrunning agent). Check `GET /v1/agent/knowledge-sources/{source_id}/agents`,\ndetach via the agent config, and republish if needed before deleting.",
+        "description": "Delete a knowledge source. Returns 409 while any agent still references it\n— in its draft or in its live version (sessions resolve sources at call\ntime, so deleting a live reference would change a running agent). Check\n`GET /v1/agent/knowledge-sources/{source_id}/agents`, detach via the agent\nconfig, and republish if needed before deleting.",
         "security": [
           {
             "BearerAuth": []
@@ -9510,7 +11363,7 @@
     "/v1/agent/knowledge-sources/{source_id}/agents": {
       "get": {
         "summary": "List Agents Using Knowledge Source",
-        "description": "Every agent that references this source in its draft or currently\npublished configuration — the pre-flight check before a delete.",
+        "description": "Every agent that references this source in its draft or live\nversion's configuration — the pre-flight check before a delete.",
         "security": [
           {
             "BearerAuth": []
@@ -12108,6 +13961,356 @@
         "tags": [
           "Agent Tools"
         ]
+      }
+    },
+    "/v1/agent/tools/{tool_id}/test": {
+      "post": {
+        "summary": "Test Tool",
+        "description": "Call a webhook tool's endpoint once, the way an agent would during a\nconversation: the stored method, URL, headers (credentials included),\nbody template and request signing are applied to `arguments`, and the\nresponse comes back in the result. `{{name}}` placeholders in the URL are\nfilled in from `arguments` too, with each value URI-encoded as in\nJavaScript's `encodeURIComponent`; a placeholder with no value becomes\nempty. The URL is checked again after that, so a host that is not allowed\nreturns 400. **This is a real request to your\nendpoint and can have side effects**, such as creating a record.\n\nThe body is optional; leaving it out is the same as sending `{}`. Unknown\nrequest fields return 422. Client tools have no server-side request and\nreturn 400, as does a URL or host that is not allowed or a header that does\nnot render to a valid value.\n\nA failure to reach your endpoint is not an HTTP error: the call returns\n200 and `error` says what went wrong.\n\nEach team can make 30 of these calls per minute; the 31st within the same\nminute returns 429 and the count starts again the next minute.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Tool Id",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Result of one real request to a webhook tool's endpoint. A failure to\nreach your endpoint is reported in `error`, not as an HTTP error.",
+                  "properties": {
+                    "status_code": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "HTTP status your endpoint returned; null when it was never reached.",
+                      "title": "Status Code"
+                    },
+                    "status_text": {
+                      "default": "",
+                      "description": "Reason phrase that came with the status, if any.",
+                      "title": "Status Text",
+                      "type": "string"
+                    },
+                    "latency_ms": {
+                      "description": "Time from sending the request to the response, in milliseconds.",
+                      "title": "Latency Ms",
+                      "type": "integer"
+                    },
+                    "response_body": {
+                      "default": "",
+                      "description": "Response body as text, cut to a size limit (see `response_truncated`).",
+                      "title": "Response Body",
+                      "type": "string"
+                    },
+                    "response_headers": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "Response headers from your endpoint.",
+                      "title": "Response Headers",
+                      "type": "object"
+                    },
+                    "response_truncated": {
+                      "default": false,
+                      "description": "True when `response_body` was cut because the response was larger than the limit.",
+                      "title": "Response Truncated",
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Short reason when the request could not be completed; null when your endpoint answered.",
+                      "title": "Error"
+                    }
+                  },
+                  "required": [
+                    "latency_ms"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The user has sent too many requests in a given amount of time (\"rate limiting\")",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agent Tools"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "Test Webhook Tool",
+            "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/agent/tools/<tool-id>/test \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"arguments\": {\"date\": \"2026-07-03\"}\n  }'"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "arguments": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "Values for the tool's arguments, as the agent would supply them during a call. Omit for none."
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/agent/tools/{tool_id}/signing-secret": {
@@ -20097,9 +22300,10 @@
         ]
       }
     },
-    "/v1/asr": {
-      "post": {
-        "summary": "Speech to Text",
+    "/v1/audit-logs": {
+      "get": {
+        "summary": "List audit events",
+        "description": "A team's security audit events (sign-ins, API keys, voice models, team\nmembers, self-host deployments) in the order they entered the log, for\na SIEM to poll. Requires an API key created with the `audit_log:read`\nscope by an owner or admin of a team with audit logs enabled.\n\nStore `next_cursor` and pass it as `cursor` on the next call; it is set\neven when a page is empty. Call again at once while `has_more` is true.\nEvents appear about 5 minutes after they happen, and the same event can\nbe returned more than once: deduplicate on `id`.",
         "security": [
           {
             "BearerAuth": []
@@ -20107,98 +22311,138 @@
         ],
         "parameters": [
           {
-            "in": "header",
-            "name": "model",
-            "description": "Specify which speech-to-text model to use.",
+            "in": "query",
+            "name": "cursor",
+            "description": "The `next_cursor` of the previous call. Omit on the first call; mutually exclusive with `since`.",
             "required": false,
             "schema": {
-              "default": "transcribe-1",
-              "enum": [
-                "transcribe-1",
-                "transcribe-1-pro",
-                "transcribe-2-pro"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ],
-              "title": "Model",
-              "type": "string"
+              "default": null,
+              "title": "Cursor"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "description": "First call only: ISO-8601 instant to start from (inclusive), at most 90 days ago. Defaults to 24 hours ago.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Since"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "description": "Events per page (1-1000).",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "description": "Comma-separated categories, e.g. `auth,api_key`.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Category"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "description": "Comma-separated actions, e.g. `auth.sign_in`.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Action"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "description": "",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "success",
+                    "failure"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Outcome"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "team_id",
+            "description": "Optional: the team you expect the key to belong to. A key always reads its own team; a different value is refused.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Team Id"
             },
             "deprecated": false
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "properties": {
-                  "audio": {
-                    "description": "Audio file to be converted to text",
-                    "format": "binary",
-                    "title": "Audio",
-                    "type": "string"
-                  },
-                  "language": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Optional hint. The language is auto-detected regardless; the detected language is returned as `language_code`.",
-                    "title": "Language"
-                  },
-                  "ignore_timestamps": {
-                    "default": true,
-                    "description": "Whether to return precise timestamps in the text, this will increase the latency in audio shorter than 30 seconds",
-                    "title": "Ignore Timestamps",
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "audio"
-                ],
-                "type": "object"
-              }
-            },
-            "application/msgpack": {
-              "schema": {
-                "properties": {
-                  "audio": {
-                    "description": "Audio file to be converted to text",
-                    "format": "binary",
-                    "title": "Audio",
-                    "type": "string"
-                  },
-                  "language": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Optional hint. The language is auto-detected regardless; the detected language is returned as `language_code`.",
-                    "title": "Language"
-                  },
-                  "ignore_timestamps": {
-                    "default": true,
-                    "description": "Whether to return precise timestamps in the text, this will increase the latency in audio shorter than 30 seconds",
-                    "title": "Ignore Timestamps",
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "audio"
-                ],
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Request fulfilled, document follows",
@@ -20206,54 +22450,73 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "description": "One page of a team's audit events in ascending ``published_at`` order.",
                   "properties": {
-                    "text": {
-                      "title": "Text",
+                    "schema_version": {
+                      "const": "1",
+                      "default": "1",
+                      "title": "Schema Version",
                       "type": "string"
                     },
-                    "duration": {
-                      "description": "Duration of the audio in seconds",
-                      "title": "Duration",
-                      "type": "number"
-                    },
-                    "segments": {
+                    "events": {
                       "items": {
-                        "$ref": "#/components/schemas/ASRSegment"
+                        "$ref": "#/components/schemas/AuditLogV1Event"
                       },
-                      "title": "Segments",
+                      "title": "Events",
                       "type": "array"
                     },
-                    "language_code": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ],
-                      "default": null,
-                      "description": "Detected language as an ISO 639-1 code (e.g. `en`, `ja`). Omitted if no language is detected.",
-                      "title": "Language Code"
+                    "has_more": {
+                      "description": "More events are ready now: call again with `next_cursor`.",
+                      "title": "Has More",
+                      "type": "boolean"
                     },
-                    "language": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ],
-                      "default": null,
-                      "description": "Detected language name (e.g. `English`). For display only; use `language_code` in code.",
-                      "title": "Language"
+                    "next_cursor": {
+                      "description": "Always set. Store it and pass it as `cursor` on the next call, even when this page is empty.",
+                      "title": "Next Cursor",
+                      "type": "string"
                     }
                   },
                   "required": [
-                    "text",
-                    "duration",
-                    "segments"
+                    "events",
+                    "has_more",
+                    "next_cursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
                   ],
                   "type": "object"
                 }
@@ -20297,8 +22560,82 @@
               }
             }
           },
-          "402": {
-            "description": "No payment -- see charging schemes",
+          "403": {
+            "description": "Request forbidden -- authorization will not help",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The user has sent too many requests in a given amount of time (\"rate limiting\")",
             "headers": {},
             "content": {
               "application/json": {
@@ -20373,7 +22710,7 @@
           }
         },
         "tags": [
-          "OpenAPI v1"
+          "Audit Logs"
         ]
       }
     },
@@ -20909,6 +23246,286 @@
             "label": "Join Two Clips",
             "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/audio/infill \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'model: drama-3' \\\n  --form 'prefix_audio=@first.wav' \\\n  --form 'suffix_audio=@second.wav' \\\n  --form-string 'transcript=Close the chamber door. Wait for the pressure to stabilize. Then start the recipe.' \\\n  --form 'format=mp3' \\\n  --output joined.mp3"
           }
+        ]
+      }
+    },
+    "/v1/asr": {
+      "post": {
+        "summary": "Speech to Text",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "model",
+            "description": "Specify which speech-to-text model to use.",
+            "required": false,
+            "schema": {
+              "default": "transcribe-1",
+              "enum": [
+                "transcribe-1",
+                "transcribe-1-pro",
+                "transcribe-2-pro"
+              ],
+              "title": "Model",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "audio": {
+                    "description": "Audio file to be converted to text",
+                    "format": "binary",
+                    "title": "Audio",
+                    "type": "string"
+                  },
+                  "language": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Optional hint. The language is auto-detected regardless; the detected language is returned as `language_code`.",
+                    "title": "Language"
+                  },
+                  "ignore_timestamps": {
+                    "default": true,
+                    "description": "Whether to return precise timestamps in the text, this will increase the latency in audio shorter than 30 seconds",
+                    "title": "Ignore Timestamps",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "audio"
+                ],
+                "type": "object"
+              }
+            },
+            "application/msgpack": {
+              "schema": {
+                "properties": {
+                  "audio": {
+                    "description": "Audio file to be converted to text",
+                    "format": "binary",
+                    "title": "Audio",
+                    "type": "string"
+                  },
+                  "language": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Optional hint. The language is auto-detected regardless; the detected language is returned as `language_code`.",
+                    "title": "Language"
+                  },
+                  "ignore_timestamps": {
+                    "default": true,
+                    "description": "Whether to return precise timestamps in the text, this will increase the latency in audio shorter than 30 seconds",
+                    "title": "Ignore Timestamps",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "audio"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "text": {
+                      "title": "Text",
+                      "type": "string"
+                    },
+                    "duration": {
+                      "description": "Duration of the audio in seconds",
+                      "title": "Duration",
+                      "type": "number"
+                    },
+                    "segments": {
+                      "items": {
+                        "$ref": "#/components/schemas/ASRSegment"
+                      },
+                      "title": "Segments",
+                      "type": "array"
+                    },
+                    "language_code": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Detected language as an ISO 639-1 code (e.g. `en`, `ja`). Omitted if no language is detected.",
+                      "title": "Language Code"
+                    },
+                    "language": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Detected language name (e.g. `English`). For display only; use `language_code` in code.",
+                      "title": "Language"
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "duration",
+                    "segments"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "No payment -- see charging schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "OpenAPI v1"
         ]
       }
     },
@@ -27918,7 +30535,7 @@
             "title": "End Reason"
           },
           "conversation_status": {
-            "description": "How the conversation went, derived from `status` and `end_reason`. Current values: `active` is still going; `resolved` ended normally, which does not mean the caller's problem was solved; `escalated` was transferred to a person; `missed` is a call nobody connected to; `error` is a conversation the platform ended because something failed. New values may be added, so treat an unknown value as a status you do not recognise rather than an error. Filter the list with `conversation_status`, which accepts only the values above.",
+            "description": "How the conversation went, derived from `status` and `end_reason`. Current values: `active` is still going; `resolved` ended normally, which does not mean the caller's problem was solved; `escalated` was transferred to a person; `missed` is a call nobody connected to, or one the caller left before the agent started; `error` is a conversation the platform ended because something failed. New values may be added, so treat an unknown value as a status you do not recognise rather than an error. Filter the list with `conversation_status`, which accepts only the values above.",
             "title": "Conversation Status",
             "type": "string"
           },
@@ -32843,7 +35460,8 @@
               {
                 "enum": [
                   "s2.1-pro",
-                  "drama-3"
+                  "drama-3",
+                  "s3-pro"
                 ],
                 "type": "string"
               },
@@ -34769,7 +37387,8 @@
             "default": "s2.1-pro",
             "enum": [
               "s2.1-pro",
-              "drama-3"
+              "drama-3",
+              "s3-pro"
             ],
             "title": "Tts Model",
             "type": "string"
@@ -35032,14 +37651,127 @@
             "format": "date-time",
             "title": "Published At",
             "type": "string"
+          },
+          "is_live": {
+            "description": "Whether this is the version new sessions run. Exactly one version of an agent is live, and after a rollback it is not necessarily the highest version_number.",
+            "title": "Is Live",
+            "type": "boolean"
           }
         },
         "required": [
           "version_number",
           "config_hash",
-          "published_at"
+          "published_at",
+          "is_live"
         ],
         "title": "PublicAgentVersionSummary",
+        "type": "object"
+      },
+      "PublicAgentVersionUpdatePayload": {
+        "additionalProperties": false,
+        "description": "Version label edit. Explicit null clears a label, an omitted field keeps\nit; `{}` writes nothing.",
+        "properties": {
+          "version_title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version Title"
+          },
+          "version_description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version Description"
+          }
+        },
+        "title": "PublicAgentVersionUpdatePayload",
+        "type": "object"
+      },
+      "PublicAgentDeployment": {
+        "description": "One change of the live version.",
+        "properties": {
+          "deployment_id": {
+            "title": "Deployment Id",
+            "type": "string"
+          },
+          "action": {
+            "description": "`publish`: a published draft became a new version and went live. `rollback`: the live version moved to an existing version.",
+            "enum": [
+              "publish",
+              "rollback"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "version_number": {
+            "description": "The version that went live.",
+            "title": "Version Number",
+            "type": "integer"
+          },
+          "previous_version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The version that was live before; null on the first publish.",
+            "title": "Previous Version Number"
+          },
+          "source": {
+            "description": "Where the change was made. `unknown` marks changes from before deployments were recorded.",
+            "enum": [
+              "console",
+              "api",
+              "unknown"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The `reason` given on a rollback; null otherwise.",
+            "title": "Reason"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment_id",
+          "action",
+          "version_number",
+          "source",
+          "created_at"
+        ],
+        "title": "PublicAgentDeployment",
         "type": "object"
       },
       "AgentTestAssertionResult": {
@@ -35276,6 +38008,13 @@
             },
             "title": "Llm Endpoint Errors",
             "type": "array"
+          },
+          "llm_fallbacks": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionLlmFallback"
+            },
+            "title": "Llm Fallbacks",
+            "type": "array"
           }
         },
         "title": "AgentTestSimulationResult",
@@ -35466,6 +38205,17 @@
             ],
             "default": null,
             "title": "Seq"
+          },
+          "answered_by_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentSessionLlmModelRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -38880,6 +41630,268 @@
           "output"
         ],
         "title": "PublicLLMTokenRates",
+        "type": "object"
+      },
+      "AuditLogV1Actor": {
+        "properties": {
+          "type": {
+            "description": "user, api_key, deploy_token, system or anonymous.",
+            "enum": [
+              "user",
+              "api_key",
+              "deploy_token",
+              "system",
+              "anonymous",
+              "support"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The user, API key or deploy token ID. Never a secret.",
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Human-readable actor, such as an email.",
+            "title": "Label"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The user behind an API key or deploy token.",
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "AuditLogV1Actor",
+        "type": "object"
+      },
+      "AuditLogV1Event": {
+        "description": "One audit event. Delivery is at least once: dedupe on ``id``.",
+        "properties": {
+          "schema_version": {
+            "const": "1",
+            "default": "1",
+            "description": "Version of this event's shape.",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "id": {
+            "description": "Unique, immutable event ID. Dedupe on it.",
+            "title": "Id",
+            "type": "string"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "description": "When the action happened (UTC).",
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "published_at": {
+            "description": "When the event entered the log pipeline (UTC); the order events are served in.",
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "category": {
+            "description": "auth, api_key, voice_model, team, ...",
+            "title": "Category",
+            "type": "string"
+          },
+          "action": {
+            "description": "Dot-delimited event name, e.g. auth.sign_in.",
+            "title": "Action",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "success",
+              "failure"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Http Status"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/AuditLogV1Actor"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditLogV1Target"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "source_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Ip"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Agent"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ISO 3166-1 alpha-2, from the edge.",
+            "title": "Country"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "description": "Event-specific, redacted context.",
+            "title": "Metadata",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "team_id",
+          "occurred_at",
+          "published_at",
+          "category",
+          "action",
+          "outcome",
+          "actor"
+        ],
+        "title": "AuditLogV1Event",
+        "type": "object"
+      },
+      "AuditLogV1Target": {
+        "properties": {
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Affected resource type.",
+            "title": "Type"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Affected resource ID.",
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Human-readable resource.",
+            "title": "Label"
+          }
+        },
+        "title": "AuditLogV1Target",
         "type": "object"
       },
       "ASRSegment": {
