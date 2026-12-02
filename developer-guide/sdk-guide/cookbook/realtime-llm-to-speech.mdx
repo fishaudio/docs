@@ -18,8 +18,8 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
 
 <CodeGroup>
 ```python Synchronous
+import subprocess
 from fishaudio import FishAudio
-from fishaudio.utils import play
 
 client = FishAudio()
 
@@ -29,7 +29,17 @@ def llm_tokens():
         yield token
 
 audio_stream = client.tts.stream_websocket(llm_tokens(), reference_id="<voice-id>", model="s3-pro")
-play(audio_stream)  # or: for chunk in audio_stream: send_to_client(chunk)
+
+# One ffplay process (part of ffmpeg) plays the audio from a pipe as it arrives
+player = subprocess.Popen(
+    ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"],
+    stdin=subprocess.PIPE,
+)
+for chunk in audio_stream:
+    player.stdin.write(chunk)  # or forward it: send_to_client(chunk)
+    player.stdin.flush()
+player.stdin.close()
+player.wait()
 ```
 
 ```python Asynchronous
@@ -50,6 +60,8 @@ async def main():
 asyncio.run(main())
 ```
 </CodeGroup>
+
+`fishaudio.utils.play()` collects the whole stream before it starts playing, so it suits finished audio, not this recipe.
 
 ## Force generation at a boundary
 
