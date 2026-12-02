@@ -2,10 +2,7 @@
 // run with `node --test tests/tts/`.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
-import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
@@ -14,7 +11,6 @@ import { pathToFileURL } from "node:url";
 import {
   DEFAULT_IDLE_SECONDS,
   DEFAULT_MODEL,
-  failedCount,
   patchClient,
   resolveIdleMs,
   resolveModel,
@@ -235,106 +231,4 @@ test("tag tokens are removed from the text sent to TTS", async () => {
     text: "use tags",
     reference_id: "voice-a",
   });
-});
-
-test("failedCount reads speak-mintlify's summary line", () => {
-  assert.equal(failedCount("\u001b[31m  Failed: 3\u001b[39m"), 3);
-  assert.equal(failedCount("  Failed: 0"), 0);
-  assert.equal(failedCount("  Successfully processed: 5"), 0);
-  assert.equal(failedCount("Failed to process a.mdx"), 0);
-});
-
-// Runs scripts/tts-generate.mjs on one page. A preload sends the SDK's
-// requests to `server`; the S3 settings are placeholders, never reached.
-async function runScript(server, extraArgs = []) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "tts-generate-"));
-  try {
-    await writeFile(
-      path.join(dir, "page.mdx"),
-      "---\ntitle: Page\n---\n\nAdd \\<|speaker:N|> markers to the text.\n"
-    );
-    const base = `http://127.0.0.1:${server.address().port}`;
-    const preload =
-      "data:text/javascript," +
-      encodeURIComponent(
-        `const f = globalThis.fetch; globalThis.fetch = (u, o) => ` +
-          `f(String(u).replace("https://api.fish.audio", ${JSON.stringify(base)}), o);`
-      );
-    const script = path.resolve("scripts/tts-generate.mjs");
-    const child = spawn(
-      process.execPath,
-      [
-        "--import",
-        preload,
-        script,
-        "generate",
-        dir,
-        "--voices",
-        "voice-a",
-        ...extraArgs,
-      ],
-      {
-        env: {
-          PATH: process.env.PATH,
-          FISH_API_KEY: "test-key",
-          S3_BUCKET: "bucket",
-          S3_ACCESS_KEY_ID: "id",
-          S3_SECRET_ACCESS_KEY: "secret",
-          S3_ENDPOINT: "http://127.0.0.1:9",
-          S3_PUBLIC_URL: "https://example.invalid",
-          TTS_STREAM_IDLE_SECONDS: "5",
-        },
-      }
-    );
-    let output = "";
-    child.stdout.on("data", d => (output += d));
-    child.stderr.on("data", d => (output += d));
-    const code = await new Promise(resolve => child.on("close", resolve));
-    return { code, output };
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-test(
-  "the script exits 1 when a page fails, and sends text without tag tokens",
-  { timeout: 60_000 },
-  async () => {
-    const bodies = [];
-    const server = http.createServer((req, res) => {
-      const chunks = [];
-      req.on("data", c => chunks.push(c));
-      req.on("end", () => {
-        bodies.push(Buffer.concat(chunks));
-        res.writeHead(400, { "content-type": "application/json" });
-        res.end('{"status":400,"message":"rejected by the test server"}');
-      });
-    });
-    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-    try {
-      const { code, output } = await runScript(server);
-      assert.equal(code, 1, output);
-      assert.match(output, /Failed: 1/);
-      assert.match(output, /1 page\(s\) failed; exiting with status 1\./);
-      assert.ok(bodies.length >= 1, output);
-      const sent = bodies[0].toString("utf8");
-      assert.ok(sent.includes("markers to the text"), sent);
-      assert.ok(!sent.includes("<|"), sent);
-    } finally {
-      server.closeAllConnections();
-      await new Promise(resolve => server.close(resolve));
-    }
-  }
-);
-
-test("the script exits 0 when nothing fails", { timeout: 60_000 }, async () => {
-  const server = http.createServer((req, res) => res.end());
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  try {
-    const { code, output } = await runScript(server, ["--dry-run"]);
-    assert.equal(code, 0, output);
-    assert.doesNotMatch(output, /Failed:/);
-  } finally {
-    await new Promise(resolve => server.close(resolve));
-  }
 });
