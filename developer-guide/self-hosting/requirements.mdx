@@ -4,42 +4,42 @@ description: "Hardware, platform, and network baselines for a self-hosted deploy
 icon: "microchip"
 ---
 
-These are the baselines Fish Audio deploys against. Throughput and time-to-first-audio
-depend on your GPU, text length, and concurrency, so confirm sizing with your account
-team and measure on your own hardware before you commit to a capacity plan.
+These are the baselines Fish Audio deploys against. Throughput and latency depend on
+your GPU and your traffic. Confirm sizing with your account team, and measure on your
+own hardware before you commit to a capacity plan.
 
 ## Hardware
 
-| Requirement   | Detail                                                                                                                                                                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hosts         | Linux x86-64 on every machine, CPU-only Kubernetes nodes included.                                                                                                                                                              |
-| GPU type      | NVIDIA. The types, and the GPU count, depend on the model: see [Models](/developer-guide/self-hosting/models). Contact Fish Audio before standardizing on a GPU not listed there.                                                |
-| GPU count     | **Two** in most deployments: one for the inference worker, one for the vocoder.<br />**One more**: timestamp alignment, where available.<br />**More**: adds throughput as more replicas or containers; size it with your account team. |
-| MIG           | Disable MIG unless the configuration has been validated with Fish Audio.                                                                                                                                                        |
-| NVIDIA driver | Must support CUDA 13.x and your card's compute capability.                                                                                                                                                                      |
+| Requirement   | Detail                                                                                                     |
+| ------------- | ---------------------------------------------------------------------------------------------------------- |
+| Hosts         | Linux x86-64 on every machine, CPU-only Kubernetes nodes included.                                         |
+| GPUs          | NVIDIA. How many depends on the model and its options: see [Models](/developer-guide/self-hosting/models). |
+| MIG           | Disable MIG unless the configuration has been validated with Fish Audio.                                   |
+| NVIDIA driver | 580 or newer (CUDA 13), supporting your card's compute capability.                                         |
 
 ## Network
 
-| Traffic    | Requirement                                                                                                                                                                  |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install    | Access to the Fish Audio registry to pull the images and, on Helm, the chart. For a site with no outbound access, see [Air-gapped deployments](/developer-guide/self-hosting/air-gapped). |
-| Billing    | Online reaches `api.fish.audio` over HTTPS; Networked Ledger reaches a storage bucket Fish Audio provides, named on the deployment's page. Allow these without TLS inspection: a deployment that cannot sync its license for a week stops serving. Air-gapped needs no outbound access. |
-| Voice sync | Optional, and on for an Online All-in-One. The deployment downloads voices from Fish Audio over HTTPS. |
-| Inbound    | Your own ingress, load balancer, or private endpoint, with DNS and TLS in place before production traffic.                                                                  |
+| Traffic    | Requirement                                                                                                                                                                                                                                                                                    |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install    | Access to the Fish Audio registry, to pull the images and, on Helm, the chart. For a site with no outbound access, see [Air-gapped deployments](/developer-guide/self-hosting/air-gapped).                                                                                                     |
+| Billing    | Online reaches `api.fish.audio` over HTTPS. Networked Ledger reaches a storage bucket Fish Audio provides, named on the deployment's page. Air-gapped needs no outbound access. Allow this traffic without TLS inspection: a deployment that cannot sync its license for a week stops serving. |
+| Voice sync | Text to speech only. Optional, and on for an Online All-in-One. The deployment downloads voices from Fish Audio over HTTPS.                                                                                                                                                                    |
+| Inbound    | Your own ingress, load balancer, or private endpoint, with DNS and TLS in place before production traffic. For speech to text, every proxy on the way must allow 200 MiB uploads, 20-minute responses, and hour-long WebSocket sessions.                                                       |
 
 ## Platform-specific requirements
 
 ### Helm (Kubernetes)
 
-| Requirement     | Detail                                                                                                                                                       |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Control plane   | 3 CPU-only nodes, roughly 4 vCPU and 16 GB RAM each, for the control plane or, on managed Kubernetes, the system node group.                                 |
-| CPU workloads   | Roughly 28 vCPU and 125 GiB of memory requests for the non-GPU services, beyond the control plane. Provide a CPU node group, or leave GPU nodes schedulable for them.                  |
-| Shared storage  | At least 1 TB of EFS, NFS, or equivalent, mounted at the same path on every node (`/mnt/shared` by default). The chart mounts it with hostPath and creates no PersistentVolumeClaims. |
-| Node-local disk | Redis keeps its data on node-local ephemeral storage. Leave room for it on the nodes that host it, plus headroom for rewrites.                                 |
-| Kubernetes      | A currently supported minor version and a maintained Helm release.                                                                                          |
-| GPU runtime     | NVIDIA GPU Operator, or the provider's driver and device plugin, with GPU nodes exposing `nvidia.com/gpu`.                                                  |
-| Pod Security    | The namespace must permit `hostPath` volumes for every service on shared storage, and `hostPID` and `hostIPC` for the inference workers.                     |
+| Requirement        | Detail                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Control plane      | 3 CPU-only nodes, roughly 4 vCPU and 16 GB RAM each, for the control plane or, on managed Kubernetes, the system node group.                                                                                                                                                                                                                                               |
+| CPU workloads      | Up to about 28 vCPU and 125 GiB of memory requests for a deployment's non-GPU services; speech to text needs far less. Provide a CPU node group, or leave GPU nodes schedulable for them.                                                                                                                                                                                  |
+| GPU node resources | The GPU services request up to about 40 vCPU and 70 to 270 GiB of host memory, depending on the model and its options.                                                                                                                                                                                                                                                     |
+| Shared storage     | EFS, NFS, or equivalent, mounted at the same path on every node (`/mnt/shared` by default). Text to speech needs at least 1 TB; speech to text, up to 55 GB per version. In Networked Ledger and Air-gapped, the usage ledger only grows: about 1 GB a day for 96 realtime sessions open all day. The chart mounts it with hostPath and creates no PersistentVolumeClaims. |
+| Node-local disk    | Room for the images: up to about 250 GB on a node that runs every service, more during an upgrade. Redis also keeps its data on node-local ephemeral storage.                                                                                                                                                                                                              |
+| Kubernetes         | A currently supported minor version and a maintained Helm release.                                                                                                                                                                                                                                                                                                         |
+| GPU runtime        | NVIDIA GPU Operator, or the provider's driver and device plugin, with GPU nodes exposing `nvidia.com/gpu`.                                                                                                                                                                                                                                                                 |
+| Pod Security       | The namespace must permit `hostPath` volumes for every service on shared storage, and `hostPID` and `hostIPC` for the inference workers.                                                                                                                                                                                                                                   |
 
 <Warning>
   The shared mount is created with `DirectoryOrCreate`. A node that is missing it
@@ -50,11 +50,17 @@ team and measure on your own hardware before you commit to a capacity plan.
 
 ### All-in-One (Docker)
 
-| Requirement | Detail                                                                                                                                         |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Docker      | Docker Engine 24 or newer, with the NVIDIA Container Toolkit installed and its `nvidia` runtime registered.                                     |
-| CPU and RAM | 32 vCPU and 128 GiB minimum; 48 to 64 vCPU and 192 GiB recommended.                                                                            |
-| Disk        | For S2.1 Pro, 100 GB free to pull the image, or 120 GB to load it from a file; Drama 3 needs more. Plus a persistent volume for caches, voices, and the usage ledger; local disk is enough. |
+Docker Engine 24 or newer, with the NVIDIA Container Toolkit installed and its `nvidia`
+runtime registered. Local disk is enough for the persistent volume. For each model with
+an All-in-One:
+
+| Model                 | CPU                           | RAM                      | Free disk to pull the image            |
+| --------------------- | ----------------------------- | ------------------------ | -------------------------------------- |
+| S2.1 Pro              | 32 vCPU; 48 to 64 recommended | 128 GiB; 192 recommended | 100 GB                                 |
+| `transcribe-1-pro`    | 40 vCPU                       | 256 GiB                  | The image, with about 31 GB of weights |
+| `transcribe-stream-1` | 40 vCPU                       | 320 GiB                  | The image, with about 44 GB of weights |
+
+Loading the image from a file instead of pulling it needs room for the archive as well.
 
 ## Next step
 
