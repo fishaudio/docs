@@ -11,7 +11,7 @@ Hierarchy (all subclasses of `FishAudioError`):
 | `APIError`            | base for HTTP errors                           | `.status`, `.message`, `.body`    |
 | `AuthenticationError` | 401 (bad/missing key)                          | (APIError)                        |
 | `PermissionError`     | 403                                            | (APIError)                        |
-| `NotFoundError`       | 404 (voice id not found)                       | (APIError)                        |
+| `NotFoundError`       | 404 (e.g. `voices.get()` with an unknown id)   | (APIError)                        |
 | `RateLimitError`      | 429                                            | (APIError)                        |
 | `ServerError`         | 5xx                                            | (APIError)                        |
 | `WebSocketError`      | realtime stream failed                         | —                                 |
@@ -35,14 +35,14 @@ except AuthenticationError:
 except RateLimitError:
     ...  # slow down / out of quota
 except NotFoundError:
-    ...  # reference_id doesn't exist
+    ...  # 404, e.g. voices.get() with an unknown id
 except APIError as e:
-    print(e.status, e.message)  # any other HTTP error
+    print(e.status, e.message)  # any other HTTP error; 400 for an unknown reference_id
 except FishAudioError as e:
     print("SDK error:", e)      # non-HTTP (e.g. WebSocketError, DependencyError)
 ```
 
-> **Do not catch `ValidationError`.** The class exists and is exported, but the SDK **never raises it**. Invalid input comes back as an `APIError` (HTTP 422). Catch `APIError` (and read `.status == 422`) instead.
+> **Do not catch `fishaudio.exceptions.ValidationError`.** The class exists and is exported, but the SDK **never raises it**. Invalid `TTSConfig` values raise pydantic's `ValidationError` before any request is sent (not a `FishAudioError`). Values the API rejects come back as an `APIError`: `400` from text to speech (an unknown `format`, an out-of-range value, an unknown `reference_id`), `422` for an invalid query parameter such as `voices.list(page_size=0)`.
 
 ### Retries & timeouts (Python)
 

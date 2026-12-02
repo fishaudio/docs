@@ -638,11 +638,8 @@ S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags i
 - 401 → missing / bad `Authorization` header.
 - 402 → out of credit. Check `/wallet/self/api-credit`.
 - 404 → bad `model/{id}` (voice model doesn't exist or isn't visible to you).
-- 422 → validation. The response is an array; each item's `loc` points at the offending field. Most common causes:
-  - `reference_id` is an array but model is `s1` (multi-speaker requires `s3-pro`, `s2-pro`, an S2.1-Pro model, or `drama-3`).
-  - `references` sent with `Content-Type: application/json` (must be msgpack).
-  - Numeric param out of range (`temperature`, `top_p`, `chunk_length`, `min_chunk_length`, `prosody.speed`, `early_stop_threshold`).
-  - `mp3_bitrate` / `opus_bitrate` set without matching `format`.
+- 400 on `POST /v1/tts` → also invalid parameters; `message` names the problem. Seen: an unknown `format` or `latency`, a value out of range (`top_p`, `chunk_length`, `prosody.speed`, `mp3_bitrate`), `references` that are not valid audio (send them as msgpack), a `reference_id` that doesn't exist (`Reference not found`).
+- 422 → query validation on other endpoints, for example `GET /model?page_size=0`; the response's `errors` array names each invalid parameter.
 - WebSocket: a `finish` event with `reason: "error"` means the server failed mid-stream. Surface the message and reconnect rather than retrying on the same socket.
 - `POST /v1/asr` (`transcribe-1-pro`, `transcribe-2-pro`): branch on the HTTP status and on `code`, never on `message`. New `code` values may be added; handle unknown codes by HTTP status. With `transcribe-1`, rely only on `status` and `message`.
   - 400 → fix the request; do not retry. Codes: `invalid_request` (unreadable body, missing or repeated `audio`), `invalid_parameter` (bad or conflicting field values), `invalid_audio` (undecodable or unsupported format), `audio_too_long` (over 60 minutes), `audio_too_short` (under about 0.08 s).
