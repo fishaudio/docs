@@ -534,7 +534,9 @@ releases use `extra_headers=` or import from `websockets.legacy.client`.
 
 This example sends all of its text before it reads. For text that arrives while
 audio is playing, such as an LLM stream, use the SDK:
-`https://docs.fish.audio/features/text-to-speech/realtime`.
+`https://docs.fish.audio/features/text-to-speech/realtime`. The released Python
+SDK (`fish-audio-sdk` 1.8.1) does not yet raise on a standalone `error` event: it
+keeps waiting. This is fixed in the SDK repository and ships with the next release.
 
 ```python
 import asyncio, os, msgpack, websockets
@@ -559,9 +561,11 @@ async def main():
                 with open("out.mp3", "wb") as f:
                     f.write(b"".join(audio))
                 return  # leaving the block closes the socket with code 1000
-            elif msg["event"] in ("error", "finish"):
-                raise RuntimeError(f"TTS failed: {msg.get('error') or msg.get('message') or msg['reason']}")
-        raise RuntimeError("TTS failed: the connection closed before finish")
+            elif msg["event"] == "error":
+                raise RuntimeError(f"TTS failed: {msg.get('error') or 'error event'}")
+            elif msg["event"] == "finish":
+                raise RuntimeError(f"TTS failed: {msg.get('message') or 'finish with reason ' + str(msg.get('reason'))}")
+        raise RuntimeError(f"TTS failed: the connection closed before finish ({ws.close_code} {ws.close_reason})")
 
 asyncio.run(main())
 ```
@@ -601,14 +605,18 @@ ws.on("message", (buf) => {
     finished = true;
     writeFileSync("out.mp3", Buffer.concat(audio));
     ws.close(1000);
-  } else if (msg.event === "error" || msg.event === "finish") {
-    fail(msg.error || msg.message || `finish with reason ${msg.reason}`);
+  } else if (msg.event === "error") {
+    fail(msg.error || "error event");
+  } else if (msg.event === "finish") {
+    fail(msg.message || `finish with reason ${msg.reason}`);
   }
 });
 
 // "error" also fires when the handshake is refused, for example "Unexpected server response: 401".
 ws.on("error", (err) => fail(err.message));
-ws.on("close", () => { if (!finished) fail("the connection closed before finish"); });
+ws.on("close", (code, reason) => {
+  if (!finished) fail(`the connection closed before finish (${code} ${reason})`);
+});
 ```
 
 ## Emotion / expression control
