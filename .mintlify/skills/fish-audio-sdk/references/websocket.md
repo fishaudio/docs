@@ -10,7 +10,6 @@ The first argument is an **iterable of text chunks** (plain `str`, or `TextEvent
 
 ```python
 from fishaudio import FishAudio
-from fishaudio.utils import play
 
 client = FishAudio()
 
@@ -19,13 +18,13 @@ def text_chunks():
     yield "this is "
     yield "streaming speech."
 
-# Consume audio chunks as they arrive...
-for chunk in client.tts.stream_websocket(text_chunks(), reference_id="<voice-id>", model="s3-pro"):
-    sink.write(chunk)
-
-# ...or just play the whole stream locally:
-play(client.tts.stream_websocket(text_chunks()))
+# Consume audio chunks as they arrive:
+with open("out.mp3", "wb") as sink:
+    for chunk in client.tts.stream_websocket(text_chunks(), model="s3-pro"):
+        sink.write(chunk)
 ```
+
+To play the stream instead of saving it, pass it to `fishaudio.utils.play()`, which starts playing after the last chunk arrives. Each `stream_websocket` call runs a new synthesis.
 
 ### Async
 
@@ -48,6 +47,8 @@ asyncio.run(main())
 ```
 
 `stream_websocket` keyword params mirror `convert`: `reference_id`, `references`, `format`, `latency`, `speed`, `config`, `model` (default `"s3-pro"` from `fish-audio-sdk` 1.8.0; `"s2.1-pro"` in 1.7.x, see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`), plus `ws_options` (a `WebSocketOptions` for keepalive/message-size tuning). The sync version also accepts `max_workers` (default `10`) for its background sender thread; the async version does not.
+
+When the call gives no voice (no `reference_id` or `references`, neither as an argument nor in `config`), the default voice speaks. An unknown `reference_id` makes the server send an `error` event (`Reference not found`) and no audio, and the server does not always close the connection: `fish-audio-sdk` 1.8.1 does not raise on that event and the iterator waits for as long as the connection stays open, so check the id first with `client.voices.get(voice_id)`, or `await client.voices.get(voice_id)` on `AsyncFishAudio` (raises `NotFoundError`). The JS SDK (`fish-audio` 0.5.0) emits `RealtimeEvents.ERROR` with that message, then `CLOSE`.
 
 For manual control, yield events instead of strings:
 
@@ -113,4 +114,4 @@ connection.on(RealtimeEvents.CLOSE, async () => {
 ## Protocol notes
 
 - The close frame's event literal is **`"stop"`**, not `"close"` (handled for you by both SDKs; relevant only if you drop to raw frames; use the `fish-audio-api` skill for that).
-- A realtime run that fails mid-stream surfaces as `WebSocketError` (Python) / an `ERROR` event (JS). Reconnect rather than retrying on the same socket.
+- Python (`fish-audio-sdk` 1.8.1): which exception a failed stream raises, and when it arrives inside an exception group, is in the cookbook tip at `https://docs.fish.audio/developer-guide/sdk-guide/cookbook/realtime-llm-to-speech`. An `error` event raises nothing and the stream waits. JS (`fish-audio` 0.5.0): an `ERROR` event, then `CLOSE`, also when the text source throws. Retry with a new call.

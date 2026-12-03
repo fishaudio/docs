@@ -52,6 +52,8 @@ channels:
         $ref: "#/components/messages/AudioEvent"
       finishEvent:
         $ref: "#/components/messages/FinishEvent"
+      errorEvent:
+        $ref: "#/components/messages/ErrorEvent"
     bindings:
       ws:
         headers:
@@ -140,12 +142,16 @@ operations:
     messages:
       - $ref: "#/channels/ttsLive/messages/audioEvent"
       - $ref: "#/channels/ttsLive/messages/finishEvent"
+      - $ref: "#/channels/ttsLive/messages/errorEvent"
     description: |
       Server sends audio chunks and completion events to the client.
 
       **Event Flow:**
       - Server sends AudioEvent messages as audio is generated (multiple times)
       - Server sends FinishEvent once when synthesis completes
+      - Server sends ErrorEvent instead when it cannot start or continue synthesis, for example for a `reference_id` that doesn't exist or an out-of-range `chunk_length`. No FinishEvent follows it; the session has ended. For what happens to the connection, see ErrorEvent
+      - Server can also close the connection without an ErrorEvent, for example when the StartEvent has an unsupported `format`. Treat a close before FinishEvent as a failed session
+      - These events arrive only on an established connection. A handshake the server refuses, for example with an invalid API key, returns an HTTP error status (such as 401) instead, and no event is sent
       - Clients should ignore unknown events to support future protocol extensions
 
   receiveTimestampedText:
@@ -180,7 +186,8 @@ operations:
       **Event Flow:**
       - Server sends TimestampAudioEvent messages as audio is generated (multiple times)
       - Server sends TimestampFinishEvent once when synthesis completes
-      - Server can send ErrorEvent when it cannot start or continue synthesis
+      - Server can send ErrorEvent when it cannot start or continue synthesis, for example for a `reference_id` that doesn't exist or an out-of-range `chunk_length`. No TimestampFinishEvent follows it; the session has ended. For what happens to the connection, see ErrorEvent
+      - Server can also close the connection without an ErrorEvent, for example when the StartEvent has an unsupported `format`. Treat a close before TimestampFinishEvent as a failed session
       - Clients should ignore unknown events to support future protocol extensions
 
 components:
@@ -550,6 +557,9 @@ components:
         concurrency refusal the socket closes, and a server-side failure can
         close it too.
       examples:
+        - payload:
+            event: error
+            error: Reference not found
         - payload:
             event: error
             error: Concurrency limit exceeded
