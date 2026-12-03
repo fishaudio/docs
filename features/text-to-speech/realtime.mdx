@@ -96,7 +96,7 @@ file.end();
 
 ## Stream from an LLM
 
-When text arrives token by token, feed a generator to `stream_websocket`. It opens a WebSocket, sends text as you produce it, and yields audio chunks back, so speech keeps pace with your model.
+When text arrives token by token, feed a generator to `stream_websocket`. It opens a WebSocket, sends text as you produce it, and yields audio chunks back, so speech keeps pace with your model. The Python example plays the reply with `ffplay`, which comes with [FFmpeg](https://ffmpeg.org/download.html); install FFmpeg so that `ffplay` is on your `PATH`.
 
 <CodeGroup>
 ```python Python
@@ -110,16 +110,15 @@ def llm_tokens():
     for token in ["The ", "first ", "move ", "sets ", "everything ", "in ", "motion."]:
         yield token
 
-# One ffplay process (part of ffmpeg) plays the whole reply from a pipe
-player = subprocess.Popen(
+# One ffplay process (part of ffmpeg) plays the whole reply from a pipe.
+# Leaving the with block closes the pipe and waits for ffplay, even if the stream fails.
+with subprocess.Popen(
     ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"],
     stdin=subprocess.PIPE,
-)
-for chunk in client.tts.stream_websocket(llm_tokens(), reference_id="YOUR_VOICE_ID"):
-    player.stdin.write(chunk)  # play each chunk the moment it arrives
-    player.stdin.flush()
-player.stdin.close()
-player.wait()
+) as player:
+    for chunk in client.tts.stream_websocket(llm_tokens(), reference_id="YOUR_VOICE_ID"):
+        player.stdin.write(chunk)  # play each chunk the moment it arrives
+        player.stdin.flush()
 ```
 
 ```bash API (WebSocket)

@@ -30,6 +30,8 @@ def test_cookbook_recipe(spec, case, shims, base_client, work_cwd):
 
     code = blocks[case["block"]]["code"]
     for old, new in case.get("subs", {}).items():
+        # A substitution that no longer matches would run the recipe unadapted; fail loudly instead.
+        assert old in code, f"{spec['slug']}: substitution {old!r} not found in block {case['block']}"
         code = code.replace(old, new)
 
     # Continuation snippets assume types imported by an earlier block on the page; provide them.
