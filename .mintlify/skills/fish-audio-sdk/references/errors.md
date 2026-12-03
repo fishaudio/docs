@@ -76,9 +76,10 @@ try {
   });
 } catch (err) {
   if (err instanceof UnprocessableEntityError) {
-    const body = err.body as { message?: string; errors?: { field: string; in: string; code: string; message: string }[] } | undefined;
+    type Body = { message?: string; errors?: { field: string; in: string; code: string; message: string }[] };
+    const body = typeof err.body === "object" && err.body !== null ? (err.body as Body) : undefined;
     // errors, when present: e.g. [{ field: "page_size", in: "query", code: "out_of_range", ... }]
-    console.error("422 validation:", body?.errors ?? body?.message);
+    console.error("422 validation:", body?.errors || body?.message || err.body || err.message);
   } else if (err instanceof FishAudioError) {
     if (err.statusCode === undefined) {
       console.error("no status:", err.message); // a timeout or a network error
@@ -114,7 +115,7 @@ All of these extend `FishAudioError`. `err.statusCode` is set when the handshake
 ### Retries & timeouts (JavaScript)
 
 - **Automatic retries are built in.** The client retries `408`, `429`, and `>= 500` with exponential backoff (≈1 s base, 60 s cap) plus jitter, honoring `Retry-After`. You don't need to hand-roll a 429 loop.
-- Tune per call via `requestOptions` (the trailing argument on every HTTP method; `speechToText.convertRealtime` takes only `abortSignal` and `timeoutInSeconds`, and `textToSpeech.convertRealtime` takes none):
+- Tune per call via `requestOptions` (the trailing argument on every HTTP method; in 0.5.0, `speechToText.convertRealtime` takes `abortSignal`, `timeoutInSeconds` and `headers`, and `textToSpeech.convertRealtime` takes `headers`, sent on the WebSocket handshake; see `https://docs.fish.audio/api-reference/sdk/javascript/api-reference#request-options`):
 
 ```ts
 const audio = await client.textToSpeech.convert({ text: "Hello!" }, "s3-pro", {
