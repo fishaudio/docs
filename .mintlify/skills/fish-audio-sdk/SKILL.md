@@ -8,7 +8,7 @@ description: Write code with the official Fish Audio SDKs, Python (`fishaudio`, 
 Use this skill to generate correct, runnable code with the **official Fish Audio SDKs**:
 
 - **Python**: package `fish-audio-sdk` on PyPI, imported as `fishaudio`. (The same wheel still ships a separate legacy `fish_audio_sdk` package. Do **not** mix them; everything here is the modern `fishaudio` package.)
-- **JavaScript / TypeScript**: package `fish-audio` on npm (0.2.0), imported as `FishAudioClient`. Node.js 20+; `import` and `require` both work.
+- **JavaScript / TypeScript**: package `fish-audio` on npm (0.5.0), imported as `FishAudioClient`. Node.js 20+; `import` and `require` both work.
 
 If the user wants raw `curl` / HTTP / WebSocket without installing an SDK, use the **`fish-audio-api`** skill instead.
 
