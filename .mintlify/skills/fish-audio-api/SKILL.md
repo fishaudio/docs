@@ -521,7 +521,7 @@ Client → server:
 Server → client:
 
 - `AudioEvent`: `{event: "audio", audio: <bytes>}`. Many of these; concatenate in order to reconstruct the audio stream in the format set by `request.format`.
-- `FinishEvent`: `{event: "finish", reason: "stop" | "error"}`. Exactly one, then the server closes the socket. Ignore unknown events for forward compatibility.
+- `FinishEvent`: `{event: "finish", reason: "stop" | "error"}`. Exactly one per session. After `reason: "stop"`, the socket stays open: send another `StartEvent` for a new session, or close it with code 1000 when you're done. An open socket between sessions does not count against your concurrency limit. Ignore unknown events for forward compatibility.
 
 ### Python example (`websockets>=14` + `msgpack`)
 
