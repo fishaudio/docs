@@ -18,7 +18,8 @@ globalThis.fetch = async (input, init) => {
       const body = await res.clone().json();
       if (typeof body?._id !== "string" || !body._id) throw new Error("response has no _id");
       id = body._id;
-      appendFileSync(file, JSON.stringify({ id }) + "\n");
+      // The leading newline keeps this record on its own line after a partial earlier one.
+      appendFileSync(file, "\n" + JSON.stringify({ id }) + "\n");
     } catch (e) {
       console.error(`FISH_TEST_UNRECORDED_VOICE ${JSON.stringify({ id, reason: e.message })}`);
       throw new Error(`created voice ${id ?? "(id unknown)"} could not be recorded for cleanup: ${e.message}`);

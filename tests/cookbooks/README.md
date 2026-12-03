@@ -31,7 +31,8 @@ reported as `UNVERIFIED` and the run exits 1.
 Each run works in its own directory under `tests/js/_runs/` and deletes only the voices its
 examples created, recorded as JSON lines from the create responses. A voice it cannot delete is
 listed at the end and stays in that run's `created-voice-ids.jsonl`, next to a `finished.json`;
-delete those voices by hand. A directory without `finished.json` belongs to a run that is still
+delete those voices by hand. A line in that file that cannot be read is reported and kept there,
+and the other ids are still deleted. A directory without `finished.json` belongs to a run that is still
 going or was interrupted: check that it has stopped before you delete anything it lists. Later
 runs only report these directories. A failed delete fails the run but is not counted as a case.
 

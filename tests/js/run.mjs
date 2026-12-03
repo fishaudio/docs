@@ -5,7 +5,7 @@
 // Key: $FISH_API_KEY, or FISH_API_KEY in the .env one directory above the repository
 // root. Skips (exit 0) if neither has a key, so it is safe in CI without secrets.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -153,21 +153,31 @@ for (const spec of SPECS) {
   // Delete the voices this run created, and only those: the ids recorded from successful
   // POST /model responses (and any the hook reported it could not record). Never select
   // voices by title or list the account. Ids that could not be deleted stay in the file.
-  const recorded = existsSync(CREATED) ? readFileSync(CREATED, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).id) : [];
+  // A line that does not parse (a partial record from a failed append) is skipped and
+  // reported, and kept in the file; the readable ids are still deleted.
+  const recorded = [], damaged = [];
+  for (const l of existsSync(CREATED) ? readFileSync(CREATED, "utf8").split("\n").filter(Boolean) : []) {
+    let id; try { id = JSON.parse(l).id; } catch {}
+    typeof id === "string" && id ? recorded.push(id) : damaged.push(l);
+  }
   const ids = new Set([...recorded, ...unrecorded]);
   const left = [];
   for (const id of ids) {
     try { await client.voices.delete(id); console.log(`deleted test voice ${id}`); }
     catch (e) { console.log(`could not delete test voice ${id}: ${e.message}`); left.push(id); }
   }
-  if (left.length) {
-    writeFileSync(CREATED, left.map((id) => JSON.stringify({ id }) + "\n").join(""));
+  if (left.length || damaged.length) {
+    // Write the new list next to the old one and rename it over, so the old list stays
+    // whole until the new one is complete.
+    writeFileSync(CREATED + ".tmp", [...left.map((id) => JSON.stringify({ id })), ...damaged].map((l) => l + "\n").join(""));
+    renameSync(CREATED + ".tmp", CREATED);
     writeFileSync(join(RUNS, "finished.json"), JSON.stringify({ finished: new Date().toISOString() }) + "\n");
   } else rmSync(RUNS, { recursive: true, force: true });
   console.log(`\n=== ${pass}/${pass + fail + unverified} JS blocks passed` +
     (unverified ? `, ${unverified} not verified (install ffprobe)` : "") + " ===");
   if (unrecorded.size) console.log(`created voices whose ids the hook could not record: ${[...unrecorded].join(" ")}`);
   if (unknownCreates) console.log(`${unknownCreates} voice(s) were created but the response had no id, so nothing was deleted for them; check the account`);
+  if (damaged.length) console.log(`${damaged.length} line(s) in ${CREATED} could not be read, so no voice was deleted for them; check the account: ${damaged.join(" | ")}`);
   if (left.length) console.log(`${left.length} test voice(s) could not be deleted; ids kept in ${CREATED}: ${left.join(" ")}`);
-  process.exitCode = fail || unverified || left.length || unknownCreates ? 1 : 0;
+  process.exitCode = fail || unverified || left.length || damaged.length || unknownCreates ? 1 : 0;
 }
