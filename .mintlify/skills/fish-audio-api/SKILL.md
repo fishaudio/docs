@@ -533,6 +533,9 @@ These events arrive only on an established connection. A connection the server r
 `additional_headers` is the parameter name in `websockets` v14+. On older
 releases use `extra_headers=` or import from `websockets.legacy.client`.
 
+The example writes to `out.mp3.part` and renames it to `out.mp3` only after
+`finish`, so a failed session leaves an earlier `out.mp3` untouched.
+
 ```python
 import asyncio, os, msgpack, websockets
 from websockets.exceptions import ConnectionClosed
@@ -550,53 +553,48 @@ start = {
     },
 }
 
+async def send(ws, event):
+    try:
+        await ws.send(msgpack.packb(event, use_bin_type=True))
+    except ConnectionClosed:
+        pass  # the server ended the session; receive() reports why
+
+async def sender(ws, text_stream):
+    async for chunk in text_stream:  # an error from text_stream propagates
+        await send(ws, {"event": "text", "text": chunk})
+    await send(ws, {"event": "stop"})
+
+async def receive(ws):
+    with open("out.mp3.part", "wb") as f:
+        async for raw in ws:
+            msg = msgpack.unpackb(raw, raw=False)
+            if msg["event"] == "audio":
+                f.write(msg["audio"])
+            elif msg["event"] == "error":  # no finish follows an error
+                raise RuntimeError(f"TTS failed: {msg['error']}")
+            elif msg["event"] == "finish":
+                if msg["reason"] != "stop":
+                    raise RuntimeError("TTS failed: finish with reason error")
+                break
+        else:
+            raise RuntimeError("TTS failed: the connection closed before finish")
+    os.replace("out.mp3.part", "out.mp3")
+
 async def run(text_stream):
     headers = {"Authorization": f"Bearer {API_KEY}", "model": "s3-pro"}
     async with websockets.connect(URL, additional_headers=headers,
                                   max_size=None) as ws:
-        await ws.send(msgpack.packb(start, use_bin_type=True))
-
-        sender_error = None
-
-        async def sender():
-            nonlocal sender_error
-            try:
-                async for chunk in text_stream:
-                    await ws.send(msgpack.packb(
-                        {"event": "text", "text": chunk}, use_bin_type=True))
-                await ws.send(msgpack.packb({"event": "stop"}, use_bin_type=True))
-            except ConnectionClosed:
-                pass  # server sent finish before the text stream drained
-            except Exception as e:
-                sender_error = e  # text_stream failed: re-raised below
-                await ws.close()  # wake the receiver
-
-        send_task = asyncio.create_task(sender())
-        finished = False
-        try:
-            with open("out.mp3", "wb") as f:
-                async for raw in ws:
-                    msg = msgpack.unpackb(raw, raw=False)
-                    if msg["event"] == "audio":
-                        f.write(msg["audio"])
-                    elif msg["event"] == "error":
-                        # No finish follows an error; leaving the block closes the socket.
-                        raise RuntimeError(f"TTS failed: {msg['error']}")
-                    elif msg["event"] == "finish":
-                        if msg["reason"] == "error":
-                            raise RuntimeError("TTS failed")
-                        finished = True
-                        break
-            if sender_error is not None:
-                raise sender_error
-            if not finished:
-                raise RuntimeError("TTS failed: the connection closed before finish")
-        finally:
-            send_task.cancel()
-            try:
-                await send_task
-            except (asyncio.CancelledError, ConnectionClosed):
-                pass
+        await send(ws, start)
+        tasks = {asyncio.create_task(sender(ws, text_stream)),
+                 asyncio.create_task(receive(ws))}
+        # Returns when both finish, or as soon as either one fails.
+        done, pending = await asyncio.wait(
+            tasks, return_when=asyncio.FIRST_EXCEPTION)
+        for task in pending:
+            task.cancel()
+        for task in done:
+            task.result()  # re-raises a TTS or text_stream failure
+    # Leaving the block closes the socket.
 
 async def words():
     for w in ["Hello", " from", " Fish", " Audio."]:
@@ -607,10 +605,13 @@ asyncio.run(run(words()))
 
 ### Node.js example (`ws` + `@msgpack/msgpack`)
 
+Like the Python example, it writes to `out.mp3.part` and renames it after
+`finish`. It does not wait for the file stream to drain between chunks.
+
 ```js
 import WebSocket from "ws";
 import { encode, decode } from "@msgpack/msgpack";
-import { writeFileSync } from "node:fs";
+import { createWriteStream, renameSync } from "node:fs";
 
 const ws = new WebSocket("wss://api.fish.audio/v1/tts/live", {
   headers: {
@@ -619,7 +620,7 @@ const ws = new WebSocket("wss://api.fish.audio/v1/tts/live", {
   },
 });
 
-const chunks = [];
+const file = createWriteStream("out.mp3.part");
 let failure = "the connection closed before finish"; // null once finish arrives
 
 ws.on("open", () => {
@@ -634,9 +635,9 @@ ws.on("open", () => {
 
 ws.on("message", (buf) => {
   const msg = decode(buf);
-  if (msg.event === "audio") chunks.push(Buffer.from(msg.audio));
+  if (msg.event === "audio") file.write(msg.audio);
   else if (msg.event === "finish") {
-    failure = msg.reason === "error" ? "finish with reason error" : null;
+    failure = msg.reason === "stop" ? null : "finish with reason error";
     ws.close();
   } else if (msg.event === "error") {
     failure = msg.error || "error event without a message"; // no finish follows an error
@@ -648,12 +649,14 @@ ws.on("message", (buf) => {
 ws.on("error", (err) => { failure = err.message || "connection error"; });
 
 ws.on("close", () => {
-  if (failure !== null) {
-    console.error("TTS failed:", failure);
-    process.exitCode = 1;
-    return; // write nothing for a failed session
-  }
-  writeFileSync("out.mp3", Buffer.concat(chunks));
+  file.end(() => {
+    if (failure !== null) {
+      console.error("TTS failed:", failure);
+      process.exitCode = 1;
+      return;
+    }
+    renameSync("out.mp3.part", "out.mp3");
+  });
 });
 ```
 
