@@ -20,8 +20,9 @@ def text_chunks():
     yield "streaming speech."
 
 # Consume audio chunks as they arrive...
-for chunk in client.tts.stream_websocket(text_chunks(), model="s3-pro"):
-    sink.write(chunk)
+with open("out.mp3", "wb") as sink:
+    for chunk in client.tts.stream_websocket(text_chunks(), model="s3-pro"):
+        sink.write(chunk)
 
 # ...or just play the whole stream locally:
 play(client.tts.stream_websocket(text_chunks()))
@@ -49,7 +50,7 @@ asyncio.run(main())
 
 `stream_websocket` keyword params mirror `convert`: `reference_id`, `references`, `format`, `latency`, `speed`, `config`, `model` (default `"s3-pro"` from `fish-audio-sdk` 1.8.0; `"s2.1-pro"` in 1.7.x, see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`), plus `ws_options` (a `WebSocketOptions` for keepalive/message-size tuning). The sync version also accepts `max_workers` (default `10`) for its background sender thread; the async version does not.
 
-Without `reference_id` the default voice speaks. An unknown `reference_id` makes the server send an `error` event (`Reference not found`) and no audio: `fish-audio-sdk` 1.8.1 does not raise on it and the iterator keeps waiting, so check the id first with `client.voices.get(voice_id)` (raises `NotFoundError`). The JS SDK (`fish-audio` 0.5.0) emits `RealtimeEvents.ERROR` with that message, then `CLOSE`.
+When the call gives no voice (no `reference_id` or `references`, neither as an argument nor in `config`), the default voice speaks. An unknown `reference_id` makes the server send an `error` event (`Reference not found`) and no audio, and the server does not always close the connection: `fish-audio-sdk` 1.8.1 does not raise on that event and the iterator waits for as long as the connection stays open, so check the id first with `client.voices.get(voice_id)` (raises `NotFoundError`). The JS SDK (`fish-audio` 0.5.0) emits `RealtimeEvents.ERROR` with that message, then `CLOSE`.
 
 For manual control, yield events instead of strings:
 
@@ -90,13 +91,21 @@ const connection = await client.textToSpeech.convertRealtime(
 );
 
 const chunks: Buffer[] = [];
+let failed = false;
 connection.on(RealtimeEvents.OPEN, () => console.log("open"));
 connection.on(RealtimeEvents.AUDIO_CHUNK, audio => {
   if (audio instanceof Uint8Array || Buffer.isBuffer(audio))
     chunks.push(Buffer.from(audio));
 });
-connection.on(RealtimeEvents.ERROR, err => console.error(err));
+connection.on(RealtimeEvents.ERROR, err => {
+  failed = true; // CLOSE follows
+  console.error(err);
+});
 connection.on(RealtimeEvents.CLOSE, async () => {
+  if (failed) {
+    process.exitCode = 1;
+    return; // write nothing for a failed stream
+  }
   await writeFile("out.mp3", Buffer.concat(chunks));
 });
 ```

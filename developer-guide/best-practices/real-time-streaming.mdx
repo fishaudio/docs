@@ -105,16 +105,22 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
 
       // Collect audio and write to a file when the stream ends
       const chunks = [];
+      let failed = false;
       connection.on(RealtimeEvents.OPEN, () => console.log("WebSocket opened"));
       connection.on(RealtimeEvents.AUDIO_CHUNK, (audio) => {
         if (audio instanceof Uint8Array || Buffer.isBuffer(audio)) {
           chunks.push(Buffer.from(audio));
         }
       });
-      connection.on(RealtimeEvents.ERROR, (err) =>
-        console.error("WebSocket error:", err)
-      );
+      connection.on(RealtimeEvents.ERROR, (err) => {
+        failed = true; // for example "Reference not found"; CLOSE follows
+        console.error("WebSocket error:", err);
+      });
       connection.on(RealtimeEvents.CLOSE, async () => {
+        if (failed) {
+          process.exitCode = 1;
+          return; // keep any earlier out.mp3; write nothing for a failed stream
+        }
         const outPath = path.resolve(process.cwd(), "out.mp3");
         await writeFile(outPath, Buffer.concat(chunks));
         console.log("Saved to", outPath);
@@ -411,7 +417,7 @@ For smooth playback:
 
 ### Dynamic Voice Switching
 
-Change voices mid-stream:
+Each stream uses one voice. To switch voices, start the next stream with another `reference_id`:
 
 <Tabs>
   <Tab title="Python">
