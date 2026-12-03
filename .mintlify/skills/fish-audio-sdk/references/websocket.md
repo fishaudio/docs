@@ -113,4 +113,4 @@ connection.on(RealtimeEvents.CLOSE, async () => {
 ## Protocol notes
 
 - The close frame's event literal is **`"stop"`**, not `"close"` (handled for you by both SDKs; relevant only if you drop to raw frames; use the `fish-audio-api` skill for that).
-- A realtime run that fails mid-stream surfaces as `WebSocketError` (Python) / an `ERROR` event (JS). Reconnect rather than retrying on the same socket.
+- Python (`fish-audio-sdk` 1.8.1): a `finish` with reason `error` or a server close raises `fishaudio.WebSocketError`; a connection cut without a close raises `httpx_ws.WebSocketNetworkError`; `AsyncFishAudio` wraps both in an `ExceptionGroup` (catch with `except*`); an `error` event raises nothing and the stream waits. JS: an `ERROR` event, then `CLOSE`. Retry with a new call.
