@@ -5,7 +5,7 @@ description: "Complete reference for the Fish Audio JavaScript and TypeScript SD
 icon: "book"
 ---
 
-This page describes `fish-audio` 0.4.0. Release notes are on [GitHub](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.4.0).
+This page describes `fish-audio` 0.5.0. Release notes are on [GitHub](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.5.0).
 
 ## Install
 
@@ -433,7 +433,7 @@ Fields: `items` (ModelEntity[]), `total` (number)
 ### APICreditResponse
 API credit information.
 
-Fields: `_id` (string), `user_id` (string), `credit` (string), `created_at` (string), `updated_at` (string), `has_phone_sha256` (boolean), `has_free_credit?` (boolean)
+Fields: `_id` (string), `user_id` (string), `credit` (string), `created_at` (string), `updated_at` (string), `has_phone_sha256` (boolean), `has_free_credit?` (boolean \| null)
 
 ### PackageResponse
 Subscription package details.
@@ -450,9 +450,9 @@ Events emitted by `textToSpeech.convertRealtime()` connections.
 | `OPEN`        | Connection established           |
 | `AUDIO_CHUNK` | Audio chunk received             |
 | `ERROR`       | Error occurred                   |
-| `CLOSE`       | Connection closed                |
+| `CLOSE`       | The current stream ended         |
 
-`CLOSE` is emitted once per stream. When the server rejects the request (for example `Reference not found`) or the connection drops mid-stream, `ERROR` is emitted first, then `CLOSE`. Attach an `ERROR` listener: without one, the connection throws that error, as Node.js does for any `"error"` event.
+`CLOSE` is emitted once per stream. When the server rejects the request (for example `Reference not found`), the connection drops mid-stream, or your `textStream` throws, `ERROR` is emitted first, then `CLOSE`, and the SDK closes the connection: `send()` then throws `WebSocket is not connected`, so call `convertRealtime()` again for the next stream. Attach an `ERROR` listener: without one, the connection throws that error, as Node.js does for any `"error"` event. Listeners are typed per event, for example `(chunk: Uint8Array) => …` for `AUDIO_CHUNK` and `(error: Error) => …` for `ERROR`.
 
 ### RealtimeSTTStream
 The session returned by `speechToText.convertRealtime()`: an async iterable of `RealtimeSTTEvent`, with the [control methods](#control-methods) above.
@@ -485,7 +485,15 @@ Fields: `event` ("stop")
 Generic error with `statusCode`, `body`, `rawResponse`. `statusCode` is `undefined` when the SDK has no usable response, such as after a timeout or a network error.
 
 ### UnprocessableEntityError
-Thrown for `422` (invalid parameters). Extends `FishAudioError`; `body.errors` lists the fields that failed, up to 20, each `{ field, in, code, message }` (for example `voices.search({ page_size: 0 })` gives `field: "page_size"`, `in: "query"`). It is the only error class tied to a status that the HTTP methods throw: every other status is a plain `FishAudioError`, so branch on `statusCode`.
+Thrown for `422` (invalid parameters). Extends `FishAudioError`; `body.message` says what failed. `body.errors`, when present, lists the fields that failed, up to 20, each `{ field, in, code, message }` (for example `voices.search({ page_size: 0 })` gives `field: "page_size"`, `in: "query"`). Some `422` responses have no `errors`, and a response that is not JSON leaves `body` as a string, so check its type before you read fields:
+
+```typescript
+type Body = { message?: string; errors?: { field: string; in: string; code: string; message: string }[] };
+const body = typeof err.body === "object" && err.body !== null ? (err.body as Body) : undefined;
+console.error(body?.errors || body?.message || err.body || err.message);
+```
+
+It is the only error class tied to a status that the HTTP methods throw: every other status is a plain `FishAudioError`, so branch on `statusCode`.
 
 ### FishAudioTimeoutError
 Exported for request timeouts; it extends `Error`, not `FishAudioError`. With the `fetch` built into Node.js, a request that times out reaches you as a `FishAudioError` with no `statusCode` instead (checked with `fish-audio` 0.4.0 on Node.js 24), so handle both.
@@ -494,6 +502,15 @@ Exported for request timeouts; it extends `Error`, not `FishAudioError`. With th
 A realtime speech-to-text session failed. Extends `FishAudioError` with `errorType`, `requestId`, `closeCode` and `recoverable`.
 
 ## Upgrade notes
+
+Upgrading from 0.4.0 to 0.5.0:
+
+- **A realtime text-to-speech stream that fails closes its connection.** After `ERROR` and `CLOSE`, `send()` throws `WebSocket is not connected`; call `convertRealtime()` again for the next stream. Before, the connection stayed open after a server error. After a stream the server finished, the connection stays open, as before.
+- **A `textStream` that throws ends the stream** with `ERROR`, then `CLOSE`. Before, the error was swallowed and the partial text was spoken as if the stream had succeeded.
+- **Nothing of a stream is emitted after its `CLOSE`.** After you call `connection.close()`, no more `AUDIO_CHUNK` or `ERROR` is emitted, and the stream's `CLOSE` still arrives once, so cleanup in a `CLOSE` listener runs once. Before, audio and errors already received could still be emitted after `close()`.
+- **An exception thrown by an `AUDIO_CHUNK` listener is thrown from the listener**, no longer emitted as `ERROR`. Catch it inside the listener.
+- **Sending `s1` to text to speech, or `transcribe-1` to speech to text, emits a Node.js `DeprecationWarning`** (code `FISH_AUDIO_DEPRECATED_MODEL`) with the retirement date and the replacement, once per model in each loaded copy of the SDK: a process that loads both the ES module and the CommonJS build can see it twice.
+- **`APICreditResponse.has_free_credit` is typed `boolean | null`** (was `boolean`), because the API can return `null`. Code that assigns it to a `boolean | undefined` no longer compiles under `strictNullChecks`.
 
 Upgrading from 0.2.0 to 0.4.0 (0.3.0 included). The full list is in the [changelog](https://github.com/fishaudio/fish-audio-typescript/blob/main/CHANGELOG.md):
 
