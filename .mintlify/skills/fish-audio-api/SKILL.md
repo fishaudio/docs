@@ -20,7 +20,7 @@ This file condenses those into rules an agent can apply directly.
 - Optional distributed tracing for inference APIs: see `https://docs.fish.audio/api-reference/observability`.
 - Get API keys: `https://fish.audio/app/api-keys`
 - Never hardcode keys. Read from an env var like `FISH_API_KEY`.
-- Errors are JSON with at least `{status, message}` (for example 401 / 402 / 404 / 429). Speech-to-text errors from `transcribe-1-pro` and `transcribe-2-pro` also carry `code` and `request_id`. Errors from the network edge in front of the API (some 413 and 5xx responses) may not be JSON. `422` validation errors, on the endpoints that return them, are an array of `{loc, type, msg, ctx, in}`.
+- Errors are JSON with at least `{status, message}` (for example 401 / 402 / 404 / 429). Speech-to-text errors from `transcribe-1-pro` and `transcribe-2-pro` also carry `code` and `request_id`. Errors from the network edge in front of the API (some 413 and 5xx responses) may not be JSON. `422` validation errors from the endpoints in this skill add an `errors` array (up to 20 entries) of `{field, in, code, message}` to `status` and `message`. The Voice Agents API (`/v1/agent/*`) is different: its `422` body is a top-level array of `{type, loc, msg}` entries; see `https://docs.fish.audio/api-reference/agent-errors`.
 
 ## Endpoint map
 
@@ -638,11 +638,8 @@ S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags i
 - 401 → missing / bad `Authorization` header.
 - 402 → out of credit. Check `/wallet/self/api-credit`.
 - 404 → bad `model/{id}` (voice model doesn't exist or isn't visible to you).
-- 422 → validation. The response is an array; each item's `loc` points at the offending field. Most common causes:
-  - `reference_id` is an array but model is `s1` (multi-speaker requires `s3-pro`, `s2-pro`, an S2.1-Pro model, or `drama-3`).
-  - `references` sent with `Content-Type: application/json` (must be msgpack).
-  - Numeric param out of range (`temperature`, `top_p`, `chunk_length`, `min_chunk_length`, `prosody.speed`, `early_stop_threshold`).
-  - `mp3_bitrate` / `opus_bitrate` set without matching `format`.
+- 400 on `POST /v1/tts` → also invalid parameters; `message` names the problem. Seen: an unknown `format` or `latency`, a value out of range (`top_p`, `chunk_length`, `prosody.speed`, `mp3_bitrate`), `references` that are not valid audio (send them as msgpack), a `reference_id` that doesn't exist (`Reference not found`).
+- 422 → field validation on other endpoints, for example `GET /model?page_size=0` or `POST /model` without `title`; the response's `errors` array lists up to 20 invalid fields, each with `field`, `in` (where it was sent, such as `query`, `body` or `header`), `code` and `message`; `message` summarizes the first one and counts the rest.
 - WebSocket: a `finish` event with `reason: "error"` means the server failed mid-stream. Surface the message and reconnect rather than retrying on the same socket.
 - `POST /v1/asr` (`transcribe-1-pro`, `transcribe-2-pro`): branch on the HTTP status and on `code`, never on `message`. New `code` values may be added; handle unknown codes by HTTP status. With `transcribe-1`, rely only on `status` and `message`.
   - 400 → fix the request; do not retry. Codes: `invalid_request` (unreadable body, missing or repeated `audio`), `invalid_parameter` (bad or conflicting field values), `invalid_audio` (undecodable or unsupported format), `audio_too_long` (over 60 minutes), `audio_too_short` (under about 0.08 s).

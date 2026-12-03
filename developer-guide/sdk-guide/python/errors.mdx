@@ -18,18 +18,24 @@ Every SDK error inherits from [`FishAudioError`](/api-reference/sdk/python/excep
 | --- | --- | --- |
 | `AuthenticationError` | `401` | Missing or invalid API key |
 | `PermissionError` | `403` | Key lacks permission for the resource |
-| `NotFoundError` | `404` | Voice model id not found |
+| `NotFoundError` | `404` | Voice model id not found, for example in `client.voices.get()` |
 | `RateLimitError` | `429` | Rate limit / quota exceeded |
 | `ServerError` | `5xx` | Transient server-side failure |
-| `APIError` | any other non-2xx | Base for the above; `status == 422` for invalid parameters |
+| `APIError` | any other non-2xx | Base for the above; e.g. `status == 400` for an invalid text-to-speech parameter or an unknown `reference_id`, `422` for an invalid query parameter such as `voices.list(page_size=0)` |
 | `WebSocketError` | realtime stream failed mid-session | Reconnect rather than retrying the same socket |
 | `ASRRealtimeError` | a realtime speech-to-text session ended with an error | Subclass of `WebSocketError`; carries `.error_type`, `.code`, `.request_id`, and `.close_code`, each `None` when not sent |
 | `DependencyError` | a required system tool is missing (e.g. ffmpeg for `play()`) | Carries `.dependency` and `.install_command` |
 
 <Warning>
-  Invalid request parameters come back as an `APIError` with `status == 422`.
-  Catch `APIError`, not a separate `ValidationError` (none is raised at
-  runtime).
+  Invalid input fails in one of two places. Values the SDK checks itself, such
+  as `TTSConfig(format="bad")` or `TTSConfig(chunk_length=99)`, raise
+  pydantic's `ValidationError` before any request is sent; it is not a
+  `FishAudioError`. Values the SDK passes on, such as `format="bad"` given
+  straight to `tts.convert()`, are checked by the API and come back as an
+  `APIError`: `400` from text to speech (also for a `reference_id` that doesn't
+  exist), `422` for an invalid query parameter such as
+  `voices.list(page_size=0)`. Catch `APIError`, not
+  `fishaudio.exceptions.ValidationError` (none is raised at runtime).
 </Warning>
 
 ## Handling errors
@@ -56,9 +62,9 @@ except AuthenticationError:
 except RateLimitError:
     print("Rate limited: back off and retry")
 except NotFoundError:
-    print("That voice model does not exist")
+    print("Not found")  # 404, e.g. client.voices.get() with an unknown id
 except APIError as e:
-    print(f"API error {e.status}: {e.message}")  # includes 422 validation
+    print(f"API error {e.status}: {e.message}")  # 400: invalid parameters or unknown reference_id
 except FishAudioError as e:
     print(f"SDK error: {e}")  # e.g. WebSocketError, DependencyError
 ```

@@ -11,7 +11,7 @@ Hierarchy (all subclasses of `FishAudioError`):
 | `APIError`            | base for HTTP errors                           | `.status`, `.message`, `.body`    |
 | `AuthenticationError` | 401 (bad/missing key)                          | (APIError)                        |
 | `PermissionError`     | 403                                            | (APIError)                        |
-| `NotFoundError`       | 404 (voice id not found)                       | (APIError)                        |
+| `NotFoundError`       | 404 (e.g. `voices.get()` with an unknown id)   | (APIError)                        |
 | `RateLimitError`      | 429                                            | (APIError)                        |
 | `ServerError`         | 5xx                                            | (APIError)                        |
 | `WebSocketError`      | realtime stream failed                         | —                                 |
@@ -35,14 +35,14 @@ except AuthenticationError:
 except RateLimitError:
     ...  # slow down / out of quota
 except NotFoundError:
-    ...  # reference_id doesn't exist
+    ...  # 404, e.g. voices.get() with an unknown id
 except APIError as e:
-    print(e.status, e.message)  # any other HTTP error
+    print(e.status, e.message)  # any other HTTP error; 400 for an unknown reference_id
 except FishAudioError as e:
     print("SDK error:", e)      # non-HTTP (e.g. WebSocketError, DependencyError)
 ```
 
-> **Do not catch `ValidationError`.** The class exists and is exported, but the SDK **never raises it**. Invalid input comes back as an `APIError` (HTTP 422). Catch `APIError` (and read `.status == 422`) instead.
+> **Do not catch `fishaudio.exceptions.ValidationError`.** The class exists and is exported, but the SDK **never raises it**. Invalid `TTSConfig` values raise pydantic's `ValidationError` before any request is sent (not a `FishAudioError`). Values the API rejects come back as an `APIError`: `400` from text to speech (an unknown `format`, an out-of-range value, an unknown `reference_id`), `422` for an invalid query parameter such as `voices.list(page_size=0)`.
 
 ### Retries & timeouts (Python)
 
@@ -76,8 +76,8 @@ try {
   });
 } catch (err) {
   if (err instanceof UnprocessableEntityError) {
-    const body = err.body as { detail?: unknown } | undefined;
-    console.error("422 validation:", body?.detail); // [{ loc, msg, type }]
+    const body = err.body as { errors?: { field: string; in: string; code: string; message: string }[] } | undefined;
+    console.error("422 validation:", body?.errors); // e.g. [{ field: "page_size", in: "query", code: "out_of_range", ... }]
   } else if (err instanceof FishAudioError) {
     if (err.statusCode === undefined) {
       console.error("no status:", err.message); // a timeout or a network error
@@ -94,7 +94,7 @@ What the JS client actually throws for ordinary HTTP requests (`convert`, `voice
 
 | Error                                                 | When                                                                                        |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `UnprocessableEntityError` (extends `FishAudioError`) | 422, the **only** typed HTTP subclass thrown; `.body` is `{ detail: [{ loc, msg, type }] }` |
+| `UnprocessableEntityError` (extends `FishAudioError`) | 422, the **only** typed HTTP subclass thrown; `.body` is `{ status, message, errors: [{ field, in, code, message }] }` |
 | `FishAudioError`                                      | every other non-2xx response; read `.statusCode`, `.body`, `.rawResponse`                   |
 | `FishAudioError` with no `statusCode`                 | no usable response: the request exceeded the timeout or the network failed. with Node.js's built-in `fetch`, 0.2.0 does not throw the exported `FishAudioTimeoutError`; a `fetch` that rejects with `AbortError` does |
 
