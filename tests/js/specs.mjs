@@ -4,7 +4,7 @@ export const SPECS = [
   { slug: "features/speech-to-text", mdx: "features/speech-to-text.mdx", cases: [{ name: "primary", block: 0 }] },
   { slug: "features/voice-cloning", mdx: "features/voice-cloning.mdx", cases: [{ name: "primary", block: 0 }] },
   { slug: "manage-voices", mdx: "features/manage-voices.mdx", cases: [{ name: "primary", block: 0 }] },
-  { slug: "realtime-streaming", mdx: "features/realtime-streaming.mdx", cases: [{ name: "primary", block: 0, file: ["out.mp3", "mp3"] }] },
+  { slug: "features/text-to-speech/realtime", mdx: "features/text-to-speech/realtime.mdx", cases: [{ name: "primary", block: 0, file: ["out.mp3", "mp3"] }] },
   { slug: "streaming-to-file", mdx: "developer-guide/sdk-guide/cookbook/streaming-to-file.mdx", cases: [{ name: "primary", block: 0, file: ["output.mp3", "mp3"] }] },
   { slug: "instant-voice-cloning", mdx: "developer-guide/sdk-guide/cookbook/instant-voice-cloning.mdx", cases: [{ name: "primary", block: 0, file: ["cloned.mp3", "mp3"] }] },
   { slug: "transcribe-to-captions", mdx: "developer-guide/sdk-guide/cookbook/transcribe-to-captions.mdx", cases: [{ name: "primary", block: 0, file: ["captions.srt", "srt"] }, { name: "vtt", block: 0, file: ["captions.vtt", "srt"] }] },

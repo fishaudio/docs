@@ -19,6 +19,15 @@ pytest tests/cookbooks -v
 If no key is found (env var, `.env`, or local keyfile), the whole suite **skips** rather
 than fails, so it's safe in CI without secrets.
 
+The JavaScript examples have their own runner, `tests/js/run.mjs`, with its specs in
+`tests/js/specs.mjs` (page, `javascript` block index, expected output file). It installs
+the SDK version pinned in `tests/js/package.json` and skips the same way without a key:
+
+```bash
+cd tests/js && npm install
+FISH_API_KEY=... npm test
+```
+
 ## Add a recipe
 
 Append a spec to `specs.py` (no test code changes):
