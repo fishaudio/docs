@@ -82,19 +82,28 @@ async function* textStream() {
 }
 
 const connection = await client.textToSpeech.convertRealtime(
-  { text: "", reference_id: "<voice-id>" },
+  { text: "" },
   textStream()
   // optional positional backend, e.g. "s3-pro"
 );
 
 const chunks: Buffer[] = [];
+let failed = false;
 connection.on(RealtimeEvents.OPEN, () => console.log("open"));
 connection.on(RealtimeEvents.AUDIO_CHUNK, audio => {
   if (audio instanceof Uint8Array || Buffer.isBuffer(audio))
     chunks.push(Buffer.from(audio));
 });
-connection.on(RealtimeEvents.ERROR, err => console.error(err));
+// Needs fish-audio 0.5.0 or later, which also reports a text source that throws.
+connection.on(RealtimeEvents.ERROR, err => {
+  failed = true; // CLOSE follows
+  console.error(err);
+});
 connection.on(RealtimeEvents.CLOSE, async () => {
+  if (failed) {
+    process.exitCode = 1;
+    return; // write nothing for a failed stream
+  }
   await writeFile("out.mp3", Buffer.concat(chunks));
 });
 ```

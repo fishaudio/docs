@@ -485,7 +485,15 @@ Fields: `event` ("stop")
 Generic error with `statusCode`, `body`, `rawResponse`. `statusCode` is `undefined` when the SDK has no usable response, such as after a timeout or a network error.
 
 ### UnprocessableEntityError
-Thrown for `422` (invalid parameters). Extends `FishAudioError`; `body.message` says what failed. `body.errors`, when present, lists the fields that failed, up to 20, each `{ field, in, code, message }` (for example `voices.search({ page_size: 0 })` gives `field: "page_size"`, `in: "query"`). Some `422` responses have no `errors`, so check for it and fall back to `body.message`. It is the only error class tied to a status that the HTTP methods throw: every other status is a plain `FishAudioError`, so branch on `statusCode`.
+Thrown for `422` (invalid parameters). Extends `FishAudioError`; `body.message` says what failed. `body.errors`, when present, lists the fields that failed, up to 20, each `{ field, in, code, message }` (for example `voices.search({ page_size: 0 })` gives `field: "page_size"`, `in: "query"`). Some `422` responses have no `errors`, and a response that is not JSON leaves `body` as a string, so check its type before you read fields:
+
+```typescript
+type Body = { message?: string; errors?: { field: string; in: string; code: string; message: string }[] };
+const body = typeof err.body === "object" && err.body !== null ? (err.body as Body) : undefined;
+console.error(body?.errors || body?.message || err.body || err.message);
+```
+
+It is the only error class tied to a status that the HTTP methods throw: every other status is a plain `FishAudioError`, so branch on `statusCode`.
 
 ### FishAudioTimeoutError
 Exported for request timeouts; it extends `Error`, not `FishAudioError`. With the `fetch` built into Node.js, a request that times out reaches you as a `FishAudioError` with no `statusCode` instead (checked with `fish-audio` 0.4.0 on Node.js 24), so handle both.
