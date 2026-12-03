@@ -76,8 +76,9 @@ try {
   });
 } catch (err) {
   if (err instanceof UnprocessableEntityError) {
-    const body = err.body as { errors?: { field: string; in: string; code: string; message: string }[] } | undefined;
-    console.error("422 validation:", body?.errors); // e.g. [{ field: "page_size", in: "query", code: "out_of_range", ... }]
+    const body = err.body as { message?: string; errors?: { field: string; in: string; code: string; message: string }[] } | undefined;
+    // errors, when present: e.g. [{ field: "page_size", in: "query", code: "out_of_range", ... }]
+    console.error("422 validation:", body?.errors ?? body?.message);
   } else if (err instanceof FishAudioError) {
     if (err.statusCode === undefined) {
       console.error("no status:", err.message); // a timeout or a network error
@@ -94,7 +95,7 @@ What the JS client actually throws for ordinary HTTP requests (`convert`, `voice
 
 | Error                                                 | When                                                                                        |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `UnprocessableEntityError` (extends `FishAudioError`) | 422, the **only** typed HTTP subclass thrown; `.body` is `{ status, message, errors: [{ field, in, code, message }] }` |
+| `UnprocessableEntityError` (extends `FishAudioError`) | 422, the **only** typed HTTP subclass thrown; `.body` is `{ status, message, errors?: [{ field, in, code, message }] }`; `errors` is not always present, so fall back to `message` |
 | `FishAudioError`                                      | every other non-2xx response; read `.statusCode`, `.body`, `.rawResponse`                   |
 | `FishAudioError` with no `statusCode`                 | no usable response: the request exceeded the timeout or the network failed. with Node.js's built-in `fetch`, 0.2.0 does not throw the exported `FishAudioTimeoutError`; a `fetch` that rejects with `AbortError` does |
 
