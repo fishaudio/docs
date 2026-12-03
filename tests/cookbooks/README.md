@@ -29,9 +29,11 @@ checks the codec and that there is at least one frame; without `ffprobe` those c
 reported as `UNVERIFIED` and the run exits 1.
 
 Each run works in its own directory under `tests/js/_runs/` and deletes only the voices its
-examples created, recorded from the create responses. A voice it cannot delete is listed at the
-end and its id stays in that run's `created-voice-ids.txt`; later runs point to the file, and
-you delete those voices by hand. A failed delete fails the run but is not counted as a case.
+examples created, recorded as JSON lines from the create responses. A voice it cannot delete is
+listed at the end and stays in that run's `created-voice-ids.jsonl`, next to a `finished.json`;
+delete those voices by hand. A directory without `finished.json` belongs to a run that is still
+going or was interrupted: check that it has stopped before you delete anything it lists. Later
+runs only report these directories. A failed delete fails the run but is not counted as a case.
 
 ```bash
 cd tests/js && npm install

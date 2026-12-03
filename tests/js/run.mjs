@@ -7,7 +7,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { FishAudioClient } from "fish-audio";
 import { SPECS } from "./specs.mjs";
@@ -41,13 +41,15 @@ const sniff = (b) =>
 // the case is reported as not verified instead of passed.
 const HAS_FFPROBE = spawnSync("ffprobe", ["-version"], { stdio: "ignore" }).status === 0;
 const CODEC = { mp3: /^mp3$/, wav: /^pcm_/ };
-function probeAudio(path, kind) {
+function probeAudio(path, kind, want = {}) {
   const r = spawnSync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-count_frames",
-    "-show_entries", "stream=codec_name,nb_read_frames", "-of", "json", path], { encoding: "utf8" });
+    "-show_entries", "stream=codec_name,nb_read_frames,sample_rate,channels", "-of", "json", path], { encoding: "utf8" });
   const st = r.status === 0 ? JSON.parse(r.stdout).streams?.[0] : undefined;
   if (!st) return "ffprobe found no audio stream";
   if (!CODEC[kind].test(st.codec_name)) return `codec is ${st.codec_name}, expected ${kind}`;
   if (!(Number.parseInt(st.nb_read_frames, 10) > 0)) return "no decodable audio frame";
+  if (want.sample_rate && Number(st.sample_rate) !== want.sample_rate) return `sample rate is ${st.sample_rate}, expected ${want.sample_rate}`;
+  if (want.channels && Number(st.channels) !== want.channels) return `${st.channels} channels, expected ${want.channels}`;
   return "ok";
 }
 
@@ -60,26 +62,35 @@ function jsBlocks(mdxRel) {
 }
 
 // One reference clip, reused as recipe input (speech.wav / reference.wav / sample.wav).
-// It says the transcript the cloning examples send with reference.wav.
+// It says the transcript the cloning examples send with reference.wav. A transcript of
+// it must contain SAMPLE_PHRASE, word for word and in order ("reference.wav" can be
+// read aloud in more than one way, so the phrase stops before it).
 const SAMPLE_TEXT = "Exact transcript of what is said in reference.wav.";
+const SAMPLE_PHRASE = "exact transcript of what is said";
+if (!SAMPLE_TEXT.toLowerCase().startsWith(SAMPLE_PHRASE)) throw new Error("SAMPLE_PHRASE must be in SAMPLE_TEXT");
 const sampleWav = await toBytes(
   await client.textToSpeech.convert({ text: SAMPLE_TEXT, format: "wav" }, "s2-pro")
 );
 
 // Each run has its own directory, so two runs never share or erase each other's ids.
-// A run that leaves voices behind keeps its directory; later runs only report it.
+// A finished run that could not delete some voices keeps its directory with a
+// finished.json; a directory without it belongs to a run that is still going or was
+// interrupted. Later runs only report these directories and never touch them.
 const RUNS_ROOT = join(HERE, "_runs");
 for (const d of existsSync(RUNS_ROOT) ? readdirSync(RUNS_ROOT) : []) {
-  const f = join(RUNS_ROOT, d, "created-voice-ids.txt");
-  if (existsSync(f)) console.log(`NOTE  an earlier run left voice ids in ${f}; delete them by hand`);
+  const f = join(RUNS_ROOT, d, "created-voice-ids.jsonl");
+  if (!existsSync(f)) continue;
+  if (existsSync(join(RUNS_ROOT, d, "finished.json"))) console.log(`NOTE  a finished run could not delete the voices listed in ${f}; delete them by hand`);
+  else console.log(`NOTE  ${f} belongs to a run that is still going or was interrupted. Check that it has stopped before you delete the voices it lists`);
 }
 const RUNS = join(RUNS_ROOT, `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`);
 mkdirSync(RUNS, { recursive: true });
-const CREATED = join(RUNS, "created-voice-ids.txt");
+const CREATED = join(RUNS, "created-voice-ids.jsonl");
 const HOOK = join(HERE, "record-creates.mjs");
 const unrecorded = new Set(); // ids the hook created but could not write down
+let unknownCreates = 0; // creates whose response had no id: reported, never deleted
 
-// Words of SAMPLE_TEXT that a transcript of the reference clip must contain.
+// Lowercase words of a transcript, without speaker tags such as <|speaker:0|>.
 const words = (t) => t.replace(/<\|[^|]*\|>/g, " ").toLowerCase().match(/[a-z0-9]+/g) || [];
 
 let pass = 0, fail = 0, unverified = 0;
@@ -96,25 +107,28 @@ for (const spec of SPECS) {
     writeFileSync(join(dir, "run.mjs"), code);
     let ok = true, err = "", stdout = "";
     try {
-      stdout = execFileSync(process.execPath, ["--import", HOOK, "run.mjs"], {
+      stdout = execFileSync(process.execPath, ["--import", pathToFileURL(HOOK).href, "run.mjs"], {
         cwd: dir, env: { ...process.env, FISH_TEST_CREATED_IDS: CREATED }, stdio: "pipe", timeout: 180000,
       }).toString();
     } catch (e) {
       ok = false;
       const stderr = e.stderr?.toString() || "";
-      const lost = [...stderr.matchAll(/^FISH_TEST_UNRECORDED_VOICE (\w+)/gm)].map((m) => m[1]);
-      for (const id of lost) unrecorded.add(id);
-      err = lost.length ? `created voice ${lost.join(" ")} could not be recorded for cleanup`
+      const lost = [...stderr.matchAll(/^FISH_TEST_UNRECORDED_VOICE (\{.*\})$/gm)].map((m) => JSON.parse(m[1]).id);
+      for (const id of lost) id ? unrecorded.add(id) : unknownCreates++;
+      err = lost.length ? `created voice ${lost.map((id) => id ?? "(id unknown)").join(" ")} could not be recorded for cleanup`
         : (stderr || e.message).trim().split("\n").slice(-3).join(" | ");
     }
     for (const re of ok ? (c.stdout || []) : []) {
       if (!new RegExp(re, "m").test(stdout)) { ok = false; err = `output has no line matching /${re}/`; break; }
     }
+    for (const re of ok ? (c.forbid || []) : []) {
+      const m = stdout.match(new RegExp(re, "m"));
+      if (m) { ok = false; err = `output has a line matching /${re}/: ${m[0]}`; break; }
+    }
     if (ok && c.transcript) {
-      // every committed turn's text, without speaker tags, must have the fixture's words
-      const said = new Set(words(stdout.split("\n").filter((l) => l.startsWith("committed ")).map((l) => l.split("): ").slice(1).join("): ")).join(" ")));
-      const missing = words(c.transcript).filter((w) => !said.has(w));
-      if (missing.length) { ok = false; err = `transcript lacks: ${missing.join(" ")}`; }
+      // the committed text, without speaker tags, must contain SAMPLE_PHRASE in order
+      const said = words(stdout.split("\n").filter((l) => l.startsWith("committed ")).map((l) => l.split("): ").slice(1).join("): ")).join(" ")).join(" ");
+      if (!` ${said} `.includes(` ${words(SAMPLE_PHRASE).join(" ")} `)) { ok = false; err = `transcript does not contain "${SAMPLE_PHRASE}": ${said}`; }
     }
     let note = "";
     if (ok && c.file) {
@@ -126,7 +140,7 @@ for (const spec of SPECS) {
         else if (c.file[1] !== "any" && sniff(b) !== c.file[1]) { ok = false; err = `${c.file[0]} is ${sniff(b)} not ${c.file[1]}`; }
         else if (c.file[1] === "mp3" || c.file[1] === "wav") {
           if (!HAS_FFPROBE) note = "audio not verified: ffprobe is not installed";
-          else { const r = probeAudio(p, c.file[1]); if (r !== "ok") { ok = false; err = `${c.file[0]}: ${r}`; } }
+          else { const r = probeAudio(p, c.file[1], c.audio); if (r !== "ok") { ok = false; err = `${c.file[0]}: ${r}`; } }
         }
       }
     }
@@ -139,17 +153,21 @@ for (const spec of SPECS) {
   // Delete the voices this run created, and only those: the ids recorded from successful
   // POST /model responses (and any the hook reported it could not record). Never select
   // voices by title or list the account. Ids that could not be deleted stay in the file.
-  const ids = new Set([...(existsSync(CREATED) ? readFileSync(CREATED, "utf8").split("\n").filter(Boolean) : []), ...unrecorded]);
+  const recorded = existsSync(CREATED) ? readFileSync(CREATED, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).id) : [];
+  const ids = new Set([...recorded, ...unrecorded]);
   const left = [];
   for (const id of ids) {
     try { await client.voices.delete(id); console.log(`deleted test voice ${id}`); }
     catch (e) { console.log(`could not delete test voice ${id}: ${e.message}`); left.push(id); }
   }
-  if (left.length) writeFileSync(CREATED, left.join("\n") + "\n");
-  else rmSync(RUNS, { recursive: true, force: true });
+  if (left.length) {
+    writeFileSync(CREATED, left.map((id) => JSON.stringify({ id }) + "\n").join(""));
+    writeFileSync(join(RUNS, "finished.json"), JSON.stringify({ finished: new Date().toISOString() }) + "\n");
+  } else rmSync(RUNS, { recursive: true, force: true });
   console.log(`\n=== ${pass}/${pass + fail + unverified} JS blocks passed` +
     (unverified ? `, ${unverified} not verified (install ffprobe)` : "") + " ===");
   if (unrecorded.size) console.log(`created voices whose ids the hook could not record: ${[...unrecorded].join(" ")}`);
+  if (unknownCreates) console.log(`${unknownCreates} voice(s) were created but the response had no id, so nothing was deleted for them; check the account`);
   if (left.length) console.log(`${left.length} test voice(s) could not be deleted; ids kept in ${CREATED}: ${left.join(" ")}`);
-  process.exitCode = fail || unverified || left.length ? 1 : 0;
+  process.exitCode = fail || unverified || left.length || unknownCreates ? 1 : 0;
 }
