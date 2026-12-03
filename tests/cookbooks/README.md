@@ -24,7 +24,14 @@ The JavaScript examples have their own runner, `tests/js/run.mjs`, with its spec
 output lines). It tests the exact `fish-audio` version in `tests/js/package.json`. It reads
 the key from `FISH_API_KEY`, or from a `FISH_API_KEY=` line in a `.env` file in the
 directory above the repository root (not the repository's own `.env`); with neither, it
-prints `SKIP` and exits 0. It deletes only the voices its examples created in this run.
+prints `SKIP` and exits 0. Audio outputs are decoded with `ffprobe` (from FFmpeg), which
+checks the codec and that there is at least one frame; without `ffprobe` those cases are
+reported as `UNVERIFIED` and the run exits 1.
+
+Each run works in its own directory under `tests/js/_runs/` and deletes only the voices its
+examples created, recorded from the create responses. A voice it cannot delete is listed at the
+end and its id stays in that run's `created-voice-ids.txt`; later runs point to the file, and
+you delete those voices by hand. A failed delete fails the run but is not counted as a case.
 
 ```bash
 cd tests/js && npm install

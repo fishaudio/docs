@@ -15,6 +15,7 @@ export const SPECS = [
   { slug: "discover-library-voice", mdx: "developer-guide/sdk-guide/cookbook/discover-library-voice.mdx", cases: [{ name: "primary", block: 0, file: ["out.mp3", "mp3"], subs: { "<voice-id>": "<PUBLIC_VOICE>" } }] },
   { slug: "voice-agent-loop", mdx: "developer-guide/sdk-guide/cookbook/voice-agent-loop.mdx", cases: [{ name: "primary", block: 0, file: ["reply.mp3", "mp3"], subs: { "<voice-id>": "<PUBLIC_VOICE>" } }] },
   { slug: "realtime-transcription", mdx: "developer-guide/sdk-guide/cookbook/realtime-transcription.mdx", cases: [{ name: "stream a wav file", block: 0, subs: { "process.argv[2]": '"speech.wav"' },
-      // a committed turn with text, the session's end, and a normal close
-      stdout: ["^committed .*\\): \\S", "^done: ", "^closed: 1000\\b"] }] },
+      // committed turns that say the fixture's words, the session's end, and a normal close
+      transcript: "Exact transcript of what is said in reference.wav.",
+      stdout: ["^committed ", "^done: ", "^closed: 1000\\b"] }] },
 ];
