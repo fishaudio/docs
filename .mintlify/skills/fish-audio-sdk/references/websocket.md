@@ -20,7 +20,7 @@ def text_chunks():
     yield "streaming speech."
 
 # Consume audio chunks as they arrive...
-for chunk in client.tts.stream_websocket(text_chunks(), reference_id="<voice-id>", model="s3-pro"):
+for chunk in client.tts.stream_websocket(text_chunks(), model="s3-pro"):
     sink.write(chunk)
 
 # ...or just play the whole stream locally:
@@ -48,6 +48,8 @@ asyncio.run(main())
 ```
 
 `stream_websocket` keyword params mirror `convert`: `reference_id`, `references`, `format`, `latency`, `speed`, `config`, `model` (default `"s3-pro"` from `fish-audio-sdk` 1.8.0; `"s2.1-pro"` in 1.7.x, see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`), plus `ws_options` (a `WebSocketOptions` for keepalive/message-size tuning). The sync version also accepts `max_workers` (default `10`) for its background sender thread; the async version does not.
+
+Without `reference_id` the default voice speaks. An unknown `reference_id` makes the server send an `error` event (`Reference not found`) and no audio: `fish-audio-sdk` 1.8.1 does not raise on it and the iterator keeps waiting, so check the id first with `client.voices.get(voice_id)` (raises `NotFoundError`). The JS SDK (`fish-audio` 0.5.0) emits `RealtimeEvents.ERROR` with that message, then `CLOSE`.
 
 For manual control, yield events instead of strings:
 
@@ -82,7 +84,7 @@ async function* textStream() {
 }
 
 const connection = await client.textToSpeech.convertRealtime(
-  { text: "", reference_id: "<voice-id>" },
+  { text: "" },
   textStream()
   // optional positional backend, e.g. "s3-pro"
 );
