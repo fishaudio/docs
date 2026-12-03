@@ -521,7 +521,10 @@ Client → server:
 Server → client:
 
 - `AudioEvent`: `{event: "audio", audio: <bytes>}`. Many of these; concatenate in order to reconstruct the audio stream in the format set by `request.format`.
-- `FinishEvent`: `{event: "finish", reason: "stop" | "error"}`. Exactly one, then the server closes the socket. Ignore unknown events for forward compatibility.
+- `FinishEvent`: `{event: "finish", reason: "stop" | "error"}`. Exactly one per session when synthesis completes. When you are done, close the socket yourself.
+- `ErrorEvent`: `{event: "error", error: "<message>"}`, plus `max_concurrency` when the account is over its concurrency limit. Sent instead of `FinishEvent` when the server cannot start or continue synthesis, for example `Reference not found` for an unknown `reference_id`, or the same out-of-range messages as the HTTP 400s (`Invalid chunk_length 50. chunk_length must be in [100, 300].`). No `FinishEvent` follows it, and the server does not always close the socket, so a client that waits only for `finish` waits forever. Treat `error` as the end of the session: stop sending, surface `error`, and close the socket.
+- The server can also close the socket without any event, for example when `request.format` is unsupported. Treat a close before `finish` as a failed session.
+- Ignore other unknown events for forward compatibility.
 
 ### Python example (`websockets>=14` + `msgpack`)
 
@@ -539,7 +542,7 @@ start = {
     "event": "start",
     "request": {
         "text": "",
-        "reference_id": "<voice-model-id>",
+        # "reference_id": "<voice id>",  # omit for the default voice
         "format": "mp3",
         "latency": "normal",
     },
@@ -561,16 +564,23 @@ async def run(text_stream):
                 pass  # server sent finish before the text stream drained
 
         send_task = asyncio.create_task(sender())
+        finished = False
         try:
             with open("out.mp3", "wb") as f:
                 async for raw in ws:
                     msg = msgpack.unpackb(raw, raw=False)
                     if msg["event"] == "audio":
                         f.write(msg["audio"])
+                    elif msg["event"] == "error":
+                        # No finish follows an error; leaving the block closes the socket.
+                        raise RuntimeError(f"TTS failed: {msg['error']}")
                     elif msg["event"] == "finish":
                         if msg["reason"] == "error":
                             raise RuntimeError("TTS failed")
+                        finished = True
                         break
+            if not finished:
+                raise RuntimeError("TTS failed: the connection closed before finish")
         finally:
             send_task.cancel()
             try:
@@ -600,11 +610,13 @@ const ws = new WebSocket("wss://api.fish.audio/v1/tts/live", {
 });
 
 const out = createWriteStream("out.mp3");
+let failure = "the connection closed before finish";
 
 ws.on("open", () => {
   ws.send(encode({
     event: "start",
-    request: { text: "", reference_id: "<voice-model-id>", format: "mp3" },
+    // add reference_id: "<voice id>" for a specific voice; omit it for the default voice
+    request: { text: "", format: "mp3" },
   }));
   ws.send(encode({ event: "text", text: "Hello from Fish Audio." }));
   ws.send(encode({ event: "stop" }));
@@ -614,9 +626,21 @@ ws.on("message", (buf) => {
   const msg = decode(buf);
   if (msg.event === "audio") out.write(Buffer.from(msg.audio));
   else if (msg.event === "finish") {
-    out.end();
+    failure = msg.reason === "error" ? "finish with reason error" : null;
     ws.close();
-    if (msg.reason === "error") throw new Error("TTS failed");
+  } else if (msg.event === "error") {
+    failure = msg.error; // no finish follows an error
+    ws.close();
+  }
+});
+
+ws.on("error", (err) => { failure = err.message; });
+
+ws.on("close", () => {
+  out.end();
+  if (failure) {
+    console.error("TTS failed:", failure);
+    process.exitCode = 1;
   }
 });
 ```
@@ -640,7 +664,7 @@ S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags i
 - 404 → bad `model/{id}` (voice model doesn't exist or isn't visible to you).
 - 400 on `POST /v1/tts` → also invalid parameters; `message` names the problem. Seen: an unknown `format` or `latency`, a value out of range (`top_p`, `chunk_length`, `prosody.speed`, `mp3_bitrate`), `references` that are not valid audio (send them as msgpack), a `reference_id` that doesn't exist (`Reference not found`).
 - 422 → field validation on other endpoints, for example `GET /model?page_size=0` or `POST /model` without `title`; the response's `errors` array lists up to 20 invalid fields, each with `field`, `in` (where it was sent, such as `query`, `body` or `header`), `code` and `message`; `message` summarizes the first one and counts the rest.
-- WebSocket: a `finish` event with `reason: "error"` means the server failed mid-stream. Surface the message and reconnect rather than retrying on the same socket.
+- WebSocket `/v1/tts/live`: a failure arrives as an `error` event (`{event: "error", error: "<message>"}`), not as an HTTP status, and no `finish` follows it. Surface `error`, stop sending, and close the socket. Treat a `finish` with `reason: "error"`, or a close before `finish`, as a failure too.
 - `POST /v1/asr` (`transcribe-1-pro`, `transcribe-2-pro`): branch on the HTTP status and on `code`, never on `message`. New `code` values may be added; handle unknown codes by HTTP status. With `transcribe-1`, rely only on `status` and `message`.
   - 400 → fix the request; do not retry. Codes: `invalid_request` (unreadable body, missing or repeated `audio`), `invalid_parameter` (bad or conflicting field values), `invalid_audio` (undecodable or unsupported format), `audio_too_long` (over 60 minutes), `audio_too_short` (under about 0.08 s).
   - 413 → request too large (`request_too_large`). It may come from the network edge without a JSON body. Send compressed audio.

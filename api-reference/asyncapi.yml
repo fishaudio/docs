@@ -52,6 +52,8 @@ channels:
         $ref: "#/components/messages/AudioEvent"
       finishEvent:
         $ref: "#/components/messages/FinishEvent"
+      errorEvent:
+        $ref: "#/components/messages/ErrorEvent"
     bindings:
       ws:
         headers:
@@ -140,12 +142,15 @@ operations:
     messages:
       - $ref: "#/channels/ttsLive/messages/audioEvent"
       - $ref: "#/channels/ttsLive/messages/finishEvent"
+      - $ref: "#/channels/ttsLive/messages/errorEvent"
     description: |
       Server sends audio chunks and completion events to the client.
 
       **Event Flow:**
       - Server sends AudioEvent messages as audio is generated (multiple times)
       - Server sends FinishEvent once when synthesis completes
+      - Server sends ErrorEvent instead when it cannot start or continue synthesis, for example for a `reference_id` that doesn't exist or an out-of-range `chunk_length`. No FinishEvent follows it
+      - Server can also close the connection without an ErrorEvent, for example when the StartEvent has an unsupported `format`. Treat a close before FinishEvent as a failed session
       - Clients should ignore unknown events to support future protocol extensions
 
   receiveTimestampedText:
@@ -540,8 +545,13 @@ components:
             description: Your account's concurrency limit. Present when the connection is refused for exceeding it.
       description: |
         Reports a request-level failure, such as an invalid StartEvent, a missing
-        voice reference, or a concurrency refusal. The socket closes afterwards.
+        voice reference, or a concurrency refusal. No FinishEvent follows it, and the
+        server does not always close the connection. Treat ErrorEvent as the end of
+        the session: stop sending text and close the connection.
       examples:
+        - payload:
+            event: error
+            error: Reference not found
         - payload:
             event: error
             error: Concurrency limit exceeded
