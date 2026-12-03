@@ -10,7 +10,6 @@ The first argument is an **iterable of text chunks** (plain `str`, or `TextEvent
 
 ```python
 from fishaudio import FishAudio
-from fishaudio.utils import play
 
 client = FishAudio()
 
@@ -19,14 +18,13 @@ def text_chunks():
     yield "this is "
     yield "streaming speech."
 
-# Consume audio chunks as they arrive...
+# Consume audio chunks as they arrive:
 with open("out.mp3", "wb") as sink:
     for chunk in client.tts.stream_websocket(text_chunks(), model="s3-pro"):
         sink.write(chunk)
-
-# ...or just play the whole stream locally:
-play(client.tts.stream_websocket(text_chunks()))
 ```
+
+To play the stream instead of saving it, pass it to `fishaudio.utils.play()`, which starts playing after the last chunk arrives. Each `stream_websocket` call runs a new synthesis.
 
 ### Async
 
