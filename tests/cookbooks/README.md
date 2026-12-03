@@ -20,8 +20,11 @@ If no key is found (env var, `.env`, or local keyfile), the whole suite **skips*
 than fails, so it's safe in CI without secrets.
 
 The JavaScript examples have their own runner, `tests/js/run.mjs`, with its specs in
-`tests/js/specs.mjs` (page, `javascript` block index, expected output file). It installs
-the SDK version pinned in `tests/js/package.json` and skips the same way without a key:
+`tests/js/specs.mjs` (page, `javascript` block index, expected output file, expected
+output lines). It tests the exact `fish-audio` version in `tests/js/package.json`. It reads
+the key from `FISH_API_KEY`, or from a `FISH_API_KEY=` line in a `.env` file in the
+directory above the repository root (not the repository's own `.env`); with neither, it
+prints `SKIP` and exits 0. It deletes only the voices its examples created in this run.
 
 ```bash
 cd tests/js && npm install
