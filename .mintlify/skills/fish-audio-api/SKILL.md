@@ -615,7 +615,7 @@ ws.on("message", (buf) => {
   if (msg.event === "audio") out.write(Buffer.from(msg.audio));
   else if (msg.event === "finish") {
     out.end();
-    ws.close();
+    ws.close(1000);
     if (msg.reason === "error") throw new Error("TTS failed");
   }
 });
