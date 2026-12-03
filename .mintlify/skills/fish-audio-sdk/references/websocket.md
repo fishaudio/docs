@@ -95,6 +95,7 @@ connection.on(RealtimeEvents.AUDIO_CHUNK, audio => {
   if (audio instanceof Uint8Array || Buffer.isBuffer(audio))
     chunks.push(Buffer.from(audio));
 });
+// Needs fish-audio 0.4.0 or later: earlier versions emit no ERROR for a server error.
 connection.on(RealtimeEvents.ERROR, err => {
   failed = true; // CLOSE follows
   console.error(err);
@@ -113,4 +114,4 @@ connection.on(RealtimeEvents.CLOSE, async () => {
 ## Protocol notes
 
 - The close frame's event literal is **`"stop"`**, not `"close"` (handled for you by both SDKs; relevant only if you drop to raw frames; use the `fish-audio-api` skill for that).
-- Python (`fish-audio-sdk` 1.8.1): a `finish` with reason `error` or a server close raises `fishaudio.WebSocketError`; a connection cut without a close raises `httpx_ws.WebSocketNetworkError`; `AsyncFishAudio` wraps both in an `ExceptionGroup` (catch with `except*`); an `error` event raises nothing and the stream waits. JS: an `ERROR` event, then `CLOSE`. Retry with a new call.
+- Python (`fish-audio-sdk` 1.8.1): which exception a failed stream raises, and when it arrives inside an exception group, is in the cookbook tip at `https://docs.fish.audio/developer-guide/sdk-guide/cookbook/realtime-llm-to-speech`. An `error` event raises nothing and the stream waits. JS: an `ERROR` event, then `CLOSE` (`fish-audio` 0.4.0 and later). Retry with a new call.
