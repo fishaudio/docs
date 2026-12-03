@@ -56,7 +56,6 @@ SPECS = [
                 "block": 0,
                 # Stand in for ffplay with a process that drains the pipe, and capture the streamed bytes.
                 "subs": {
-                    "<voice-id>": PUBLIC_VOICE,
                     '["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"]':
                         '[__import__("sys").executable, "-c", "import sys; sys.stdin.buffer.read()"]',
                     "for chunk in audio_stream:": "for chunk in consume(audio_stream):",

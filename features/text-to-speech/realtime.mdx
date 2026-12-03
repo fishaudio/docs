@@ -116,7 +116,7 @@ with subprocess.Popen(
     ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"],
     stdin=subprocess.PIPE,
 ) as player:
-    for chunk in client.tts.stream_websocket(llm_tokens(), reference_id="YOUR_VOICE_ID"):
+    for chunk in client.tts.stream_websocket(llm_tokens()):
         player.stdin.write(chunk)  # play each chunk the moment it arrives
         player.stdin.flush()
 ```
@@ -128,6 +128,8 @@ with subprocess.Popen(
 #   /api-reference/endpoint/websocket/tts-live
 ```
 </CodeGroup>
+
+The samples on this page use the default voice. To speak in another voice, pass its id as `reference_id`, for example `reference_id="9a9cf47702da476aa4629e2506d4a857"` (a public English voice; replace it with any voice from the [Voice Library](/overview/platform) or your own [clone](/features/voice-cloning)). The id is the last part of the voice's page URL (`https://fish.audio/m/<id>`). If no voice has that id, the server answers with an `error` event (`Reference not found`), sends no audio, and does not always close the connection. With `fish-audio-sdk` 1.8.1, `stream_websocket` does not raise on that event and waits for as long as the connection stays open. To catch a wrong id before you stream, look it up first: `client.voices.get(voice_id)` (with `AsyncFishAudio`, `await client.voices.get(voice_id)`) raises `NotFoundError` for an id that doesn't exist.
 
 `fishaudio.utils.play()` is not a streaming player: it collects every chunk it is given before it starts playing, and each call starts a new player. Calling it per chunk plays fragments one after another with a gap, and calling it on the stream waits for the last chunk.
 
@@ -160,7 +162,7 @@ def script():
     yield FlushEvent()        # generate everything buffered so far, now
     yield "Third sentence."
 
-for chunk in client.tts.stream_websocket(script(), reference_id="YOUR_VOICE_ID"):
+for chunk in client.tts.stream_websocket(script()):
     ...  # play or forward each chunk
 ```
 
@@ -204,14 +206,14 @@ async def main():
     client = AsyncFishAudio()
 
     async def llm_tokens():
-        async for token in your_async_llm():
+        # Replace with your async LLM client's token stream
+        for token in ["The ", "first ", "move ", "sets ", "everything ", "in ", "motion."]:
             yield token
 
     # stream_websocket is an async generator: iterate it, don't await the call
-    async for chunk in client.tts.stream_websocket(
-        llm_tokens(), reference_id="YOUR_VOICE_ID", latency="balanced"
-    ):
-        ...  # play or forward each chunk
+    with open("out.mp3", "wb") as f:
+        async for chunk in client.tts.stream_websocket(llm_tokens(), latency="balanced"):
+            f.write(chunk)  # or play or forward each chunk
 
 asyncio.run(main())
 ```
