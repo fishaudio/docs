@@ -521,10 +521,9 @@ Client → server:
 Server → client:
 
 - `AudioEvent`: `{event: "audio", audio: <bytes>}`. Many of these; concatenate in order to reconstruct the audio stream in the format set by `request.format`.
-- `FinishEvent`: `{event: "finish", reason: "stop" | "error"}`. Exactly one per session when synthesis completes. It ends that synthesis session, not the connection: the connection stays open, so send another `StartEvent` for a new session, or close the socket.
+- `FinishEvent`: `{event: "finish", reason: "stop" | "error"}`. Exactly one per session. After `reason: "stop"`, the socket stays open: send another `StartEvent` for a new session, or close it with code 1000 when you're done. An open socket between sessions does not count against your concurrency limit. Ignore unknown events for forward compatibility.
 - `ErrorEvent`: `{event: "error", error: "<message>"}`, plus `max_concurrency` when the account is over its concurrency limit. Sent instead of `FinishEvent` when the server cannot start or continue synthesis, for example `Reference not found` for an unknown `reference_id`, or the same out-of-range messages as the HTTP 400s (`Invalid chunk_length 50. chunk_length must be in [100, 300].`). No `FinishEvent` follows it, and the server does not always close the socket, so a client that waits only for `finish` waits forever. Treat `error` as the end of the session: stop sending, surface `error`, and close the socket.
 - The server can also close the socket without any event, for example when `request.format` is unsupported. Treat a close before `finish` as a failed session.
-- Ignore other unknown events for forward compatibility.
 
 These events arrive only on an established connection. A connection the server refuses at the handshake, for example with an invalid API key (HTTP 401), gets an HTTP error response instead of a WebSocket, so no event arrives: `websockets` raises `InvalidStatus` from `connect()`, and `ws` emits `error` with `Unexpected server response: 401`.
 
@@ -638,10 +637,10 @@ ws.on("message", (buf) => {
   if (msg.event === "audio") file.write(msg.audio);
   else if (msg.event === "finish") {
     failure = msg.reason === "stop" ? null : "finish with reason error";
-    ws.close();
+    ws.close(1000);
   } else if (msg.event === "error") {
     failure = msg.error || "error event without a message"; // no finish follows an error
-    ws.close();
+    ws.close(1000);
   }
 });
 
