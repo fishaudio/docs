@@ -1,0 +1,200 @@
+---
+title: "Get Current API Key"
+description: "Introspect the calling API key's type, scopes, expiration, and current-period USD spend limit"
+icon: "magnifying-glass"
+iconType: "solid"
+---
+
+```text
+GET https://api.fish.audio/apikey/self
+```
+
+Inspect the metadata, granted scopes, and live USD spend-limit state of the calling API key. Use this endpoint for health checks, verifying key permissions on startup, or monitoring remaining per-key budget before hitting a `402`.
+
+## Authentication
+
+Accepts any valid long-lived **Classic** or **Scoped** Fish Audio API key (`Authorization: Bearer <sk-fish-...>`). No extra scope is required.
+
+- Ephemeral `ek-fish-` tokens and web session tokens are rejected with `401`.
+
+## Request headers
+
+<ParamField header="Authorization" type="string" required>
+  `Bearer <sk-fish-...>` — the Fish Audio API key to inspect.
+</ParamField>
+
+## Response (`200 OK`)
+
+Responses include `Cache-Control: no-store`.
+
+<ResponseField name="_id" type="string" required>
+  Unique identifier of the API key (32-character lowercase hex UUID).
+</ResponseField>
+
+<ResponseField name="name" type="string | null">
+  Display name configured for the key.
+</ResponseField>
+
+<ResponseField name="masked_key" type="string" required>
+  Masked representation of the key (for example `sk-fish-****9f2a`), safe for
+  logging.
+</ResponseField>
+
+<ResponseField name="team_id" type="string" required>
+  Team or personal workspace ID that owns this key.
+</ResponseField>
+
+<ResponseField name="key_type" type="string" required>
+  Either `"scoped"` or `"classic"`.
+</ResponseField>
+
+<ResponseField name="scopes" type="string[]" required>
+  Explicit scopes stored on the key. Always empty (`[]`) for `"classic"` keys.
+</ResponseField>
+
+<ResponseField name="effective_scopes" type="string[]" required>
+  Effective capabilities of this key: equals `scopes` for `"scoped"` keys, or
+  the implicit capability set for `"classic"` keys (all scopes except
+  `tokens:mint` and `audit_log:read`).
+</ResponseField>
+
+<ResponseField name="created_at" type="string | null">
+  UTC ISO 8601 creation timestamp.
+</ResponseField>
+
+<ResponseField name="expires_at" type="string | null">
+  UTC ISO 8601 expiration timestamp, or `null` if the key does not expire.
+</ResponseField>
+
+<ResponseField name="spend_limit_usd" type="string | null">
+  Configured USD spend cap for the active reset window (decimal string), or
+  `null` if no spend limit is set.
+</ResponseField>
+
+<ResponseField name="spend_limit_reset" type="string | null">
+  UTC reset interval (`"daily"`, `"weekly"`, `"monthly"`, or `"never"`), or
+  `null` when `spend_limit_usd` is `null`.
+</ResponseField>
+
+<ResponseField name="spend_current_usd" type="string | null">
+  USD spent by this key (and its ephemeral tokens) in the current window as an
+  unscaled decimal string (for example `"0"` or `"12.45"`; parse as a decimal),
+  or `null` when no spend limit is configured or during billing maintenance.
+</ResponseField>
+
+<ResponseField name="spend_remaining_usd" type="string | null">
+  Remaining USD budget in the current window (`max(0, limit - spent)`) as a
+  decimal string (parse as a decimal), or `null` when no spend limit is
+  configured or during billing maintenance.
+</ResponseField>
+
+<ResponseField name="spend_resets_at" type="string | null">
+  Next UTC reset timestamp, or `null` when `spend_limit_reset` is `"never"`, no
+  spend limit is configured, or during billing maintenance.
+</ResponseField>
+
+<ResponseField name="spend_limit_exceeded" type="boolean" required>
+  `true` when `spend_current_usd >= spend_limit_usd` in the current window;
+  `false` when no spend limit is configured or during billing maintenance.
+</ResponseField>
+
+## Errors
+
+| Status | Cause |
+| --- | --- |
+| `401` | Missing, invalid, disabled, expired, or revoked API key, or caller sent an `ek-fish-` ephemeral token instead of a long-lived `sk-fish-` key. |
+
+<RequestExample>
+
+```bash cURL
+curl https://api.fish.audio/apikey/self \
+  -H "Authorization: Bearer $FISH_API_KEY"
+```
+
+```python Python
+import os
+import requests
+
+response = requests.get(
+    "https://api.fish.audio/apikey/self",
+    headers={"Authorization": f"Bearer {os.environ['FISH_API_KEY']}"},
+    timeout=10,
+)
+response.raise_for_status()
+key_info = response.json()
+print(key_info["key_type"], key_info["effective_scopes"], key_info["spend_remaining_usd"])
+```
+
+```javascript JavaScript
+const response = await fetch("https://api.fish.audio/apikey/self", {
+  headers: {
+    Authorization: `Bearer ${process.env.FISH_API_KEY}`,
+  },
+});
+const keyInfo = await response.json();
+console.log(keyInfo.key_type, keyInfo.effective_scopes, keyInfo.spend_remaining_usd);
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200 Scoped key with spend limit
+{
+  "_id": "674f9b2c1a8e4d0012ab34cd56ef7890",
+  "name": "Client STT Minter",
+  "masked_key": "sk-fish-****9f2a",
+  "team_id": "5e1c7a9f3b2d4c6e8a0f1b3d5c7e9a2b",
+  "key_type": "scoped",
+  "scopes": ["stt:write", "tokens:mint"],
+  "effective_scopes": ["stt:write", "tokens:mint"],
+  "created_at": "2026-12-01T10:00:00Z",
+  "expires_at": "2027-03-01T10:00:00Z",
+  "spend_limit_usd": "50.00",
+  "spend_limit_reset": "weekly",
+  "spend_current_usd": "12.45",
+  "spend_remaining_usd": "37.55",
+  "spend_resets_at": "2026-12-07T00:00:00Z",
+  "spend_limit_exceeded": false
+}
+```
+
+```json 200 Classic key without spend limit
+{
+  "_id": "674f9b2c1a8e4d0012ab34cd56ef7891",
+  "name": "Local Dev Key",
+  "masked_key": "sk-fish-****4b1c",
+  "team_id": "5e1c7a9f3b2d4c6e8a0f1b3d5c7e9a2b",
+  "key_type": "classic",
+  "scopes": [],
+  "effective_scopes": [
+    "agents:read",
+    "agents:session",
+    "agents:write",
+    "billing:read",
+    "models:read",
+    "models:write",
+    "realtime:write",
+    "stt:write",
+    "tts:write",
+    "voice_design:write"
+  ],
+  "created_at": "2026-11-15T08:30:00Z",
+  "expires_at": null,
+  "spend_limit_usd": null,
+  "spend_limit_reset": null,
+  "spend_current_usd": null,
+  "spend_remaining_usd": null,
+  "spend_resets_at": null,
+  "spend_limit_exceeded": false
+}
+```
+
+```json 401
+{
+  "status": 401,
+  "message": "Invalid token"
+}
+```
+
+</ResponseExample>
