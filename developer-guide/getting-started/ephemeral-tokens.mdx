@@ -1,10 +1,10 @@
 ---
-title: "Ephemeral Tokens for Browsers and Client Apps"
+title: "One-Time Ephemeral Tokens"
 description: "Mint short-lived single-use ek-fish- tokens on your backend so browsers, mobile, and desktop apps connect directly to Fish Audio"
 icon: "bolt"
 ---
 
-Never embed a long-lived `sk-fish-` API key in browser JavaScript, mobile apps, or desktop binaries. Instead, mint a short-lived, single-use **`ek-fish-`** ephemeral token on your backend and hand it to your client so the client can connect directly to Fish Audio with low latency and zero audio proxying.
+Never embed a long-lived `sk-fish-` API key in browser JavaScript, mobile apps, or desktop binaries. Instead, mint a short-lived, **one-time (single-use) `ek-fish-` ephemeral token** on your backend and hand it to your client so the client can connect directly to Fish Audio with low latency and zero audio proxying.
 
 ## Prerequisites
 
@@ -14,7 +14,10 @@ Never embed a long-lived `sk-fish-` API key in browser JavaScript, mobile apps, 
 - Sufficient API credit on your account (or an active contract / package).
 
 <Warning>
-  **Classic** API keys cannot mint ephemeral tokens (`403 classic_key_cannot_mint`). Passing any non-`ek-fish-` credential in `?token=`, or passing a long-lived `sk-fish-` key in `Sec-WebSocket-Protocol`, is rejected with `400` (`x-fish-error-code: long_lived_key_in_query_forbidden`).
+  **Classic** API keys cannot mint ephemeral tokens (`403
+  classic_key_cannot_mint`). Passing any non-`ek-fish-` credential in `?token=`,
+  or passing a long-lived `sk-fish-` key in `Sec-WebSocket-Protocol`, is
+  rejected with `400` (`x-fish-error-code: long_lived_key_in_query_forbidden`).
 </Warning>
 
 ## How it works
@@ -107,8 +110,8 @@ Browser `WebSocket` APIs cannot set custom request headers. Pass `["bearer", tok
 
 ```javascript Browser
 // Fetch a fresh single-use ek-fish- token from your own backend endpoint
-const { token } = await fetch("/api/fish-token", { method: "POST" }).then((r) =>
-  r.json(),
+const { token } = await fetch("/api/fish-token", { method: "POST" }).then(r =>
+  r.json()
 );
 
 const ws = new WebSocket("wss://api.fish.audio/v1/asr/realtime", [
@@ -121,7 +124,7 @@ ws.onopen = () => {
   // Send your initial MessagePack config frame (see WebSocket Realtime Speech to Text)
 };
 
-ws.onclose = (event) => {
+ws.onclose = event => {
   if (event.code === 4008) {
     // Ephemeral token max_session_duration_seconds elapsed; mint a fresh token to reconnect
   } else if (event.code === 4002) {
@@ -133,7 +136,12 @@ ws.onclose = (event) => {
 During the WebSocket handshake, the edge gateway extracts the `ek-fish-` token from `Sec-WebSocket-Protocol`, strips it before forwarding upstream, and echoes only `Sec-WebSocket-Protocol: bearer` in the `101 Switching Protocols` response per RFC 6455.
 
 <Note>
-  **Model selection on browser WebSockets:** Because browser `WebSocket` connections cannot send custom headers like `model`, direct browser connections use each WebSocket endpoint's default model (`transcribe-stream-1` on `/v1/asr/realtime`, `s2.1-pro` on `/v1/tts/live`). Native mobile/desktop clients and server relays can send the `model` header on WebSocket upgrades, and browser HTTP `fetch` requests can send `model` directly via CORS.
+  **Model selection on browser WebSockets:** Because browser `WebSocket`
+  connections cannot send custom headers like `model`, direct browser
+  connections use each WebSocket endpoint's default model (`transcribe-stream-1`
+  on `/v1/asr/realtime`, `s2.1-pro` on `/v1/tts/live`). Native mobile/desktop
+  clients and server relays can send the `model` header on WebSocket upgrades,
+  and browser HTTP `fetch` requests can send `model` directly via CORS.
 </Note>
 
 ### Browser HTTP `fetch` (TTS, STT, Voice Design)
@@ -145,7 +153,7 @@ Send the ephemeral token in the standard `Authorization: Bearer` header (you can
 ```javascript Browser
 // Fetch a fresh single-use ek-fish- token minted with scopes: ["tts:write"]
 const { token } = await fetch("/api/fish-tts-token", { method: "POST" }).then(
-  (r) => r.json(),
+  r => r.json()
 );
 
 const res = await fetch("https://api.fish.audio/v1/tts", {
@@ -170,7 +178,10 @@ const audioBlob = await res.blob();
 ```
 
 <Note>
-  Each `ek-fish-` token is **single-use**: mint a fresh token per request or per WebSocket connection. If a client cannot set headers or subprotocols, you can also pass `?token=ek-fish-...` in the query string — the edge gateway scrubs `token` from the URI before logging or forwarding upstream.
+  Each `ek-fish-` token is **single-use**: mint a fresh token per request or per
+  WebSocket connection. If a client cannot set headers or subprotocols, you can
+  also pass `?token=ek-fish-...` in the query string — the edge gateway scrubs
+  `token` from the URI before logging or forwarding upstream.
 </Note>
 
 ## Security controls and runtime behavior
@@ -184,20 +195,24 @@ const audioBlob = await res.blob();
   - Close code **`4002`** (`api_key_spend_limit_exceeded`): the parent API key reached its USD spend limit mid-session.
 - **Gateway error codes during redemption:**
 
-| HTTP Status | `x-fish-error-code` header | Meaning |
-| --- | --- | --- |
-| `400` | `long_lived_key_in_query_forbidden` | A non-`ek-fish-` value was sent in `?token=`, or a long-lived `sk-fish-` key was sent in `Sec-WebSocket-Protocol`. |
-| `401` | `invalid_ephemeral_token` | Token is unknown, malformed, already reaped after expiry, or its parent API key was revoked or expired. |
-| `401` | `ephemeral_token_already_used` | Single-use token was already redeemed on an earlier request or connection. |
-| `401` | `ephemeral_token_expired` | Token passed its `expires_at` TTL before being redeemed. |
-| `402` | `insufficient_balance` | Account has insufficient API credit for the requested model. |
-| `402` | `api_key_spend_limit_exceeded` | The parent API key reached its USD spend limit. |
-| `403` | `origin_not_allowed` | Request `Origin` header is missing or does not match `allowed_origins`. |
-| `403` | `insufficient_scope` | Token (or parent key) does not have the required scope (`x-fish-required-scope`). |
-| `503` | `ephemeral_auth_unavailable` | Ephemeral authentication service is temporarily unavailable; retry with backoff. |
+| HTTP Status | `x-fish-error-code` header          | Meaning                                                                                                            |
+| ----------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `400`       | `long_lived_key_in_query_forbidden` | A non-`ek-fish-` value was sent in `?token=`, or a long-lived `sk-fish-` key was sent in `Sec-WebSocket-Protocol`. |
+| `401`       | `invalid_ephemeral_token`           | Token is unknown, malformed, already reaped after expiry, or its parent API key was revoked or expired.            |
+| `401`       | `ephemeral_token_already_used`      | Single-use token was already redeemed on an earlier request or connection.                                         |
+| `401`       | `ephemeral_token_expired`           | Token passed its `expires_at` TTL before being redeemed.                                                           |
+| `402`       | `insufficient_balance`              | Account has insufficient API credit for the requested model.                                                       |
+| `402`       | `api_key_spend_limit_exceeded`      | The parent API key reached its USD spend limit.                                                                    |
+| `403`       | `origin_not_allowed`                | Request `Origin` header is missing or does not match `allowed_origins`.                                            |
+| `403`       | `insufficient_scope`                | Token (or parent key) does not have the required scope (`x-fish-required-scope`).                                  |
+| `503`       | `ephemeral_auth_unavailable`        | Ephemeral authentication service is temporarily unavailable; retry with backoff.                                   |
 
 <Tip>
-  Expired or already-used tokens are automatically removed after `expires_at`, after which lookups return `invalid_ephemeral_token`. Handle all three `401` ephemeral codes (`invalid_ephemeral_token`, `ephemeral_token_already_used`, `ephemeral_token_expired`) the same way: request a fresh `ek-fish-` token from your backend.
+  Expired or already-used tokens are automatically removed after `expires_at`,
+  after which lookups return `invalid_ephemeral_token`. Handle all three `401`
+  ephemeral codes (`invalid_ephemeral_token`, `ephemeral_token_already_used`,
+  `ephemeral_token_expired`) the same way: request a fresh `ek-fish-` token from
+  your backend.
 </Tip>
 
 ## Related

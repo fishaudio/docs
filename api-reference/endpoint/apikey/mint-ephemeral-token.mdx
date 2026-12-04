@@ -1,17 +1,14 @@
 ---
-title: "Mint Ephemeral Token"
+openapi: post /v1/auth/tokens
+title: "Mint One-Time Ephemeral Token"
 description: "Mint a short-lived single-use ek-fish- token from your backend for direct client connections"
 icon: "bolt"
 iconType: "solid"
 ---
 
-```text
-POST https://api.fish.audio/v1/auth/tokens
-```
+Mint a short-lived, **one-time (single-use) `ek-fish-` ephemeral token** from your backend so an untrusted client (browser, mobile app, or desktop app) can connect directly to Fish Audio inference endpoints without exposing your `sk-fish-` API key.
 
-Mint a short-lived, single-use **`ek-fish-`** token from your backend so an untrusted client (browser, mobile app, or desktop app) can connect directly to Fish Audio inference endpoints without exposing your `sk-fish-` API key.
-
-For end-to-end browser WebSocket and `fetch` examples, see [Ephemeral Tokens for Browsers and Client Apps](/developer-guide/getting-started/ephemeral-tokens).
+For end-to-end browser WebSocket and `fetch` examples, see [One-Time Ephemeral Tokens](/developer-guide/getting-started/ephemeral-tokens).
 
 ## Authentication
 
@@ -21,115 +18,32 @@ Send a **Scoped** API key in `Authorization: Bearer <sk-fish-...>` that carries:
 2. Every scope listed in the request's `scopes` array.
 
 - **Classic** API keys are rejected with `403` (`code: "classic_key_cannot_mint"`).
-- **Ephemeral** `ek-fish-` tokens cannot mint new tokens (`403`, `code: "ephemeral_token_cannot_mint"`).
+- **One-time** `ek-fish-` tokens cannot mint new tokens (`403`, `code: "ephemeral_token_cannot_mint"`).
+- Responses include `Cache-Control: no-store` and `Pragma: no-cache`.
 
-## Rate limit
+## Constraints and rate limit
 
-Each team can mint up to **600 ephemeral tokens per minute**. Exceeding this limit returns `429` (`code: "rate_limit_exceeded"`) with `Retry-After: 60`.
-
-## Request headers
-
-<ParamField header="Authorization" type="string" required>
-  `Bearer <sk-fish-...>` — a Scoped API key carrying `tokens:mint` and all
-  requested scopes.
-</ParamField>
-
-<ParamField header="Content-Type" type="string" required>
-  Must be `application/json`.
-</ParamField>
-
-## Request body
-
-Unknown fields are rejected (`422`).
-
-<ParamField body="scopes" type="string[]" required>
-  Non-empty list (1–16 items) of scopes granted to the ephemeral token. Every
-  entry must be both allowed for ephemeral tokens and present on the calling
-  scoped API key. Allowed values: `tts:write`, `stt:write`,
-  `voice_design:write`, `realtime:write`, and `agents:session` (reserved for
-  gateway-routed agent sessions; REST `POST /v1/agent/sessions` uses a
-  `sk-fish-` key).
-</ParamField>
-
-<ParamField body="single_use" type="boolean" default="true">
-  Whether the token is consumed atomically on its first connection. Must be
-  `true`; passing `false` returns `400` (`multi_use_not_supported`).
-</ParamField>
-
-<ParamField body="ttl_seconds" type="integer" default="900">
-  Time-to-live before the token must be redeemed, in seconds (`30`–`900`).
-</ParamField>
-
-<ParamField body="max_session_duration_seconds" type="integer" default="3600">
-  Maximum duration in seconds (`60`–`14400`) of a WebSocket session established
-  with this token. When reached, the gateway closes the WebSocket with code
-  `4008` (`session_duration_exceeded`). This cannot extend an endpoint's own
-  maximum session cap (for example, 3,600 seconds on `/v1/asr/realtime`);
-  whichever limit is lower fires first.
-</ParamField>
-
-<ParamField body="allowed_origins" type="string[]">
-  Optional allowlist of up to 20 exact browser origins using `http://` or
-  `https://` (`http://host[:port]` or `https://host[:port]`; no wildcards,
-  credentials, paths, queries, fragments, or custom app schemes such as
-  `capacitor://` or `tauri://`; max 256 characters each). When set, redemption
-  requires a matching `Origin` header — omit this field for native mobile or
-  desktop clients that do not send an `Origin` header.
-</ParamField>
-
-<ParamField body="end_user_id" type="string">
-  Optional caller-supplied end-user identifier (max 128 characters) for audit
-  and attribution.
-</ParamField>
-
-## Response (`201 Created`)
-
-Responses include `Cache-Control: no-store` and `Pragma: no-cache`.
-
-<ResponseField name="token" type="string" required>
-  The single-use ephemeral token plaintext (`ek-fish-...`). Returned only once.
-</ResponseField>
-
-<ResponseField name="token_id" type="string" required>
-  Stable non-secret identifier (`etk_...`) safe to log for debugging and audit
-  correlation.
-</ResponseField>
-
-<ResponseField name="expires_at" type="string" required>
-  UTC ISO 8601 timestamp after which the token can no longer be redeemed.
-</ResponseField>
-
-<ResponseField name="expires_in" type="integer" required>
-  Lifetime in seconds at issuance (matches `ttl_seconds`).
-</ResponseField>
-
-<ResponseField name="scopes" type="string[]" required>
-  Sorted, deduplicated list of scopes granted to the token.
-</ResponseField>
-
-<ResponseField name="single_use" type="boolean" required>
-  Whether this token is single-use (`true`).
-</ResponseField>
-
-<ResponseField name="max_session_duration_seconds" type="integer" required>
-  Maximum WebSocket session duration in seconds once connected.
-</ResponseField>
+- **Rate limit:** Each team can mint up to **600 ephemeral tokens per minute**. Exceeding this limit returns `429` (`code: "rate_limit_exceeded"`) with `Retry-After: 60`.
+- **Single-use only:** `single_use` defaults to `true`; passing `false` returns `400` (`multi_use_not_supported`).
+- **Allowed scopes:** `tts:write`, `stt:write`, `voice_design:write`, `realtime:write`, and `agents:session` (reserved for gateway-routed agent sessions; REST `POST /v1/agent/sessions` uses a `sk-fish-` key).
+- **`allowed_origins`:** Up to 20 exact `http://host[:port]` or `https://host[:port]` origins (no wildcards, credentials, paths, queries, fragments, or custom app schemes such as `capacitor://` or `tauri://`; max 256 characters each). Omit for native mobile or desktop clients that do not send an `Origin` header.
+- **`max_session_duration_seconds`:** `60`–`14400` (default `3600`). Cannot extend an endpoint's own maximum session cap (for example, 3,600 seconds on `/v1/asr/realtime`); whichever limit is lower fires first.
 
 ## Errors
 
-| Status | `code` | Cause |
-| --- | --- | --- |
-| `400` | `multi_use_not_supported` | `single_use` was set to `false`. |
-| `400` | `invalid_ephemeral_scope` | `scopes` contains a whitespace-only value or a scope outside the 5 allowed ephemeral scopes. |
-| `400` | `invalid_allowed_origin` | An `allowed_origins` entry is not an exact `http://` or `https://` origin or contains wildcards, credentials, paths, queries, or fragments. |
-| `401` | — | Missing, invalid, expired, or revoked `sk-fish-` API key. |
-| `402` | `api_key_spend_limit_exceeded` | Parent API key reached its USD spend limit (`limit_usd`, `spent_usd`, `resets_at` included). |
-| `402` | `insufficient_credit` | Team has no available API credit, has a payment hold, or billing scope is closed. |
-| `403` | `classic_key_cannot_mint` | Caller authenticated with a Classic API key instead of a Scoped key. |
-| `403` | `ephemeral_token_cannot_mint` | Caller authenticated with an `ek-fish-` ephemeral token. |
-| `403` | `api_key_scope_forbidden` | Calling scoped key lacks `tokens:mint` or one or more requested `scopes` (`required_scope`, `required_scopes`, and `missing_scopes` when applicable). |
-| `422` | — | Request body schema validation failed (for example, empty string in `scopes`, `ttl_seconds` out of range, >20 `allowed_origins` entries, origin >256 chars, or unknown field). |
-| `429` | `rate_limit_exceeded` | Team exceeded 600 mint requests per minute; retry after `Retry-After` seconds. |
+| Status | `code`                         | Cause                                                                                                                                                                          |
+| ------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | `multi_use_not_supported`      | `single_use` was set to `false`.                                                                                                                                               |
+| `400`  | `invalid_ephemeral_scope`      | `scopes` contains a whitespace-only value or a scope outside the 5 allowed ephemeral scopes.                                                                                   |
+| `400`  | `invalid_allowed_origin`       | An `allowed_origins` entry is not an exact `http://` or `https://` origin or contains wildcards, credentials, paths, queries, or fragments.                                    |
+| `401`  | —                              | Missing, invalid, expired, or revoked `sk-fish-` API key.                                                                                                                      |
+| `402`  | `api_key_spend_limit_exceeded` | Parent API key reached its USD spend limit (`limit_usd`, `spent_usd`, `resets_at` included).                                                                                   |
+| `402`  | `insufficient_credit`          | Team has no available API credit, has a payment hold, or billing scope is closed.                                                                                              |
+| `403`  | `classic_key_cannot_mint`      | Caller authenticated with a Classic API key instead of a Scoped key.                                                                                                           |
+| `403`  | `ephemeral_token_cannot_mint`  | Caller authenticated with an `ek-fish-` ephemeral token.                                                                                                                       |
+| `403`  | `api_key_scope_forbidden`      | Calling scoped key lacks `tokens:mint` or one or more requested `scopes` (`required_scope`, `required_scopes`, and `missing_scopes` when applicable).                          |
+| `422`  | —                              | Request body schema validation failed (for example, empty string in `scopes`, `ttl_seconds` out of range, >20 `allowed_origins` entries, origin >256 chars, or unknown field). |
+| `429`  | `rate_limit_exceeded`          | Team exceeded 600 mint requests per minute; retry after `Retry-After` seconds.                                                                                                 |
 
 <RequestExample>
 
