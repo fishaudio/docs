@@ -27,6 +27,7 @@ The exceptions to that shape:
   ```
 
 - **Phone-call creation** ([`POST /v1/agent/phone-calls`](/api-reference/endpoint/agent/create-phone-call)) adds a machine-readable `reason` field to its errors; see [Outbound calls](/agents/telephony/outbound-calls#errors) for the full list.
+- **Integration connection creation and token replacement** add a machine-readable `reason` to their `422` errors, such as `oauth_provider` or `account_mismatch`; see [Errors and limits](/agents/build/calendar-integrations#errors-and-limits) for the full list.
 - **A reached [limit](/agents/pricing#limits)** is named in a machine-readable field. A phone number over the limit returns `403` with the reason `phone_number_limit_reached` next to `status` and `message`. Session creation with every line in use returns `429` with `code`, `message`, and `retry_after`, and no `status`.
 - A request body that isn't valid JSON returns `400` with `"Malformed JSON"`; a missing body or wrong `Content-Type` returns a bare `415`.
 - A missing or malformed `Authorization` header returns a bare `401` with a `WWW-Authenticate: Bearer` header; a present-but-bad credential returns the JSON shape (`"Invalid token"`, `"Token expired"`).
@@ -80,6 +81,7 @@ The recording endpoint adds one more meaning: `Recording not found` on a real se
 | `Live version does not match expected_live_version…`             | Roll back with a stale `expected_live_version` (`reason: "live_changed"`, with `live_version_number`): [read the versions again](/agents/deploy/versions-publishing#switch-only-if-nobody-else-has) and decide. Nothing was written.                                                            |
 | `The version references resources that are no longer available…` | Roll back to a version whose integration connection or knowledge source is gone (`reason: "missing_references"`, with a `missing` list): [restore it or pick another version](/agents/deploy/versions-publishing#when-the-target-version-needs-something-that-is-gone). The live version stays. |
 | `Knowledge source is attached to N agent(s)…`                    | Deletion is blocked while any agent references the source in its draft **or published** config: detach everywhere, republish, then delete.                                                                                                                                                      |
+| `Connection is attached to agents: …`                            | Deleting an [integration connection](/api-reference/endpoint/agent/delete-integration-connection) is blocked while any agent's **draft** has it attached (published versions don't block): [detach it](/api-reference/endpoint/agent/detach-integration-connection) from the agents it names, then delete.                    |
 | `Tool is attached to N agent(s)…`                                | Deletion is blocked while any agent's **draft** references the tool (published snapshots are frozen copies and don't block): detach, then delete.                                                                                                                                               |
 | `This number is already on the platform`                         | The number is held by a team already; pick another from [search](/api-reference/endpoint/agent/search-available-phone-numbers).                                                                                                                                                                 |
 
@@ -94,6 +96,7 @@ Exactly two endpoints charge before acting, and both can return `402 Out of API 
 | Every concurrent line of the team is in use              | Session creation, outbound calls                                            | `code` or `reason` is `concurrency_limit_exceeded`, with `retry_after` |
 | Outbound calls started faster than the team's dial rate  | Outbound calls                                                              | `reason` is `cps_limit_exceeded`, with `retry_after`                   |
 | The fixed per-minute windows per agent and per client IP | Anonymous session creation on [public agents](/agents/deploy/public-agents) | `status` and `message`                                                 |
+| 30 calls per team per minute                             | [Create](/api-reference/endpoint/agent/create-integration-connection) and [replace token](/api-reference/endpoint/agent/replace-integration-connection-token) for integration connections, each counted separately | `status` and `message` |
 
 Apart from these, API-key traffic is not rate limited on this surface.
 
