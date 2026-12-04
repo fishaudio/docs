@@ -1,7 +1,7 @@
 ---
 openapi: post /v1/asr
 title: "Speech to Text"
-description: "Transcribe audio with transcribe-1-pro, the recommended speech-to-text model: request and response fields, speaker turns, limits, formats, and errors"
+description: "Transcribe audio with transcribe-2-pro, the recommended speech-to-text model, or transcribe-1-pro: request and response fields, speaker turns, text format, verbatim, key terms, limits, formats, and errors"
 icon: "microphone"
 iconType: "solid"
 ---
@@ -16,12 +16,13 @@ iconType: "solid"
 
 Send `POST https://api.fish.audio/v1/asr` with `Authorization: Bearer <API_KEY>` and a **`model` HTTP header** that selects the model. The request is synchronous: the response arrives when the whole file has been transcribed.
 
-| Header value       | Use it for                                                                                                                                                       |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `transcribe-1-pro` | Recommended. Recordings up to 60 minutes, including multi-speaker conversations: speaker markers and speaker turns, with emotion and vocal-event cues preserved. |
-| `transcribe-1`     | General transcription of short recordings. Used when the `model` header is missing or not an exact match.                                                        |
+| Header value       | Use it for                                                                                                                                                                                |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transcribe-2-pro` | Recommended. Recordings up to 60 minutes, with the same speaker markers, speaker turns, and cues as `transcribe-1-pro`. Adds `text_format`, `verbatim`, and `keyterms`, and uses your `language` hint. |
+| `transcribe-1-pro` | The previous Pro model. Recordings up to 60 minutes, including multi-speaker conversations: speaker markers and speaker turns, with emotion and vocal-event cues preserved.                          |
+| `transcribe-1`     | Deprecated, retiring on December 31, 2026. General transcription of short recordings. Used when the `model` header is missing or not an exact match.                                                                                 |
 
-Send `model: transcribe-1-pro` with every request, written exactly, in lowercase. If the header is missing, or its value is not an exact match (for example `Transcribe-1-Pro` or `transcribe-1pro`), the request is served and billed as `transcribe-1`, and no error is returned. If you expected `transcribe-1-pro` but the transcript has no speaker markers and you did not send `diarize=false`, check the header. This applies to the API playground on this page too: set its `model` header to `transcribe-1-pro`.
+`transcribe-1-pro` and `transcribe-2-pro` are the Pro models. Send `model: transcribe-2-pro` (or `model: transcribe-1-pro`) with every request, written exactly, in lowercase. If the header is missing, or its value is not an exact match (for example `Transcribe-1-Pro`, `transcribe-2pro`, or `transcribe-2`), the request is served and billed as `transcribe-1`, and no error is returned; `text_format`, `verbatim`, and `keyterms` are then ignored. If you expected a Pro model but the transcript has no speaker markers and you did not send `diarize=false`, check the header. This applies to the API playground on this page too: set its `model` header to the model you want.
 
 The model belongs in the header for both multipart and MessagePack requests; a `model` field in the request body is ignored. See [Limits](#limits) for recording length and request size.
 
@@ -31,34 +32,39 @@ To link the request to your own distributed trace, also send a W3C `traceparent`
 
 Multipart and MessagePack bodies use the same field names. Multipart values are text; MessagePack values are typed.
 
-| Field                          | Required | Default | Description                                                                                                                                                                                                                  |
-| ------------------------------ | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `audio`                        | Yes      | —       | Exactly one audio file per request: a file upload for multipart, or binary bytes for MessagePack. The format is detected from the file contents, not the file name. See [Supported audio formats](#supported-audio-formats). |
-| `language`                     | No       | Unset   | Optional language hint, as a lowercase ISO 639-1 code such as `en`, `zh`, or `ja`. The language is detected automatically either way. An empty multipart value counts as unset. See [Language](#language).                   |
-| `ignore_timestamps`            | No       | `true`  | Default `true` (no timestamps). Set to `false` to get word-level `segments` and `speaker_turns`. Timestamps add processing time.                                                                                             |
-| `tag_audio_events`             | No       | `true`  | `true`: bracketed emotion and vocal-event cues such as `[laughter]` or `[高兴]` stay in `text` and in `speaker_turns`. `false`: the cues are removed. Timestamps, `duration`, and billing do not change.                     |
-| `diarize`                      | No       | `auto`  | `auto` or `true`: return `speaker_turns` when timestamps are requested. `false`: omit `speaker_turns` and the speaker markers in `text`; the rest of the transcript does not change.                                         |
-| `num_speakers`                 | No       | Unset   | The expected number of speakers, an integer of 1 or more. Cannot be combined with `min_speakers` or `max_speakers`.                                                                                                          |
-| `min_speakers`, `max_speakers` | No       | Unset   | Lower and upper bounds on the number of speakers, integers of 1 or more. `min_speakers` must not exceed `max_speakers`.                                                                                                      |
+| Field                          | Required | Default   | Description                                                                                                                                                                                                                                                                               |
+| ------------------------------ | -------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audio`                        | Yes      | —         | Exactly one audio file per request: a file upload for multipart, or binary bytes for MessagePack. The format is detected from the file contents, not the file name. See [Supported audio formats](#supported-audio-formats).                                                              |
+| `language`                     | No       | Unset     | Optional language hint, as a lowercase ISO 639-1 code such as `en`, `zh`, or `ja`. With `transcribe-1-pro`, the language is detected automatically either way; `transcribe-2-pro` also passes the hint to the model. An empty multipart value counts as unset. See [Language](#language). |
+| `ignore_timestamps`            | No       | `true`    | Default `true` (no timestamps). Set to `false` to get word-level `segments` and `speaker_turns`. Timestamps add processing time.                                                                                                                                                          |
+| `tag_audio_events`             | No       | `true`    | `true`: bracketed emotion and vocal-event cues such as `[laughter]` or `[高兴]` stay in `text` and in `speaker_turns`. `false`: the cues are removed. Timestamps, `duration`, and billing do not change.                                                                                  |
+| `diarize`                      | No       | `auto`    | `auto` or `true`: return `speaker_turns` when timestamps are requested. `false`: omit `speaker_turns` and the speaker markers in `text`; the rest of the transcript does not change.                                                                                                      |
+| `num_speakers`                 | No       | Unset     | The expected number of speakers, an integer of 1 or more. Cannot be combined with `min_speakers` or `max_speakers`.                                                                                                                                                                       |
+| `min_speakers`, `max_speakers` | No       | Unset     | Lower and upper bounds on the number of speakers, integers of 1 or more. `min_speakers` must not exceed `max_speakers`.                                                                                                                                                                   |
+| `text_format`                  | No       | `written` | `transcribe-2-pro` only. `written`: numbers, dates, times, and amounts in digits and symbols, such as `3:30` or `20%`. `spoken`: in words, as they were said, such as `twenty-five dollars`. See [Text format](#text-format).                                                             |
+| `verbatim`                     | No       | `true`    | `transcribe-2-pro` only. `true`: filler words, stutters, repetitions, and false starts stay in the transcript. `false`: filler sounds, stutters, accidental repetitions, and short false starts are left out; nothing is reworded. See [Verbatim](#verbatim).                             |
+| `keyterms`                     | No       | Unset     | `transcribe-2-pro` only. Up to 128 words or short phrases, such as names and product terms, for the transcript to spell as you list them. In multipart forms, repeat the field once per term. See [Key terms](#key-terms).                                                                |
 
 In multipart forms, send `true` or `false` for `ignore_timestamps`. Any value other than `true` (case-insensitive), including `1` or an empty value, is read as `false` and turns timestamps on. In MessagePack, send a boolean; a string or `nil` returns 400.
 
 Speaker-count hints are applied on a best-effort basis: they guide speaker identification on longer recordings and may have no effect on short ones. They cannot be sent with `diarize=false`.
 
-`tag_audio_events`, `diarize`, and the speaker-count hints are validated strictly:
+`tag_audio_events`, `diarize`, the speaker-count hints, `text_format`, `verbatim`, and `keyterms` are validated strictly:
 
-- In multipart forms, `tag_audio_events` takes `true` or `false`, and `diarize` takes `auto`, `true`, or `false`, in any letter case. Speaker counts take digits only. Send each field at most once.
-- In MessagePack, send `tag_audio_events` as a boolean, `diarize` as a boolean or one of the lowercase strings `auto`, `true`, or `false`, and speaker counts as integers, not floats or strings. `nil` means the default.
-- Any other value, a repeated multipart field, or a conflicting combination returns 400 with code `invalid_parameter`.
+- In multipart forms, `tag_audio_events` and `verbatim` take `true` or `false`, `diarize` takes `auto`, `true`, or `false`, and `text_format` takes `written` or `spoken`, in any letter case. Speaker counts take digits only. Send each of these fields at most once. `keyterms` is the exception: send it once per term.
+- In MessagePack, send `tag_audio_events` and `verbatim` as booleans, `diarize` as a boolean or one of the lowercase strings `auto`, `true`, or `false`, `text_format` as the string `written` or `spoken`, speaker counts as integers, not floats or strings, and `keyterms` as an array of strings. `nil` means the default; for `keyterms`, `nil` and an empty array mean no key terms.
+- Any other value, a repeated multipart field, or a conflicting combination returns 400 with code `invalid_parameter`. So does a key term that breaks the [key term rules](#key-terms).
 
-**If you use `transcribe-1`:** send `audio`, `language`, and `ignore_timestamps`. The other fields apply to `transcribe-1-pro`; send them only with `model: transcribe-1-pro`.
+`text_format`, `verbatim`, and `keyterms` apply to `transcribe-2-pro` only. `transcribe-1-pro` ignores them.
+
+**If you use `transcribe-1`:** send `audio`, `language`, and `ignore_timestamps`. The other fields apply to the Pro models; send them only with `model: transcribe-1-pro` or `model: transcribe-2-pro`.
 
 ### Examples
 
 ```bash
 curl --request POST https://api.fish.audio/v1/asr \
   --header "Authorization: Bearer $FISH_API_KEY" \
-  --header "model: transcribe-1-pro" \
+  --header "model: transcribe-2-pro" \
   --form audio=@conversation.wav \
   --form ignore_timestamps=false
 ```
@@ -68,49 +74,89 @@ This request returns word-level `segments` and `speaker_turns`. For a two-person
 ```bash
 curl --request POST https://api.fish.audio/v1/asr \
   --header "Authorization: Bearer $FISH_API_KEY" \
-  --header "model: transcribe-1-pro" \
+  --header "model: transcribe-2-pro" \
   --form audio=@interview.mp3 \
   --form ignore_timestamps=false \
   --form num_speakers=2 \
   --form tag_audio_events=false
 ```
 
+With `transcribe-2-pro`, you can also send a language hint and list key terms, one `keyterms` field per term:
+
+```bash
+curl --request POST https://api.fish.audio/v1/asr \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "model: transcribe-2-pro" \
+  --form audio=@earnings-call.mp3 \
+  --form language=en \
+  --form-string keyterms=Kubernetes \
+  --form-string "keyterms=Fish Audio"
+```
+
+`--form-string` sends each term as plain text, even one that starts with `@`, which `--form` would read as a file to upload.
+
 Let your HTTP client set the multipart `Content-Type` and boundary. For MessagePack, set `Content-Type: application/msgpack` and encode `audio` as binary bytes. See the [Speech to Text guide](/features/speech-to-text#direct-api-messagepack) for an example.
+
+### Text format
+
+With `transcribe-2-pro`, `text_format` changes how the model writes numbers, dates, times, and amounts, for the whole recording. `written` (the default) writes them in digits and symbols, such as `3:30` or `20%`; in Chinese transcripts, numbers are usually Arabic digits. `spoken` writes them in words, as they were said, such as `twenty-five dollars`. `spoken` is not always followed when the request also has `keyterms`: numbers, dates, and amounts can then come back in digits and symbols, as with `written`. If you need spoken numbers, send the request without key terms.
+
+### Verbatim
+
+With `transcribe-2-pro`, `verbatim` controls filler words and disfluencies, for the whole recording. `true` (the default) keeps filler words, stutters, repetitions, and false starts. `false` leaves out filler sounds, stutters, accidental repetitions, and short false starts. It only removes words, and never rewords or replaces them: meaningful words stay, and so does a short reply such as `Mm-hmm`. The model decides what counts as a filler or a false start, so it can occasionally leave one in or remove a short word that was meant.
+
+### Key terms
+
+With `transcribe-2-pro`, send `keyterms` to list words or short phrases that may be spoken in the recording, such as names, products, and technical terms, so the transcript spells them as you list them. List only terms that are likely to occur: a listed term that is never said can occasionally appear in the transcript. Key terms have been tested on short Chinese, Japanese, and English clips.
+
+- **Encoding:** in multipart forms, repeat the `keyterms` field once per term. In MessagePack, send an array of strings.
+- **Count:** at most 128 terms per request, repeated terms included.
+- **Length:** each term at most 50 characters and 8 words, counted after leading and trailing whitespace is removed and each run of whitespace inside it is read as one space. Words are separated by spaces, so a Chinese or Japanese term without spaces is one word. An empty term is refused.
+- **Characters:** a term cannot contain an ASCII comma (`,`), any of `\ < > [ ] { }`, or control and invisible formatting characters, such as tabs, line breaks, or zero-width spaces. The zero-width non-joiner and joiner (U+200C, U+200D) and full-width punctuation such as `，` and `、` are accepted.
+- **Reserved starts:** a term cannot start with `style:`, `format:`, `verbatim:`, `tags:`, `language hint:`, or `glossary:`, in any letter case.
+- **Duplicates:** a term listed twice is used once. Two terms that differ only in letter case or character width, such as `ABC` and `ＡＢＣ`, are refused.
+- **Total size:** all the terms together must fit in the model's limit of 1024 tokens. Long Chinese or Japanese terms reach it well before 128 terms, at about 32 to 37 terms of 32 characters each, and so can a few long terms in rare scripts. The error message then says the terms are too long in total for the 1024-token limit and gives the list's token count; send fewer or shorter terms.
+
+A term that breaks a rule returns 400 with code `invalid_parameter`. The `message` names the rule and the term's position in the request, such as `keyterms[3]`, counted from 0, but never the term itself. Key terms do not change the price. With key terms, `text_format=spoken` is not always followed; see [Text format](#text-format).
+
+{/* TODO(owner): decide whether key terms are labelled Beta. */}
 
 ## Read the response
 
 A successful response (HTTP 200) is a JSON object:
 
-| Field           | Description                                                                                                                                                                                                                                                                                        |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text`          | The full transcript, with inline speaker markers such as `<\|speaker:0\|>` (none with `diarize=false`) and, unless `tag_audio_events=false`, bracketed emotion and vocal-event cues such as `[高兴]` (happy) or `[laughter]`. See [Multi-speaker response format](#multi-speaker-response-format). |
-| `duration`      | Length of the audio in seconds, including silence.                                                                                                                                                                                                                                                 |
-| `segments`      | Word-level timestamps: an array of `{ "text", "start", "end" }`, with times in seconds. Empty (`[]`) when `ignore_timestamps=true` (the default), when no speech was found, or when timing is temporarily unavailable. See [Segments](#segments).                                                  |
-| `speaker_turns` | The transcript as timed speaker turns. Returned when `ignore_timestamps=false` and `diarize` is not `false`; otherwise absent. See [Speaker turns](#speaker-turns).                                                                                                                                |
-| `language`      | The detected language's English name, such as `English` or `Chinese`. Omitted when it cannot be determined. Intended for display.                                                                                                                                                                  |
-| `language_code` | Two-letter ISO 639-1 code for the language, such as `en`. Omitted when unknown. If the language cannot be determined and you sent a `language` hint, this reports your hint. See [Language](#language).                                                                                            |
-| `request_id`    | A unique ID for this request, also present in `transcribe-1-pro` error bodies and in the `x-request-id` response header. Platform and network-edge errors do not carry it. Include it when you contact support.                                                                                    |
+| Field           | Description                                                                                                                                                                                                                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `text`          | The full transcript, with inline speaker markers such as `<\|speaker:0\|>` (none with `diarize=false`) and, unless `tag_audio_events=false`, bracketed emotion and vocal-event cues such as `[高兴]` (happy) or `[laughter]`. See [Multi-speaker response format](#multi-speaker-response-format).                                                     |
+| `duration`      | Length of the audio in seconds, including silence.                                                                                                                                                                                                                                                                                                     |
+| `segments`      | Word-level timestamps: an array of `{ "text", "start", "end" }`, with times in seconds. Empty (`[]`) when `ignore_timestamps=true` (the default), when no speech was found, or when timing is temporarily unavailable. See [Segments](#segments).                                                                                                      |
+| `speaker_turns` | The transcript as timed speaker turns. Returned when `ignore_timestamps=false` and `diarize` is not `false`; otherwise absent. See [Speaker turns](#speaker-turns).                                                                                                                                                                                    |
+| `language`      | The detected language's English name, such as `English` or `Chinese`. With `transcribe-2-pro`, the language of your `language` hint when the model recognizes it and the transcript agrees with it. Omitted when it cannot be determined. Intended for display.                                                                                        |
+| `language_code` | Two-letter ISO 639-1 code for the language, such as `en`. Omitted when unknown. If the language cannot be determined and you sent a `language` hint, this reports your hint. With `transcribe-2-pro`, it reports the language of a hint the model recognizes, such as `pt` for `pt-BR`, when the transcript agrees with it. See [Language](#language). |
+| `request_id`    | A unique ID for this request, also present in Pro model error bodies and in the `x-request-id` response header. Platform and network-edge errors do not carry it. Include it when you contact support.                                                                                                                                                 |
 
 A field that is not returned is absent from the JSON, never `null`. Do not depend on the order of keys in the JSON.
 
-**If you use `transcribe-1`:** rely on `text`, `duration`, `segments`, `language`, and `language_code`. Speaker markers, `speaker_turns`, and `request_id` are `transcribe-1-pro` features.
+**If you use `transcribe-1`:** rely on `text`, `duration`, `segments`, `language`, and `language_code`. Speaker markers, `speaker_turns`, and `request_id` are features of the Pro models.
 
 <Note>
-  Both SDKs select `transcribe-1-pro` through the `model` header. In Python,
-  pass
-  `request_options=RequestOptions(additional_headers={"model": "transcribe-1-pro"})`
+  Both SDKs select the model through the `model` header. In Python, pass
+  `request_options=RequestOptions(additional_headers={"model": "transcribe-2-pro"})`
   to `asr.transcribe()`. In JavaScript, pass
-  `{ headers: { model: "transcribe-1-pro" } }` as the second argument to
-  `speechToText.convert()`. The Python SDK currently returns only `text`,
-  `duration`, and `segments`, and neither SDK can send `tag_audio_events`,
-  `diarize`, or the speaker-count hints. To use them, call the API directly, as
-  in the examples above. The JavaScript SDK returns the whole response body,
-  but its `STTResponse` type declares only `text`, `duration`, and `segments`.
+  `{ headers: { model: "transcribe-2-pro" } }` as the second argument to
+  `speechToText.convert()`. Select `transcribe-1-pro` the same way. Neither SDK
+  can send `tag_audio_events`, `diarize`, the speaker-count hints,
+  `text_format`, `verbatim`, or `keyterms`. To use them, call the API
+  directly, as in the examples above. The Python SDK returns the fields listed
+  above (`fish-audio-sdk` 1.4.0 or later; earlier versions keep only `text`,
+  `duration`, and `segments`). The JavaScript SDK returns the whole response
+  body, but its `STTResponse` type declares only `text`, `duration`, and
+  `segments`.
 </Note>
 
 ### Multi-speaker response format
 
-`transcribe-1-pro` marks speaker changes **inside the `text` string** with `<|speaker:N|>` markers. The label `N` identifies the speaker for the text that follows, up to the next marker. A repeated label means that speaker is speaking again.
+The Pro models mark speaker changes **inside the `text` string** with `<|speaker:N|>` markers. The label `N` identifies the speaker for the text that follows, up to the next marker. A repeated label means that speaker is speaking again.
 
 - Markers usually have a space on each side (`<|speaker:0|> 你好。 <|speaker:1|> ...`). Do not depend on exact spacing.
 - Any text before the first marker belongs to the first turn.
@@ -134,7 +180,7 @@ Read this as speaker 0 saying `你好。`, speaker 1 saying `[高兴]很开心�
 
 ### Speaker turns
 
-With `ignore_timestamps=false`, `transcribe-1-pro` also returns the turns as a structured `speaker_turns` array, unless you send `diarize=false`. When you request timestamps, prefer `speaker_turns` over parsing `text`.
+With `ignore_timestamps=false`, the Pro models also return the turns as a structured `speaker_turns` array, unless you send `diarize=false`. When you request timestamps, prefer `speaker_turns` over parsing `text`.
 
 - `speaker_turns` lists the turns in the order they occur, and is `[]` when no speech was found. Each turn is `{ "speaker": "speaker:N", "text": "...", "start": <seconds>, "end": <seconds> }`.
 - `speaker` is the string `speaker:N`, where `N` matches the `<|speaker:N|>` marker in `text`. Like the markers, labels identify speakers within one response only.
@@ -185,22 +231,35 @@ A segment is usually one word; in Chinese and Japanese it is usually one charact
 
 ### Language
 
-- `language` is optional. The language is detected automatically whether or not you send a hint, and a hint does not force the transcript into that language.
-- Use a lowercase ISO 639-1 code such as `en`, `zh`, or `ja`. Other forms, such as `en-US` or `English`, may be rejected with 400.
+`language` is optional. Responses report one language: for recordings that switch languages, `language` and `language_code` do not list every language spoken.
+
+With `transcribe-1-pro`:
+
+- The language is detected automatically whether or not you send a hint, and a hint does not force the transcript into that language.
+- Use a lowercase ISO 639-1 code such as `en`, `zh`, or `ja`.
 - If the language cannot be determined (for example, very short audio), `language_code` reports your hint, which is not checked against the audio, and `language` may be absent.
-- Responses report one language. For recordings that switch languages, `language` and `language_code` do not list every language spoken.
+
+With `transcribe-2-pro`:
+
+- The hint is passed to the model and guides the transcription. Send it when you know the language of the recording. Without a hint, the response language is detected from the transcript, and for some languages it can be missing or name a related language, such as Hindi for Marathi.
+- The hint can be an ISO 639-1 or ISO 639-3 code, an English language name, or a locale such as `pt-BR`, in any letter case. A hint the model does not recognize, such as `auto`, is ignored: the model transcribes without a hint, the response language is detected as with `transcribe-1-pro`, and no error is returned.
+- When the model recognizes the hint, `language` and `language_code` report the hint's language, for example `Portuguese` and `pt` for `pt-BR`, if the transcript agrees with it: no language is detected in the transcript, the language detected is the hint's, or, for a language that detection cannot identify, the transcript is mostly in a script that language is written in. Otherwise they report the detected language: Chinese speech sent with `language=ja` returns `Chinese` and `zh`.
+- For `bs`, `hr`, and `sr`, `language` is `Bosnian/Croatian/Serbian` and `language_code` is the code you sent.
+- Send the language that is actually spoken. A wrong hint can change the transcript, for example the script it is written in, and a wrong hint in the same script as the speech is not always caught: English speech sent with `language=az` can return `Azerbaijani`.
+
+{/* TODO(owner, D5): once the guide publishes the list of languages transcribe-2-pro recognizes (Language hints with transcribe-2-pro), link it here. Until then this page names no list. */}
 
 ## Limits
 
-- **Audio length:** up to 60 minutes per request. Longer audio returns 400 with code `audio_too_long`.
+- **Audio length:** up to 60 minutes per request with either Pro model. Longer audio returns 400 with code `audio_too_long`.
 - **Request size:** for long recordings, send compressed audio such as MP3, Opus, or AAC. An hour of 128 kbps MP3 is about 55 MiB. A request that is too large returns 413.
 - **One conversation per request:** send the whole recording in one request. Timestamps and speaker labels then cover the whole recording. Do not split a conversation, because labels are consistent only within one response.
 
-**If you use `transcribe-1`:** it is designed for short recordings; for recordings longer than a few minutes, use `transcribe-1-pro`. It accepts up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. A request that exceeds the size limit returns 413 or 400. A long request can fail with 503 if it exceeds the processing-time limit. Retry, and if it keeps failing, use `transcribe-1-pro` or split the audio.
+**If you use `transcribe-1`:** it is designed for short recordings; for recordings longer than a few minutes, use `transcribe-2-pro`. It accepts up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. A request that exceeds the size limit returns 413 or 400. A long request can fail with 503 if it exceeds the processing-time limit. Retry, and if it keeps failing, use `transcribe-1-pro` or split the audio.
 
 ### Processing time and timeouts
 
-- Processing time grows with the length of the recording. Long `transcribe-1-pro` recordings can take several minutes.
+- Processing time grows with the length of the recording. Long recordings can take several minutes on either Pro model.
 - Set your HTTP client's timeout accordingly. The official SDKs' default timeout can be too short for long recordings, and many HTTP libraries default to even less (httpx defaults to 5 seconds). For long recordings, use a generous timeout, for example 15 minutes: `httpx.Timeout(900.0, connect=10.0)` with httpx, `RequestOptions(timeout=900)` with the Python SDK, or `{ timeoutInSeconds: 900 }` with the JavaScript SDK.
 - In Node.js, the built-in `fetch`, which the JavaScript SDK uses, also stops waiting for a response after 5 minutes, even if you set a longer timeout. To wait longer, call `setGlobalDispatcher(new Agent({ headersTimeout: 900_000, bodyTimeout: 900_000 }))` from the `undici` package once at startup. See [Processing time and timeouts](/features/speech-to-text#processing-time-and-timeouts).
 - If a long request fails with a 5xx error or the connection drops, retry it.
@@ -208,7 +267,7 @@ A segment is usually one word; in Chinese and Japanese it is usually one charact
 
 ## Supported audio formats
 
-- `transcribe-1-pro` accepts WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings. For a video file, it uses the first audio track. Send the original file bytes; no conversion is needed.
+- The Pro models accept WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings. For a video file, they use the first audio track. Send the original file bytes; no conversion is needed.
 - Not supported: AIFF, CAF, WMA, AMR, AC-3, and raw (headerless) PCM. These return 400.
 
 **If you use `transcribe-1`:** it accepts WAV, MP3, AAC (including M4A/MP4), FLAC, and Ogg (Opus or Vorbis). Browser WebM recordings (for example, from `MediaRecorder`) may not be accepted; convert them to Ogg/Opus, MP3, or WAV first.
@@ -217,11 +276,11 @@ A segment is usually one word; in Chinese and Japanese it is usually one charact
 
 Error responses have one of these shapes:
 
-- **`transcribe-1-pro` errors** are JSON with `status`, `message`, `code`, and `request_id`. Branch on `code`, not on `message`.
+- **Pro model errors**, from `transcribe-1-pro` and `transcribe-2-pro`, are JSON with `status`, `message`, `code`, and `request_id`. Branch on `code`, not on `message`.
 - **Platform errors**, such as authentication, credit, and concurrency errors, are returned before the request reaches a model. They are JSON with exactly `status` and `message`.
 - **Errors from the network edge** in front of the API, such as some 413 and 5xx responses, may not have a JSON body. Handle them by HTTP status.
 
-This illustrative `transcribe-1-pro` error body shows the shape:
+This illustrative Pro model error body shows the shape:
 
 ```json
 {

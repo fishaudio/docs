@@ -8,9 +8,9 @@ export const AudioTranscript = ({ voices, page }) => {
 
         const baseUrl = 'https://pub-b995142090474379a930b856ab79b4d4.r2.dev/audio';
         const pageVoices = [
+          { id: '933563129e564b19a115bedd57b7406a', name: 'Sarah' },
           { id: 'ca3007f96ae7499ab87d27ea3599956a', name: 'E-girl' },
           { id: '9a9cf47702da476aa4629e2506d4a857', name: 'Energetic Male' },
-          { id: '933563129e564b19a115bedd57b7406a', name: 'Sarah' },
           { id: 'bf322df2096a46f18c579d0baa36f41d', name: 'Adrian' },
           { id: 'b347db033a6549378b48d00acb0d06cd', name: 'Selene' },
           { id: '536d3a5e000945adb7038665781a4aca', name: 'Ethan' },
@@ -105,7 +105,7 @@ export const AudioTranscript = ({ voices, page }) => {
       <div className="grid grid-cols-3 items-center px-3 py-1.5 bg-muted border-b border-gray-200 dark:border-gray-800">
         <span className="text-xs font-medium">Listen to Page</span>
 
-        <span className="text-xs font-semibold text-muted-foreground text-center">Powered by Fish Audio S2 Pro</span>
+        <span className="text-xs font-semibold text-muted-foreground text-center">Powered by Fish Audio</span>
 
         {resolvedVoices.length > 1 ? (
           <div className="relative justify-self-end" ref={dropdownRef}>

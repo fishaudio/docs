@@ -4,7 +4,6 @@ title: "WebSocket Realtime Speech to Text"
 description: "Stream audio over a WebSocket and receive transcripts turn by turn, with turn detection, live drafts and conversation context"
 icon: "webhook"
 iconType: "solid"
-tag: "Preview"
 ---
 
 <Note>
@@ -14,11 +13,12 @@ tag: "Preview"
   [Realtime Speech to Text](/features/speech-to-text/realtime).
 </Note>
 
-<Note>`transcribe-stream-1` is in preview.</Note>
-
 ## Before you start
 
-You need a [Fish Audio API key](/developer-guide/getting-started/api-key) and a WebSocket client that can set request headers. The API key travels in a request header, so connect from your server, not from a browser; to capture audio in a browser, relay it through your server as in [Transcribe a live audio stream](/developer-guide/sdk-guide/cookbook/realtime-transcription#capture-from-a-browser-microphone). The examples on these pages use Python with `websockets` and `msgpack`, and Node.js with `ws` and `@msgpack/msgpack`.
+You need a [Fish Audio API key](/developer-guide/getting-started/api-key) with the `stt:write` scope (or a Classic key).
+
+- **From a server:** pass your `sk-fish-` API key in the `Authorization: Bearer <API key>` header. The examples on these pages use Python with `websockets` and `msgpack`, and Node.js with `ws` and `@msgpack/msgpack`.
+- **From a browser, mobile, or desktop client:** never ship a long-lived `sk-fish-` key to the client. Mint a short-lived single-use `ek-fish-` token on your backend via [`POST /v1/auth/tokens`](/api-reference/endpoint/apikey/mint-ephemeral-token) and connect directly with `new WebSocket("wss://api.fish.audio/v1/asr/realtime", ["bearer", token])` (the gateway echoes `Sec-WebSocket-Protocol: bearer` on `101`). Because browser `WebSocket` connections cannot send custom headers like `model`, browser-direct connections use the default `transcribe-stream-1`; to select `transcribe-stream-2` from a browser, relay through your server as in [Transcribe a live audio stream](/developer-guide/sdk-guide/cookbook/realtime-transcription#capture-from-a-browser-microphone). See [Ephemeral Tokens for Browsers and Client Apps](/developer-guide/getting-started/ephemeral-tokens).
 
 This endpoint is separate from the realtime endpoints of the [compatible APIs](/developer-guide/compat/capabilities), which use manual commit and have no server-side turn detection.
 
@@ -33,7 +33,7 @@ model: transcribe-stream-1
 | Header          | Required | Description                                                                                                                                   |
 | --------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Authorization` | Yes      | `Bearer <API key>`. Write the scheme exactly as `Bearer`, followed by a space and the key.                                                    |
-| `model`         | No       | `transcribe-stream-1` (Preview), the default and the only realtime model. The legacy name `transcribe-1-pro-realtime` reaches the same model. |
+| `model`         | No       | `transcribe-stream-1` (the default) or `transcribe-stream-2`, written exactly. Any other value, or no header, gets `transcribe-stream-1`. The legacy name `transcribe-1-pro-realtime` reaches `transcribe-stream-1`. |
 
 Each open connection counts against the same concurrency limit as your other API requests, from the moment it opens until it closes, even while you send no audio. See [Concurrent request limits](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits). A session cannot be resumed: a new connection is a new session.
 
@@ -43,12 +43,14 @@ If the server refuses the upgrade, it answers with a plain HTTP response whose J
 
 | Status | Meaning                                                                                         | What to do                                            |
 | ------ | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| 401    | The API key is missing or invalid, or the `Authorization` header does not start with `Bearer `. | Check the key and the header.                         |
-| 402    | Insufficient API credit.                                                                        | Top up your balance.                                  |
-| 429    | Your team is at its concurrency limit, or the service is at capacity.                           | Retry with backoff. Honor `Retry-After` when present. |
-| 503    | The service is restarting.                                                                      | Retry.                                                |
+| 400    | A non-`ek-fish-` credential was sent in `?token=`, or a long-lived `sk-fish-` key was sent in `Sec-WebSocket-Protocol` (`x-fish-error-code: long_lived_key_in_query_forbidden`). | Use `Authorization: Bearer` from a server, or mint a single-use `ek-fish-` token for clients. |
+| 401    | The API key or ephemeral token is missing, invalid, expired, or already used, or the `Authorization` header does not start with `Bearer `. | Check the key and header, or mint a fresh single-use `ek-fish-` token. |
+| 402    | Insufficient API credit, or the API key reached its USD spend limit (`x-fish-error-code: api_key_spend_limit_exceeded`). | Top up your balance, or raise/reset the key's spend limit. |
+| 403    | Missing `stt:write` scope (`x-fish-error-code: insufficient_scope`, `x-fish-required-scope: stt:write`), or request `Origin` is not in the ephemeral token's `allowed_origins` (`origin_not_allowed`). | Grant `stt:write` to the scoped key or include the browser origin in `allowed_origins`. |
+| 429    | Your team is at its concurrency limit, or the service is at capacity.                           | Retry with backoff (mint a fresh `ek-fish-` token first if using ephemeral auth). Honor `Retry-After` when present. |
+| 503    | The service is restarting, or ephemeral token authentication is temporarily unavailable (`x-fish-error-code: ephemeral_auth_unavailable`). | Retry (mint a fresh `ek-fish-` token if the previous one was already redeemed). |
 
-The `101 Switching Protocols` response carries an `x-request-id` header, and so do the capacity 429 and 503 refusals. It is the same value as `request_id` in `session_started`, `error` and `session_done`. Log it, and include it when you contact support. Refusals for the key, balance and your concurrency limit (401, 402 and concurrency 429) happen before a session is assigned and carry no `x-request-id`.
+The `101 Switching Protocols` response carries an `x-request-id` header, and so do the capacity 429 and service-restarting 503 refusals. It is the same value as `request_id` in `session_started`, `error` and `session_done`. Log it, and include it when you contact support. Refusals for authentication, scope, balance, spend limit, your concurrency limit, and `ephemeral_auth_unavailable` (400, 401, 402, 403, concurrency 429, and gateway 503) happen before a session is assigned and carry no `x-request-id` (gateway refusals carry `x-fish-trace-id` instead).
 
 ## Framing
 
@@ -115,10 +117,13 @@ Audio sent before `session_started` is not lost: once the session has started, t
 | `results.ignore_timestamps`         | No       | `true`          | `false` adds word timings (`words`) to `committed`.                                                                                                                       |
 | `results.diarize`                   | No       | `true`          | `true`, `false` or `"auto"` (same as `true`); the strings `"true"` and `"false"` are accepted too. `false` removes speaker tags from the text. See [Speakers](#speakers). |
 | `results.tag_audio_events`          | No       | `true`          | `false` removes sound tags such as `[laughter]` from the text. See [Sound tags](#sound-tags).                                                                             |
+| `results.text_format`               | No       | `"written"`     | `transcribe-stream-2` only, set in `config` for the whole session. The style for numbers, amounts and times: `"spoken"` (words) or `"written"` (digits and symbols). `transcribe-stream-1` refuses it with `invalid_config`. |
+| `results.primary_speaker`           | No       | `false`         | `transcribe-stream-2` only. `true` transcribes the person speaking to your agent and leaves out other voices in the background.                                                                                              |
 | `results.vad_events`                | No       | `false`         | `true` sends [`vad`](#vad) messages.                                                                                                                                      |
 | `results.eot_events`                | No       | `false`         | `true` sends [`eot_prob`](#eot_prob) messages.                                                                                                                            |
 | `context.history`                   | No       | `[]`            | Earlier conversation, oldest first: up to 32 items of `{ "role": "user" \| "assistant", "text": str }`, each up to 2,000 characters.                                      |
 | `context.terms`                     | No       | `[]`            | Up to 100 terms of up to 32 characters each: names, products and jargon to recognize.                                                                                     |
+| `language_hints`                    | No       | Unset           | `transcribe-stream-2` only. The languages you expect in the session, as language codes such as `["en"]`, so accented speech is transcribed in the right language.                                                            |
 | `client_reference_id`               | No       |                 | Your own ID for the session, up to 256 characters. It is recorded with the session and not sent back.                                                                     |
 
 A value of the wrong type for `ignore_timestamps` or `tag_audio_events` (both take only `true` or `false`), or a `diarize` value other than those listed, is `invalid_config`. So is an unknown field, including a misspelled one; the error's `message` names the field. `invalid_config` closes the connection with 4400. Send only the fields listed here: not every other field is refused, so check `session_started.config`, which shows the settings in effect.
@@ -198,7 +203,7 @@ Commit the current turn now, with `reason: "finalize"`. In `auto` mode, the serv
 }
 ```
 
-Change settings during the session. `turn_detection`, `results` and `context` take the same values as in `config`; every field is optional, and a field you leave out keeps its current value. `context` accepts `terms` only, and the new list replaces the old one; send earlier lines with [`context_add`](#context_add). The server answers with [`configured`](#configured). If any value is invalid, nothing in the message is applied.
+Change settings during the session. `turn_detection`, `results` and `context` take the same values as in `config`, except `results.text_format`, which is set in `config` for the whole session; every field is optional, and a field you leave out keeps its current value. `context` accepts `terms` only, and the new list replaces the old one; send earlier lines with [`context_add`](#context_add). The server answers with [`configured`](#configured). If any value is invalid, nothing in the message is applied.
 
 `audio` is fixed for the session: to change the audio format, open a new session. A `configure` with an unknown field, with an `audio` that differs from the session's, or with `context.history` gets `configured` with `ok: false`, and nothing in it is applied. An `audio` identical to the session's is accepted. As with `config`, send only the fields listed here; `configured.config` shows the settings in effect.
 
@@ -482,6 +487,11 @@ If the final pass for a turn fails, you receive `error` with `engine_error` and 
 `server_restarting` is the one recoverable error that closes the connection: the session cannot go on, but you can reconnect at once for a new one. If the first message is not a readable `config`, you get `invalid_config` with `recoverable: false` and close 4400.
 
 A normal end is `session_done`, then close 1000. Match on `error_type`, not on `message`. In `auto` mode, a turn the server commits before closing may have `user_turn: false`.
+
+In addition to the engine close codes above, the edge gateway can close an active session cleanly at a frame boundary with:
+
+- **`4002`** (`api_key_spend_limit_exceeded`): the API key (or ephemeral token's parent key) reached its configured USD spend limit mid-session.
+- **`4008`** (`session_duration_exceeded`): an `ek-fish-` ephemeral token reached its configured `max_session_duration_seconds` (capped by this endpoint's 3,600-second maximum). Mint a fresh token to start a new session.
 
 ## Limits
 
