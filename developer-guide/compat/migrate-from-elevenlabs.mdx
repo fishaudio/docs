@@ -42,7 +42,7 @@ The two changes that matter when migrating:
 2. **Keep your `model_id`, or pick a Fish model.** Existing values like
    `eleven_multilingual_v2` are accepted as-is and served by Fish `s2.1-pro`,
    so your code runs unchanged. To choose a different model, pass its Fish
-   name, e.g. `fish-audio/s2-pro`; see
+   name, e.g. `fish-audio/s3-pro`; see
    [Models](/developer-guide/getting-started/migration#models).
 
 | Feature                                 | Supported |
@@ -51,8 +51,9 @@ The two changes that matter when migrating:
 | Realtime input streaming (WebSocket)    | ✓         |
 | Speech to text + word timestamps        | ✓         |
 | Realtime STT (manual commit)            | ✓         |
+| Diarization (`diarize=true`, REST)      | ✓         |
 | Voice library & model catalog           | ✓         |
-| Diarization / redaction / webhooks      | –         |
+| Redaction / webhooks                    | –         |
 | μ-law / A-law output                    | –         |
 
 ## Text to speech
@@ -205,7 +206,7 @@ yield text as it becomes available, rather than having it all up front.
 ```python Python
 result = client.speech_to_text.convert(
     file=open("meeting.wav", "rb"),
-    model_id="scribe_v1",  # accepted and ignored; Fish's ASR model is used
+    model_id="fish-audio/transcribe-2-pro",  # scribe_v1 uses the default model
     language_code="zh",
 )
 ```
@@ -216,7 +217,7 @@ import fs from "node:fs";
 const buf = fs.readFileSync("meeting.wav");
 const result = await client.speechToText.convert({
   file: new File([buf], "meeting.wav"),
-  modelId: "scribe_v1", // accepted and ignored; Fish's ASR model is used
+  modelId: "fish-audio/transcribe-2-pro", // scribe_v1 uses the default model
 });
 console.log(result.text);
 ```
@@ -224,7 +225,7 @@ console.log(result.text);
 ```bash curl
 curl https://api.fish.audio/compat/elevenlabs/v1/speech-to-text \
   -H "xi-api-key: $FISH_API_KEY" \
-  -F model_id=scribe_v1 \
+  -F model_id=fish-audio/transcribe-2-pro \
   -F file=@meeting.wav
 ```
 
@@ -235,13 +236,13 @@ The response matches the official shape: `text`, plus `words` entries of
 entries come back whether or not you pass `timestamps_granularity="word"`;
 `timestamps_granularity="character"` is not supported and returns a 400.
 
-Three fields are constants, not measurements; don't build quality gates or
-speaker logic on them:
+Two fields are constants, not measurements; don't build quality gates on
+them:
 
 - `language_probability` is always `1.0`.
 - `words[].logprob` is always `0`.
-- `words[].speaker_id` is always `null`; requesting diarization returns an
-  explicit error instead.
+
+`words[].speaker_id` is `null` unless you send `diarize=true`.
 
 And `language_code` in the response **echoes what you sent**, never a
 detection result. The value is still forwarded to Fish's ASR; only the reported
@@ -257,30 +258,37 @@ passed on as Fish's `language` field, which selects the
 Options that would change the response contract are **rejected with 400**
 rather than silently ignored:
 
-| Option                             | Why it's refused                            |
-| ---------------------------------- | ------------------------------------------- |
-| `diarize`                          | speaker attribution is not available here   |
-| `use_multi_channel`                | per-channel transcription is not available  |
-| `entity_detection`                 | entities would be missing from the response |
-| `entity_redaction`                 | text would come back unredacted             |
-| `entity_redaction_mode`            | same                                        |
-| `no_verbatim`                      | the transcript would still be verbatim      |
-| `tag_audio_events`                 | event tags are not available here           |
-| `additional_formats`               | the extra formats would be absent           |
-| `timestamps_granularity=character` | only word granularity exists                |
-| `webhook`, `webhook_id`            | there is no delivery callback               |
-| `source_url`, `cloud_storage_url`  | remote audio would not be fetched           |
-| `enable_logging=false`             | zero-retention mode cannot be honored       |
+| Option                               | Why it's refused                            |
+| ------------------------------------ | ------------------------------------------- |
+| `diarize` with `transcribe-1`        | `transcribe-1` has no speaker attribution   |
+| `use_multi_channel`                  | per-channel transcription is not available  |
+| `entity_detection`                   | entities would be missing from the response |
+| `entity_redaction`                   | text would come back unredacted             |
+| `entity_redaction_mode`              | same                                        |
+| `no_verbatim`                        | the transcript would still be verbatim      |
+| `tag_audio_events` on `transcribe-1` | `transcribe-1` has no event tags            |
+| `additional_formats`                 | the extra formats would be absent           |
+| `timestamps_granularity=character`   | only word granularity exists                |
+| `webhook`, `webhook_id`              | there is no delivery callback               |
+| `source_url`, `cloud_storage_url`    | remote audio would not be fetched           |
+| `enable_logging=false`               | zero-retention mode cannot be honored       |
 
-For speaker turns and event tags, use the native
-[Speech to Text API](/features/speech-to-text#multi-speaker-conversations) with
-`transcribe-2-pro` instead.
+For speaker labels and event tags, name a Pro model in `model_id`:
+`fish-audio/transcribe-2-pro` keeps event tags in the transcript
+(`tag_audio_events=false` leaves them out), and `diarize=true` puts a speaker
+on every word as `speaker_N`. With
+`diarize=true` and no Fish model named (`scribe_v1`, for example), a Pro model
+is selected for you; naming `fish-audio/transcribe-1` with it returns a 400.
+See [Speech to Text](/features/speech-to-text#multi-speaker-conversations) for
+what the Pro models return; here, `diarize=false` does not remove the speaker
+markers from `text`.
 
 <Warning>
   **`tag_audio_events` is the one that bites on migration.** ElevenLabs defaults
   it to `true` and their examples pass it explicitly, so code copied from an
-  ElevenLabs project frequently sends it, and gets a 400 here. Drop the
-  parameter; the transcript itself is unaffected.
+  ElevenLabs project frequently sends it, and gets a 400 on `transcribe-1`, the
+  model `scribe_v1` maps to. Name `fish-audio/transcribe-2-pro` in `model_id` to
+  keep the tags, or drop the parameter.
 </Warning>
 
 Booleans count as requested only when true: `False`, `"False"`, `0`, and `off`
@@ -385,6 +393,7 @@ at all. Every other status is raised by the compatibility layer itself.
     icon="sliders"
     href="/developer-guide/compat/capabilities#reaching-fish-native-parameters"
   >
-    Reach `latency`, `temperature`, and reference audio via `X-Fish-*` headers.
+    Reach `latency`, `temperature`, and reference audio via `X-Fish-*` headers
+    on synthesis requests.
   </Card>
 </CardGroup>
