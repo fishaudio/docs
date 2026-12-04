@@ -72,7 +72,12 @@ SPECS = [
             {
                 "name": "sync websocket + play",
                 "block": 0,
-                "subs": {"<voice-id>": PUBLIC_VOICE, "play(audio_stream)": "consume(audio_stream)"},
+                # Stand in for ffplay with a process that drains the pipe, and capture the streamed bytes.
+                "subs": {
+                    '["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", "-i", "-"]':
+                        '[__import__("sys").executable, "-c", "import sys; sys.stdin.buffer.read()"]',
+                    "for chunk in audio_stream:": "for chunk in consume(audio_stream):",
+                },
                 "consumed": True,
             },
             {"name": "async websocket to file", "block": 1, "file": ("out.mp3", "mp3")},

@@ -15,7 +15,7 @@ info:
     3. **Client** streams TextEvent messages with text chunks
     4. **Server** streams back AudioEvent messages with generated audio
     5. **Client** sends CloseEvent to signal completion
-    6. **Server** sends FinishEvent and closes connection
+    6. **Server** sends FinishEvent. After a session that completed (reason='stop'), the connection stays open: send another StartEvent to run a new session on it, or close it with code 1000
 
     ## Message Serialization
 
@@ -52,6 +52,8 @@ channels:
         $ref: "#/components/messages/AudioEvent"
       finishEvent:
         $ref: "#/components/messages/FinishEvent"
+      errorEvent:
+        $ref: "#/components/messages/ErrorEvent"
     bindings:
       ws:
         headers:
@@ -63,9 +65,10 @@ channels:
                 - s1
                 - s2-pro
                 - s2.1-pro
-                - s2.1-pro-free
                 - drama-3
-              description: TTS model to use for this session. If omitted or set to an unrecognized value, the session falls back to `s2.1-pro`. Use `s2-pro` or an S2.1-Pro model for multi-speaker dialogue synthesis. `s1` is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s2.1-pro`.
+                - s3-pro
+                - s3-pro-free
+              description: TTS model to use for this session. If omitted or set to an unrecognized value, the session falls back to `s2.1-pro`. Use `s3-pro`, `s3-pro-free`, an S2.1-Pro model, or `s2-pro` for multi-speaker dialogue synthesis. `s1` is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s3-pro`.
     description: |
       Real-time TTS streaming channel. Clients send text chunks and receive audio chunks concurrently.
 
@@ -101,9 +104,10 @@ channels:
                 - s1
                 - s2-pro
                 - s2.1-pro
-                - s2.1-pro-free
                 - drama-3
-              description: TTS model to use for this session. If omitted or set to an unrecognized value, the session falls back to `s2.1-pro`. `s1` is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s2.1-pro`.
+                - s3-pro
+                - s3-pro-free
+              description: TTS model to use for this session. If omitted or set to an unrecognized value, the session falls back to `s2.1-pro`. `s1` is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s3-pro`.
     description: |
       Real-time TTS streaming channel with word-level timestamps. Clients send
       text chunks and receive audio chunks with alignment metadata concurrently.
@@ -138,12 +142,16 @@ operations:
     messages:
       - $ref: "#/channels/ttsLive/messages/audioEvent"
       - $ref: "#/channels/ttsLive/messages/finishEvent"
+      - $ref: "#/channels/ttsLive/messages/errorEvent"
     description: |
       Server sends audio chunks and completion events to the client.
 
       **Event Flow:**
       - Server sends AudioEvent messages as audio is generated (multiple times)
       - Server sends FinishEvent once when synthesis completes
+      - Server sends ErrorEvent instead when it cannot start or continue synthesis, for example for a `reference_id` that doesn't exist or an out-of-range `chunk_length`. No FinishEvent follows it; the session has ended. For what happens to the connection, see ErrorEvent
+      - Server can also close the connection without an ErrorEvent, for example when the StartEvent has an unsupported `format`. Treat a close before FinishEvent as a failed session
+      - These events arrive only on an established connection. A handshake the server refuses, for example with an invalid API key, returns an HTTP error status (such as 401) instead, and no event is sent
       - Clients should ignore unknown events to support future protocol extensions
 
   receiveTimestampedText:
@@ -178,7 +186,8 @@ operations:
       **Event Flow:**
       - Server sends TimestampAudioEvent messages as audio is generated (multiple times)
       - Server sends TimestampFinishEvent once when synthesis completes
-      - Server can send ErrorEvent when it cannot start or continue synthesis
+      - Server can send ErrorEvent when it cannot start or continue synthesis, for example for a `reference_id` that doesn't exist or an out-of-range `chunk_length`. No TimestampFinishEvent follows it; the session has ended. For what happens to the connection, see ErrorEvent
+      - Server can also close the connection without an ErrorEvent, for example when the StartEvent has an unsupported `format`. Treat a close before TimestampFinishEvent as a failed session
       - Clients should ignore unknown events to support future protocol extensions
 
 components:
@@ -330,7 +339,7 @@ components:
         Signals the end of the text stream.
 
         After sending this event, the server will finish synthesizing any remaining
-        buffered text and send a FinishEvent before closing the connection.
+        buffered text and send a FinishEvent. The connection stays open.
       examples:
         - payload:
             event: stop
@@ -393,7 +402,11 @@ components:
         - If reason='stop', synthesis completed successfully
         - If reason='error', an error occurred (client should handle gracefully)
 
-        The WebSocket connection will close after this event.
+        After a session that completed (reason='stop'), the WebSocket connection
+        stays open. To run another session, send a new StartEvent on it.
+        When you no longer need the connection, close it
+        with code 1000. An open connection between sessions
+        does not count against your concurrency limit.
       examples:
         - payload:
             event: finish
@@ -505,6 +518,9 @@ components:
       description: |
         Signals that the timestamped TTS session has completed. After receiving
         this event, you can send another StartEvent on the same connection.
+        When you no longer need the connection, close it
+        with code 1000. An open connection between sessions
+        does not count against your concurrency limit.
       examples:
         - payload:
             event: finish
@@ -535,9 +551,15 @@ components:
             default: null
             description: Your account's concurrency limit. Present when the connection is refused for exceeding it.
       description: |
-        Reports a request-level failure, such as an invalid StartEvent, a missing
-        voice reference, or a concurrency refusal. The socket closes afterwards.
+        Reports a request-level failure. After an invalid StartEvent, a missing
+        voice reference, or another error in what you sent, the session ends but
+        the socket stays open, so you can send another StartEvent. After a
+        concurrency refusal the socket closes, and a server-side failure can
+        close it too.
       examples:
+        - payload:
+            event: error
+            error: Reference not found
         - payload:
             event: error
             error: Concurrency limit exceeded
@@ -582,7 +604,7 @@ components:
         Request payload for text-to-speech synthesis in WebSocket StartEvent.
         It uses the same parameters as the HTTP [Text to Speech API](/api-reference/endpoint/openapi-v1/text-to-speech).
         Supports single-speaker synthesis on all compatible TTS models.
-        Multi-speaker dialogue synthesis is available with `s2-pro` and the S2.1-Pro family.
+        Multi-speaker dialogue synthesis is available with `s3-pro`, `s3-pro-free`, the S2.1-Pro family, and `s2-pro`.
         In WebSocket mode, `text` is usually empty in StartEvent and the actual
         content is sent through subsequent TextEvent messages.
       required:
@@ -649,7 +671,7 @@ components:
           description: |
             Inline voice references for zero-shot cloning. Single-speaker uses
             an array of ReferenceAudio. Multi-speaker uses an array of speaker
-            arrays. Multi-speaker dialogue is available with `s2-pro` and the S2.1-Pro family.
+            arrays. Multi-speaker dialogue is available with `s3-pro`, `s3-pro-free`, the S2.1-Pro family, and `s2-pro`.
             See the HTTP Text to Speech API page for detailed examples.
 
         reference_id:
@@ -665,7 +687,7 @@ components:
           description: |
             Voice model ID from Fish Audio or your custom models. Use a string
             for single-speaker synthesis, or an array of model IDs for
-            multi-speaker dialogue on `s2-pro` or an S2.1-Pro model. When using multiple speakers,
+            multi-speaker dialogue on `s3-pro`, `s3-pro-free`, an S2.1-Pro model, or `s2-pro`. When using multiple speakers,
             add speaker tags in `text`. See the HTTP Text to Speech API page
             for full examples.
 
@@ -780,8 +802,9 @@ components:
             - balanced
           default: balanced
           description: |
-            Latency-quality trade-off. normal: best quality, balanced: reduced
-            latency, low: lowest latency.
+            Latency-quality trade-off. normal: best quality (on s3-pro, no audio
+            is sent until the whole first chunk of text has been turned into
+            audio), balanced: reduced latency, low: lowest latency.
 
     WebSocketReferenceAudio:
       type: object

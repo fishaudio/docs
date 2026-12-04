@@ -19,6 +19,28 @@ pytest tests/cookbooks -v
 If no key is found (env var, `.env`, or local keyfile), the whole suite **skips** rather
 than fails, so it's safe in CI without secrets.
 
+The JavaScript examples have their own runner, `tests/js/run.mjs`, with its specs in
+`tests/js/specs.mjs` (page, `javascript` block index, expected output file, expected
+output lines). It tests the exact `fish-audio` version in `tests/js/package.json`. It reads
+the key from `FISH_API_KEY`, or from a `FISH_API_KEY=` line in a `.env` file in the
+directory above the repository root (not the repository's own `.env`); with neither, it
+prints `SKIP` and exits 0. Audio outputs are decoded with `ffprobe` (from FFmpeg), which
+checks the codec and that there is at least one frame; without `ffprobe` those cases are
+reported as `UNVERIFIED` and the run exits 1.
+
+Each run works in its own directory under `tests/js/_runs/` and deletes only the voices its
+examples created, recorded as JSON lines from the create responses. A voice it cannot delete is
+listed at the end and stays in that run's `created-voice-ids.jsonl`, next to a `finished.json`;
+delete those voices by hand. A line in that file that cannot be read is reported and kept there,
+and the other ids are still deleted. A directory without `finished.json` belongs to a run that is still
+going or was interrupted: check that it has stopped before you delete anything it lists. Later
+runs only report these directories. A failed delete fails the run but is not counted as a case.
+
+```bash
+cd tests/js && npm install
+FISH_API_KEY=... npm test
+```
+
 ## Add a recipe
 
 Append a spec to `specs.py` (no test code changes):
