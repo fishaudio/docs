@@ -4,7 +4,7 @@ The two SDKs have **different** exception models. The tables below reflect what 
 
 ## Python exceptions
 
-From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudioError`, including refused WebSocket handshakes, connection failures and timeouts. Not wrapped: your own text/audio source's exception, `TypeError` for a wrong text source, and decoder errors (`httpx_ws.WebSocketInvalidTypeReceived` for a text frame on TTS). Every one has `.trace_id` and `.error_code` (either can be `None`): quote both to support.
+From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudioError`, including refused WebSocket handshakes, connection failures and timeouts. Not wrapped: your own text/audio source's exception, `TypeError` for a wrong text source, and WebSocket decoder errors (`httpx_ws.WebSocketInvalidTypeReceived` for a text frame on TTS); an unreadable `tts.stream_with_timestamps()` event raises `FishAudioError`. Every one has `.trace_id` and `.error_code` (either can be `None`): quote both to support.
 
 | Exception                  | When                                                    | Attributes / notes                                     |
 | -------------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
