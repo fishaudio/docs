@@ -26,9 +26,9 @@ example that a change in the API or an SDK breaks turns CI red that day.
   voice, `path/to/your/audio/file.mp3` a sample file.
 - That library voice belongs to someone, so it is never changed or deleted: a
   block that updates or deletes a voice gets an id that does not exist
-  instead (and fails with a 404 unless it is marked skip), and in JavaScript
-  and Python a `PATCH`, `PUT` or `DELETE` on that voice is refused before it
-  is sent.
+  instead (and fails with a 404 unless it is marked skip), and in JavaScript,
+  Python and Go a `PATCH`, `PUT` or `DELETE` on that voice is refused before
+  it is sent.
 - Every audio file name an example mentions (`meeting.wav`, `@speech.mp3`) is
   there when it runs: a short clip the runner makes with the API at the start.
   The first command-line argument is `audio.wav`, for examples that read a path
@@ -42,8 +42,8 @@ example that a change in the API or an SDK breaks turns CI red that day.
   voices another run is still using, are left alone. Tagged voices that a
   killed run left behind are deleted by the next run after two hours. A voice
   an example creates under a title the runner could not tag (not a plain
-  string) is reported in the run, not deleted. A voice that cannot be deleted fails
-  the run.
+  string) is not deleted and fails the run, as does a voice that cannot be
+  deleted.
 
 ## What counts as passing
 
@@ -158,4 +158,14 @@ workflow a key of a separate test account.
 - A function an example only defines, and never calls, is not exercised.
 - A run cancelled while an example is creating a voice waits 5 seconds for
   the create to finish before it cleans up; a voice whose create finishes
-  later is deleted by a run two or more hours later.
+  later, or that a slow cleanup had no time to delete before GitHub killed
+  the run, is deleted by a run two or more hours later.
+- The tag in a voice's title is what marks it as the runner's. Use a key of
+  an account that is only for tests, and do not give a voice there a title
+  ending in `[examples ` and eight hex digits.
+- Errors are watched on the global `fetch` in JavaScript, not on `undici`'s
+  own `fetch`; a request that never reaches the API (a refused connection)
+  is not logged, so an example that catches it and exits 0 passes.
+- A fence that ends where its list item or block quote ends, without a
+  closing fence, and a marker inside a block quote, are not read the way
+  Markdown reads them. No page has either today.

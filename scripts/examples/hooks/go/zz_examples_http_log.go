@@ -2,7 +2,8 @@
 // writes each error answer (4xx and 5xx) from the Fish
 // Audio API to $EXAMPLES_HTTP_LOG, so that an example which prints an API
 // error instead of returning it does not count as passing. The SDK's default
-// client uses http.DefaultTransport.
+// client uses http.DefaultTransport. It also refuses a request that would
+// change or delete the shared voice the examples use.
 package main
 
 import (
@@ -15,6 +16,14 @@ import (
 type examplesHTTPLog struct{ next http.RoundTripper }
 
 func (t examplesHTTPLog) RoundTrip(req *http.Request) (*http.Response, error) {
+	// The shared voice the examples speak with is never changed or deleted.
+	if req.Method != http.MethodGet && req.Method != http.MethodPost {
+		for _, v := range strings.Split(os.Getenv("EXAMPLES_PROTECTED_VOICES"), ",") {
+			if v != "" && strings.Contains(req.URL.Path, "/model/"+v) {
+				return nil, fmt.Errorf("the examples check refused %s %s: it would change a shared voice", req.Method, req.URL.Path)
+			}
+		}
+	}
 	res, err := t.next.RoundTrip(req)
 	if err == nil && res.StatusCode >= 400 &&
 		strings.HasSuffix(req.URL.Host, "api.fish.audio") {

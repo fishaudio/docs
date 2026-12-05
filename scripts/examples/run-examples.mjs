@@ -346,7 +346,16 @@ async function apiFetch(url, init = {}) {
 
 async function makeFixtures(dir) {
   await mkdir(dir, { recursive: true });
-  const make = async format => {
+  const make = async (format, tries = 3) => {
+    try {
+      return await makeOnce(format);
+    } catch (e) {
+      if (tries <= 1 || stopping || e.answered) throw e;
+      await new Promise(r => setTimeout(r, 5000));
+      return make(format, tries - 1);
+    }
+  };
+  const makeOnce = async format => {
     const res = await apiFetch("https://api.fish.audio/v1/tts", {
       method: "POST",
       headers: {
@@ -360,9 +369,13 @@ async function makeFixtures(dir) {
       }),
     });
     if (!res.ok)
-      throw new Error(
-        `could not make the ${format} fixture: HTTP ${res.status} ${await res.text()}`
+      throw Object.assign(
+        new Error(
+          `could not make the ${format} fixture: HTTP ${res.status} ${await res.text()}`
+        ),
+        { answered: true }
       );
+    // A body cut off midway is tried again, like a failed request.
     return Buffer.from(await res.arrayBuffer());
   };
   const wav = await make("wav");
@@ -795,9 +808,11 @@ async function main() {
     if (!dir && !requireAll) continue;
     let n = 0;
     for (const f of files.filter(f => (dir ? f.startsWith(t) : f === t)))
-      n += extractExamples(f, await readFile(f, "utf8")).length;
+      n += extractExamples(f, await readFile(f, "utf8")).filter(
+        e => !e.skip && !e.markerError
+      ).length;
     if (!n) {
-      console.error(`::error::No example found in ${escData(t)}.`);
+      console.error(`::error::No example to run in ${escData(t)}.`);
       process.exit(1);
     }
   }
@@ -836,15 +851,16 @@ async function main() {
   const cleanUp = async () => {
     try {
       const left = await deleteTaggedVoices();
-      for (const v of await untaggedNewVoices(started))
+      const untagged = await untaggedNewVoices(started);
+      for (const v of untagged)
         console.log(
-          `::warning::A voice was created during the run without the runner's tag, so it was not deleted: "${escData(v.title)}" (${v._id}). If an example made it, give that example a plain title string.`
+          `::error::A voice was created during the run without the runner's tag, so it was not deleted: "${escData(v.title)}" (${v._id}). If an example made it, give that example a plain title string; delete the voice by hand.`
         );
       for (const v of left)
         console.log(
           `::error::The voice "${escData(v.title)}" (${v._id}) that an example created could not be deleted; delete it by hand.`
         );
-      return left.length === 0;
+      return left.length === 0 && untagged.length === 0;
     } catch (e) {
       console.log(
         `::error::Voices created by the examples were not cleaned up: ${escData(e.message)}`
@@ -983,4 +999,10 @@ async function main() {
   process.exit(failed.length || badMarkers.length || !cleaned ? 1 : 0);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  await main().catch(e => {
+    process.stderr.write(
+      `::error::The examples runner failed: ${escData(redact(String(e?.stack ?? e)))}\n`
+    );
+    process.exit(1);
+  });
