@@ -67,9 +67,15 @@ jobs:
       - id: key
         env:
           FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          EVENT: ${{ github.event_name }}
         run: |
           if [ -z "$FISH_API_KEY" ]; then
-            echo "::warning::The FISH_API_KEY secret is not available to this run (for example a pull request from a fork), so no example was run."
+            if [ "$EVENT" != "pull_request" ]; then
+              # The daily run must not turn green by running nothing.
+              echo "::error::The FISH_API_KEY repository secret is missing, so no example can run."
+              exit 1
+            fi
+            echo "::warning::The FISH_API_KEY secret is not available to this pull request (it comes from a fork), so no example was run. They run daily on main."
             echo "present=false" >> "$GITHUB_OUTPUT"
           else
             echo "present=true" >> "$GITHUB_OUTPUT"
@@ -84,27 +90,29 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
+        # Paths go on as a JSON list, so a name with a space stays one path.
         run: |
           if [ "$EVENT" = "pull_request" ] && \
              git diff --quiet "$BASE" HEAD -- scripts/examples .github/workflows/examples.yaml; then
             echo "runner=false" >> "$GITHUB_OUTPUT"
-            paths=""
-            for f in $(git diff --name-only --diff-filter=AM "$BASE" HEAD -- '*.mdx'); do
-              for p in $DOC_PATHS; do
-                case "$f" in "$p" | "$p"/*) paths="$paths $f" ;; esac
-              done
-            done
+            # Added, changed and renamed pages, NUL-separated.
+            git diff -z --name-only --diff-filter=AMR "$BASE" HEAD -- '*.mdx' > changed
           else
             echo "runner=true" >> "$GITHUB_OUTPUT"
-            paths="$DOC_PATHS"
+            printf '%s\0' $DOC_PATHS > changed
           fi
+          paths=$(node -e '
+            const scope = process.env.DOC_PATHS.split(/\s+/).filter(Boolean);
+            const files = require("fs").readFileSync("changed", "utf8").split("\0").filter(Boolean);
+            console.log(JSON.stringify(files.filter(f => scope.some(p => f === p || f.startsWith(p + "/")))));
+          ')
           echo "paths=$paths" >> "$GITHUB_OUTPUT"
-          [ -n "$paths" ] || echo "This pull request changes no page whose examples run."
+          [ "$paths" != "[]" ] || echo "This pull request changes no page whose examples run."
 
   docs:
     name: Docs pages
     needs: plan
-    if: needs.plan.outputs.key == 'true' && needs.plan.outputs.paths != ''
+    if: needs.plan.outputs.key == 'true' && needs.plan.outputs.paths != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -129,8 +137,8 @@ jobs:
           FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
           EXAMPLES_PYTHON: ${{ env.EXAMPLES_WORKDIR }}/.venv/bin/python
           EXAMPLES_GOIMPORTS: ${{ env.EXAMPLES_WORKDIR }}/bin/goimports
-          PATHS: ${{ needs.plan.outputs.paths }}
-        run: node scripts/examples/run-examples.mjs $PATHS
+          EXAMPLES_PATHS: ${{ needs.plan.outputs.paths }}
+        run: node scripts/examples/run-examples.mjs
 
   readme:
     name: README of ${{ matrix.sdk }}

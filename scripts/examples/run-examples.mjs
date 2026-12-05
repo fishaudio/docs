@@ -14,7 +14,8 @@
 //   <!-- example: skip <reason> -->     in .md (HTML comment, not rendered)
 //
 // or, for a block that uses what the block before it in the same language
-// made, `example: continues`: it then runs with that block in front.
+// made, `example: continues`: it then runs with that block in front. A block
+// that shows how to handle an API error says `example: expects-api-error`.
 //
 // A skipped example is listed with its reason in every run; a marker without
 // a reason is an error. See scripts/examples/README.md.
@@ -33,10 +34,14 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PRELUDE = path.join(HERE, "prelude");
+const HOOKS = path.join(HERE, "hooks");
+// What an example's process gets from the runner's environment.
+const CHILD_ENV =
+  /^(PATH|HOME|USER|LANG|LC_\w+|TMPDIR|TEMP|TMP|TZ|SSL_CERT_\w+|(?:HTTPS?|ALL|NO)_PROXY|(?:https?|all|no)_proxy|FISH_API_KEY|REFERENCE_ID|GO\w+|CGO_\w+|XDG_\w+)$/;
 const TIMEOUT_MS = Number(process.env.EXAMPLES_TIMEOUT_MS || 150_000);
 const CONCURRENCY = Number(process.env.EXAMPLES_CONCURRENCY || 4);
 const RETRY_DELAY_MS = 15_000;
@@ -71,15 +76,17 @@ export function extractExamples(file, text) {
   const lines = text.split("\n");
   const out = [];
   for (let i = 0; i < lines.length; i++) {
-    const open = /^(\s*)```(\w+)(.*)$/.exec(lines[i]);
+    // A CommonMark fence: three or more backticks or tildes, then the
+    // language. It closes at a line of the same character, at least as long.
+    const open = /^(\s*)(`{3,}|~{3,})\s*([\w+-]+)?(.*)$/.exec(lines[i]);
     if (!open) continue;
-    const [, indent, tag] = open;
+    const [, indent, fence, tag = ""] = open;
+    if (fence[0] === "`" && open[4].includes("`")) continue;
+    const close = new RegExp(
+      `^\\s*${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`
+    );
     let j = i + 1;
-    while (
-      j < lines.length &&
-      !new RegExp(`^\\s{0,${indent.length}}\`{3,}\\s*$`).test(lines[j])
-    )
-      j++;
+    while (j < lines.length && !close.test(lines[j])) j++;
     const body = lines
       .slice(i + 1, j)
       .map(l => (l.startsWith(indent) ? l.slice(indent.length) : l.trimStart()))
@@ -99,13 +106,20 @@ export function extractExamples(file, text) {
     let skip = null;
     let markerError = null;
     let continues = null;
+    let expectsApiError = false;
     if (marker) {
       const m = /^skip\b\s*(.*)$/.exec(marker[1]);
-      if (/^continues$/.test(marker[1])) {
+      if (marker[1] === "expects-api-error") expectsApiError = true;
+      else if (/^continues$/.test(marker[1])) {
         continues = [...out].reverse().find(e => e.lang === lang);
         if (!continues)
           markerError =
             "example: continues, but no earlier example in this language on the page";
+        else if (continues.skip || continues.markerError) {
+          // Running it would run the skipped block too.
+          markerError = `example: continues, but the block it continues (line ${continues.line}) is skipped or has a bad marker; skip this one too`;
+          continues = null;
+        }
       } else if (!m) markerError = `unknown example marker "${marker[1]}"`;
       else if (!m[1]) markerError = "example: skip needs a reason";
       else skip = m[1];
@@ -121,15 +135,18 @@ export function extractExamples(file, text) {
       skip,
       markerError,
       continues: !!continues,
+      expectsApiError,
     });
   }
   return out;
 }
 
-// A complete example imports the SDK and makes its own client; it runs
-// exactly as written. Any other block continues its page: it runs after the
-// prelude for its language, which imports the SDK, makes the client and
-// stands in for the reader's own functions (prelude/*).
+// A complete example imports the SDK and makes its own client (in Go: is a
+// whole program); it runs exactly as written. Any other block continues its
+// page: it runs after the prelude for its language, which imports the SDK,
+// makes the client and stands in for the reader's own functions (prelude/*).
+// Limit: a Python or JavaScript example that loses its SDK import reads as a
+// fragment and gets the import from the prelude.
 export function isFragment(ex) {
   switch (ex.lang) {
     case "python":
@@ -166,11 +183,17 @@ export function fillPlaceholders(ex) {
       /(["'])(your_api_key|your_api_key_here|YOUR_API_KEY)\1/g,
       KEY_EXPR[ex.lang]
     );
-  code = code.replace(
-    /'Authorization: Bearer <token>'/g,
-    '"Authorization: Bearer $FISH_API_KEY"'
-  );
-  code = code.replace(/Bearer <token>/g, "Bearer $FISH_API_KEY");
+  if (ex.lang === "bash") {
+    code = code.replace(
+      /'Authorization: Bearer <token>'/g,
+      '"Authorization: Bearer $FISH_API_KEY"'
+    );
+    code = code.replace(/Bearer <token>/g, "Bearer $FISH_API_KEY");
+  } else if (KEY_EXPR[ex.lang])
+    code = code.replace(
+      /(["'])Bearer <token>\1/g,
+      `"Bearer " + ${KEY_EXPR[ex.lang]}`
+    );
   code = code.replace(
     /(["'])(your_model_id|YOUR_VOICE_ID|your_voice_id|model-id|<voice-id>|<model-id>|speaker-[a-z]-id)\1/g,
     `$1${voice}$1`
@@ -202,6 +225,8 @@ async function collectFiles(args) {
 
 // ------------------------------------------------------------------- running
 
+const children = new Set();
+
 function run(cmd, args, opts = {}) {
   return new Promise(resolve => {
     const child = spawn(cmd, args, {
@@ -209,6 +234,7 @@ function run(cmd, args, opts = {}) {
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });
+    children.add(child.pid);
     let out = "";
     const add = d => {
       out += d;
@@ -224,23 +250,47 @@ function run(cmd, args, opts = {}) {
       } catch {}
     }, opts.timeout ?? TIMEOUT_MS);
     child.on("close", code => {
+      children.delete(child.pid);
       clearTimeout(timer);
       resolve({ code: timedOut ? "timeout" : code, out });
     });
     child.on("error", e => {
+      children.delete(child.pid);
       clearTimeout(timer);
       resolve({ code: "spawn-error", out: String(e) });
     });
   });
 }
 
+// The runner's own requests (sample clips, the voice list, cleanup) are tried
+// three times, so a passing network error or 5xx does not stop the run.
+async function apiFetch(url, init = {}) {
+  let last;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise(r => setTimeout(r, 5_000 * attempt));
+    try {
+      const res = await fetch(url, {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${process.env.FISH_API_KEY}`,
+          ...init.headers,
+        },
+      });
+      if (res.status < 500 && res.status !== 429) return res;
+      last = new Error(`HTTP ${res.status} ${await res.text()}`);
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
+}
+
 async function makeFixtures(dir) {
   await mkdir(dir, { recursive: true });
   const make = async format => {
-    const res = await fetch("https://api.fish.audio/v1/tts", {
+    const res = await apiFetch("https://api.fish.audio/v1/tts", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${process.env.FISH_API_KEY}`,
         "Content-Type": "application/json",
         model: "s3-pro-free",
       },
@@ -367,9 +417,14 @@ ${body}
 async function runGo(ex, code, dir, env) {
   const src = goProgram(ex, code);
   await writeFile(path.join(dir, "main.go"), src);
-  const goimports = process.env.EXAMPLES_GOIMPORTS || "goimports";
-  let r = await run(goimports, ["-w", "main.go"], { cwd: dir, env });
-  if (r.code !== 0) return r;
+  // A fragment gets its imports from goimports; a whole program builds as
+  // written, so a missing import fails it.
+  let r = { code: 0 };
+  if (isFragment(ex)) {
+    const goimports = process.env.EXAMPLES_GOIMPORTS || "goimports";
+    r = await run(goimports, ["-w", "main.go"], { cwd: dir, env });
+    if (r.code !== 0) return r;
+  }
   // A fragment may declare a value it does not use, which Go refuses to
   // compile; mark those as used and build again.
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -411,10 +466,38 @@ async function runOne(ex, workRoot, fixtures, idx) {
   const dir = path.join(workRoot, ex.lang === "go" ? "go" : ".", `ex-${idx}`);
   await rm(dir, { recursive: true, force: true });
   await mkdir(dir, { recursive: true });
-  const env = {
-    ...process.env,
+  // An example gets the API key and what its toolchain needs, not the rest
+  // of the runner's environment.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => CHILD_ENV.test(k))
+  );
+  Object.assign(env, {
+    // setup.sh puts a silent ffplay there, for examples that play audio.
+    PATH: `${path.join(workRoot, "bin")}${path.delimiter}${process.env.PATH}`,
     REFERENCE_ID: process.env.REFERENCE_ID || DEFAULT_VOICE,
-  };
+    EXAMPLES_HTTP_LOG: path.join(dir, "http-errors.log"),
+    PYTHONPATH: path.join(HOOKS, "python"),
+    PYTHONDONTWRITEBYTECODE: "1",
+  });
+  const r = await runIn(ex, dir, env, workRoot, fixtures);
+  // An example that exits 0 after the API answered it with an error (it
+  // caught and printed the error, or read the error body as data) fails.
+  if (
+    r.code === 0 &&
+    !ex.expectsApiError &&
+    existsSync(env.EXAMPLES_HTTP_LOG)
+  ) {
+    const errors = (await readFile(env.EXAMPLES_HTTP_LOG, "utf8")).trim();
+    if (errors)
+      return {
+        code: "api-error",
+        out: `${r.out}\nError: the API answered ${errors.split("\n").join(", ")} and the example still exited 0`,
+      };
+  }
+  return r;
+}
+
+async function runIn(ex, dir, env, workRoot, fixtures) {
   const frag = isFragment(ex);
   const code = fillPlaceholders(ex);
   await placeFixtures(fixtures, dir, code);
@@ -439,7 +522,37 @@ async function runOne(ex, workRoot, fixtures, idx) {
         : "";
       const name = ex.lang === "ts" ? "example.mts" : "example.mjs";
       await writeFile(path.join(dir, name), pre + code + "\n");
-      return run("node", [name, ...argv], { cwd: dir, env });
+      // Node runs TypeScript by stripping the types, so a complete TypeScript
+      // example is type-checked first: a wrong field type fails it.
+      if (ex.lang === "ts" && !frag) {
+        const tc = await run(
+          path.join(workRoot, "node_modules", ".bin", "tsc"),
+          [
+            "--noEmit",
+            "--strict",
+            "--skipLibCheck",
+            "--target",
+            "es2022",
+            "--module",
+            "nodenext",
+            "--types",
+            "node",
+            name,
+          ],
+          { cwd: dir, env }
+        );
+        if (tc.code !== 0) return tc;
+      }
+      return run(
+        "node",
+        [
+          "--import",
+          pathToFileURL(path.join(HOOKS, "http-log.mjs")).href,
+          name,
+          ...argv,
+        ],
+        { cwd: dir, env }
+      );
     }
     case "go":
       return runGo(ex, code, dir, env);
@@ -466,34 +579,55 @@ async function pool(items, n, fn) {
 }
 
 // Voices the examples create (cloning examples) are deleted at the end of the
-// run, so a daily run does not fill the account with copies. Only voices that
-// did not exist when the run started, and were created after it, are touched.
+// run, so a daily run does not fill the account with copies. A voice is
+// deleted only when all three hold: it was not there when the run started, it
+// was created after the run started, and its title is one an example that ran
+// gives (such as "My Voice"). A voice someone else makes in the same minutes
+// under another title is left alone. A voice that cannot be deleted fails the
+// run, so copies cannot pile up unseen.
 async function ownVoices() {
-  const res = await fetch(
-    "https://api.fish.audio/model?self=true&sort_by=created_at&page_size=100",
-    {
-      headers: { Authorization: `Bearer ${process.env.FISH_API_KEY}` },
-    }
+  const res = await apiFetch(
+    "https://api.fish.audio/model?self=true&sort_by=created_at&page_size=100"
   );
   if (!res.ok)
     throw new Error(`could not list your voices: HTTP ${res.status}`);
   return (await res.json()).items ?? [];
 }
 
-async function deleteNewVoices(before, startedAt) {
+// The titles the examples give the voices they create.
+export function voiceTitles(examples) {
+  const titles = new Set();
+  for (const ex of examples)
+    for (const m of ex.code.matchAll(
+      /\btitle\s*[:=]\s*(?:"([^"\n]+)"|'([^'\n]+)')|(?:--form|-F)\s+["']?title=["']?([^"'\\\n]+)/gi
+    ))
+      titles.add((m[1] ?? m[2] ?? m[3]).trim());
+  return titles;
+}
+
+async function deleteNewVoices(before, startedAt, titles) {
   const known = new Set(before.map(v => v._id));
   const created = (await ownVoices()).filter(
-    v => !known.has(v._id) && Date.parse(v.created_at) >= startedAt - 60_000
+    v =>
+      !known.has(v._id) &&
+      Date.parse(v.created_at) >= startedAt - 60_000 &&
+      titles.has(v.title)
   );
+  const left = [];
   for (const v of created) {
-    const res = await fetch(`https://api.fish.audio/model/${v._id}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${process.env.FISH_API_KEY}` },
-    });
+    let ok = false;
+    try {
+      const res = await apiFetch(`https://api.fish.audio/model/${v._id}`, {
+        method: "DELETE",
+      });
+      ok = res.ok || res.status === 404;
+    } catch {}
     console.log(
-      `${res.ok ? "Deleted" : `Could not delete (HTTP ${res.status})`} the voice "${v.title}" (${v._id}) that an example created.`
+      `${ok ? "Deleted" : "Could not delete"} the voice "${v.title}" (${v._id}) that an example created.`
     );
+    if (!ok) left.push(v);
   }
+  return left;
 }
 
 // The line a reader would look at first: the error, not the stack below it.
@@ -514,9 +648,12 @@ async function main() {
   const list = argv.includes("--list");
   const onlyIdx = argv.indexOf("--only");
   const only = onlyIdx >= 0 ? argv[onlyIdx + 1] : null;
-  const targets = argv.filter(
+  let targets = argv.filter(
     (a, i) => !a.startsWith("--") && !(onlyIdx >= 0 && i === onlyIdx + 1)
   );
+  // The workflow passes the pages as a JSON list.
+  if (!targets.length && process.env.EXAMPLES_PATHS)
+    targets = JSON.parse(process.env.EXAMPLES_PATHS);
   if (!targets.length) {
     console.error(
       "usage: run-examples.mjs [--list] [--only <substring>] <file|dir> ..."
@@ -558,6 +695,33 @@ async function main() {
 
   const started = Date.now();
   const voicesBefore = await ownVoices();
+  const titles = voiceTitles(toRun);
+  const cleanUp = async () => {
+    try {
+      const left = await deleteNewVoices(voicesBefore, started, titles);
+      for (const v of left)
+        console.log(
+          `::error::The voice "${v.title}" (${v._id}) that an example created could not be deleted; delete it by hand.`
+        );
+      return left.length === 0;
+    } catch (e) {
+      console.log(
+        `::error::Voices created by the examples were not cleaned up: ${e.message}`
+      );
+      return false;
+    }
+  };
+  // A cancelled run (a newer push, or by hand) still deletes its voices.
+  for (const sig of ["SIGINT", "SIGTERM"])
+    process.once(sig, async () => {
+      for (const pid of children)
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {}
+      console.log(`Stopped (${sig}); deleting the voices the examples made.`);
+      await cleanUp();
+      process.exit(130);
+    });
   const results = await pool(toRun, CONCURRENCY, async (ex, i) => {
     let r = await runOne(ex, workRoot, fixtures, i);
     let retried = false;
@@ -584,13 +748,7 @@ async function main() {
     };
   });
 
-  try {
-    await deleteNewVoices(voicesBefore, started);
-  } catch (e) {
-    console.log(
-      `::warning::Voices created by the examples were not cleaned up: ${e.message}`
-    );
-  }
+  const cleaned = await cleanUp();
 
   const failed = results.filter(r => r.status === "failed");
   const flaky = results.filter(r => r.status === "passed on retry");
@@ -652,7 +810,7 @@ async function main() {
       )
     );
 
-  process.exit(failed.length || badMarkers.length ? 1 : 0);
+  process.exit(failed.length || badMarkers.length || !cleaned ? 1 : 0);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

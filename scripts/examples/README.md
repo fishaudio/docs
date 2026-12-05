@@ -28,7 +28,28 @@ example that a change in the API or an SDK breaks turns CI red that day.
   from it.
 - Docs pages run against the released SDKs (what `pip install`, `npm install`
   and `go get` give a reader today). A README runs against its SDK's `main`.
-- Voices an example creates are deleted at the end of the run.
+- Voices an example creates are deleted at the end of the run, also when the
+  run is cancelled: only voices that are new since the run started and carry a
+  title an example gives (`My Voice`). A voice that cannot be deleted fails
+  the run.
+
+## What counts as passing
+
+- The example exits 0 within 150 seconds.
+- The Fish Audio API answered none of its requests with a 4xx (other than
+  429). This catches an example that catches an API error and prints it, or
+  reads an error body as data. A block written to show an API error being
+  handled says so with `example: expects-api-error` above its fence; it
+  still has to exit 0. This is watched for JavaScript and TypeScript
+  (`fetch`) and Python (`httpx`, which the SDK uses, and `requests`); curl
+  examples fail on an HTTP error by themselves; a Go example has to return the
+  SDK's error.
+- A complete TypeScript example also type-checks (`tsc --strict`): Node runs
+  TypeScript by dropping the types, so a wrong field type would otherwise pass.
+- A complete Go program builds as written; only a fragment gets its imports
+  filled in.
+
+Not checked: what the audio sounds like, or what the example prints.
 
 ## When an example cannot run
 
@@ -64,7 +85,8 @@ A block that uses what the block above it (same language) made, such as a
 {/* example: continues */}
 ```
 
-It then runs with the block above it in front.
+It then runs with the block above it in front. If the block above is skipped,
+skip this one too: a `continues` marker on it is an error.
 
 ## Trying a README change
 
@@ -76,8 +98,11 @@ README changes it needs can be tried together.
 
 ## Cost
 
-A full run sends about 5 KB of text to text to speech and about 65 short
-transcriptions (a 6-second clip): about $0.25 at list prices.
+A full run (every docs page and the three READMEs) cost $0.13 on 2026-12-05,
+measured as the change in the test account's balance: about 5 KB of text to
+text to speech, about 65 short transcriptions of a 6-second clip, and the
+sample clips on the free `s3-pro-free` model. Daily, that is about $4 a
+month. A pull request that changes one page runs only that page.
 
 ## Run it locally
 
@@ -95,3 +120,22 @@ Needs Node 24, Go, `uv` and `curl` 7.76 or later.
 
 A failing example is run once more after 15 seconds. One that passes then is
 reported as a warning, not a failure; one that is really broken fails twice.
+The runner's own requests (sample clips, the voice list, deleting voices) are
+tried three times.
+
+## Who can run what
+
+The examples run with the `FISH_API_KEY` secret. GitHub gives it to scheduled
+runs and to pull requests from branches of this repository, whose authors can
+already change workflows; a pull request from a fork gets no secret, and its
+examples run daily after it is merged. An example's process gets the key and
+what its toolchain needs, not the rest of the runner's environment.
+
+## Known limits
+
+- A Python or JavaScript example that loses its SDK import reads as a
+  fragment and gets the import from the prelude, so it still passes.
+- A function an example only defines, and never calls, is not exercised.
+- Two runs at the same time (a pull request during the daily run) may each
+  delete a voice the other's example just made under the same title; that
+  example then fails, and passes on the next run.

@@ -16,7 +16,7 @@ VIRTUAL_ENV="$W/.venv" uv pip install --quiet "${PY_SDK:-fish-audio-sdk}" reques
 if [ -n "${JS_SDK:-}" ]; then
   (cd "$JS_SDK" && npm ci --silent && npm run build --silent)
 fi
-(cd "$W" && echo '{"private":true}' > package.json && npm install --silent --no-audit --no-fund "${JS_SDK:-fish-audio}" undici)
+(cd "$W" && echo '{"private":true}' > package.json && npm install --silent --no-audit --no-fund "${JS_SDK:-fish-audio}" undici typescript@5 @types/node@24)
 
 cd "$W/go"
 [ -f go.mod ] || go mod init examples >/dev/null
@@ -27,6 +27,12 @@ else
   go get github.com/fishaudio/fish-audio-go@latest
 fi
 go mod tidy
+# Playback is the reader's device: a silent ffplay that takes the audio and
+# exits, so that examples which play audio run without a sound card.
+mkdir -p "$W/bin"
+printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' > "$W/bin/ffplay"
+chmod +x "$W/bin/ffplay"
+
 GOBIN="$W/bin" go install golang.org/x/tools/cmd/goimports@v0.39.0
 
 echo "Python: $("$W/.venv/bin/python" -c 'import fishaudio; print(fishaudio.__version__)')"
