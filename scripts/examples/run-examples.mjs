@@ -42,7 +42,7 @@ const PRELUDE = path.join(HERE, "prelude");
 const HOOKS = path.join(HERE, "hooks");
 // What an example's process gets from the runner's environment.
 const CHILD_ENV =
-  /^(PATH|HOME|USER|LANG|LC_\w+|TMPDIR|TEMP|TMP|TZ|SSL_CERT_\w+|(?:HTTPS?|ALL|NO)_PROXY|(?:https?|all|no)_proxy|FISH_API_KEY|REFERENCE_ID|GO\w+|CGO_\w+|XDG_\w+)$/;
+  /^(PATH|HOME|USER|LANG|LC_\w+|TMPDIR|TEMP|TMP|TZ|SSL_CERT_\w+|(?:HTTPS?|ALL|NO)_PROXY|(?:https?|all|no)_proxy|FISH_API_KEY|REFERENCE_ID|EXAMPLES_PROTECTED_VOICES|GO\w+|CGO_\w+|XDG_\w+)$/;
 const TIMEOUT_MS = Number(process.env.EXAMPLES_TIMEOUT_MS || 150_000);
 const CONCURRENCY = Number(process.env.EXAMPLES_CONCURRENCY || 4);
 const RETRY_DELAY_MS = 15_000;
@@ -176,9 +176,16 @@ const KEY_EXPR = {
   ts: "process.env.FISH_API_KEY",
   go: 'os.Getenv("FISH_API_KEY")',
 };
+// A block that changes or deletes a voice must never get the shared voice:
+// it gets an id that cannot exist, and fails with a 404 if it runs.
+const CHANGES_VOICE =
+  /\bvoices\.(update|delete)\s*\(|\.Voices\.(Update|Delete)\s*\(|(-X|--request)\s+(DELETE|PATCH|PUT)\b|method\s*[:=]\s*["'](DELETE|PATCH|PUT)["']|requests\.(delete|patch|put)\s*\(|http\.Method(Delete|Patch|Put)\b/i;
+const NO_VOICE = "00000000000000000000000000000000";
 export function fillPlaceholders(ex) {
   let code = ex.code;
-  const voice = process.env.REFERENCE_ID || DEFAULT_VOICE;
+  const voice = CHANGES_VOICE.test(code)
+    ? NO_VOICE
+    : process.env.REFERENCE_ID || DEFAULT_VOICE;
   if (KEY_EXPR[ex.lang])
     code = code.replace(
       /(["'])(your_api_key|your_api_key_here|YOUR_API_KEY)\1/g,
@@ -485,6 +492,10 @@ async function runOne(ex, workRoot, fixtures, idx) {
     PATH: `${path.join(workRoot, "bin")}${path.delimiter}${process.env.PATH}`,
     REFERENCE_ID: process.env.REFERENCE_ID || DEFAULT_VOICE,
     EXAMPLES_HTTP_LOG: path.join(dir, "http-errors.log"),
+    // The hooks refuse to change or delete these voices.
+    EXAMPLES_PROTECTED_VOICES: [DEFAULT_VOICE, process.env.REFERENCE_ID]
+      .filter(Boolean)
+      .join(","),
     PYTHONPATH: path.join(HOOKS, "python"),
     PYTHONDONTWRITEBYTECODE: "1",
   });

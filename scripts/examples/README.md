@@ -22,6 +22,11 @@ example that a change in the API or an SDK breaks turns CI red that day.
 - Placeholders a reader replaces get a working value: `your_api_key` becomes
   the key, `YOUR_VOICE_ID` / `your_model_id` / `model-id` a public library
   voice, `path/to/your/audio/file.mp3` a sample file.
+- That library voice belongs to someone, so it is never changed or deleted: a
+  block that updates or deletes a voice gets an id that does not exist
+  instead (and fails with a 404 unless it is marked skip), and in JavaScript
+  and Python a `PATCH`, `PUT` or `DELETE` on that voice is refused before it
+  is sent.
 - Every audio file name an example mentions (`meeting.wav`, `@speech.mp3`) is
   there when it runs: a short clip the runner makes with the API at the start.
   The first command-line argument is `audio.wav`, for examples that read a path

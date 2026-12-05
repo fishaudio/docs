@@ -18,6 +18,19 @@ def _note(status, method, url):
         f.write(f"{status} {method} {path}\n")
 
 
+_protected = [v for v in os.environ.get("EXAMPLES_PROTECTED_VOICES", "").split(",") if v]
+
+
+def _guard(method, url):
+    # The shared voice the examples speak with is never changed or deleted.
+    if method.upper() not in ("GET", "POST") and any(
+        f"/model/{v}" in str(url) for v in _protected
+    ):
+        raise RuntimeError(
+            f"The examples check refused {method} {url}: it would change a shared voice."
+        )
+
+
 if _log:
     try:
         import httpx
@@ -26,11 +39,13 @@ if _log:
         _asend = httpx.AsyncClient.send
 
         def send(self, request, *a, **k):
+            _guard(request.method, request.url)
             r = _send(self, request, *a, **k)
             _note(r.status_code, request.method, request.url)
             return r
 
         async def asend(self, request, *a, **k):
+            _guard(request.method, request.url)
             r = await _asend(self, request, *a, **k)
             _note(r.status_code, request.method, request.url)
             return r
@@ -45,6 +60,7 @@ if _log:
         _rsend = requests.Session.send
 
         def rsend(self, request, *a, **k):
+            _guard(request.method, request.url)
             r = _rsend(self, request, *a, **k)
             _note(r.status_code, request.method, request.url)
             return r
