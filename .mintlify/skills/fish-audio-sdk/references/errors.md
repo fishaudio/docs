@@ -4,7 +4,7 @@ The two SDKs have **different** exception models. The tables below reflect what 
 
 ## Python exceptions
 
-From `fish-audio-sdk` 1.10.0, every failed call raises a `FishAudioError`, including refused WebSocket handshakes, connection failures and timeouts. Every one has `.trace_id` and `.error_code` (either can be `None`): quote both to support.
+From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudioError`, including refused WebSocket handshakes, connection failures and timeouts. Not wrapped: your own text/audio source's exception, `TypeError` for a wrong text source, and decoder errors (`httpx_ws.WebSocketInvalidTypeReceived` for a text frame on TTS). Every one has `.trace_id` and `.error_code` (either can be `None`): quote both to support.
 
 | Exception                  | When                                                    | Attributes / notes                                     |
 | -------------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
@@ -19,7 +19,7 @@ From `fish-audio-sdk` 1.10.0, every failed call raises a `FishAudioError`, inclu
 | `ServerError`              | 5xx                                                     | (APIError)                                             |
 | `APIConnectionError`       | no response: refused, DNS, broken; 1.10.0+              | also the httpx class raised before                     |
 | `APITimeoutError`          | HTTP request or handshake timed out; 1.10.0+            | subclass of `APIConnectionError`                       |
-| `WebSocketError`           | the server ended a realtime TTS stream with an error    | —                                                      |
+| `WebSocketError`           | the server ended or closed a realtime TTS stream early  | —                                                      |
 | `WebSocketConnectionError` | a realtime stream lost its connection; 1.10.0+          | subclass of `WebSocketError` and `APIConnectionError`  |
 | `ASRRealtimeError`         | a realtime STT session ended with an error              | `.error_type`, `.code`, `.request_id`, `.close_code`   |
 | `DependencyError`          | missing system tool (e.g. ffmpeg for `play()`)          | `.dependency`, `.install_command`                      |
