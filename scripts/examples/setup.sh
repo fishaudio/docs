@@ -24,6 +24,7 @@ printf 'package examples\n\nimport _ "github.com/fishaudio/fish-audio-go"\n' > k
 if [ -n "${GO_SDK:-}" ]; then
   go mod edit -replace=github.com/fishaudio/fish-audio-go="$GO_SDK"
 else
+  go mod edit -dropreplace=github.com/fishaudio/fish-audio-go
   go get github.com/fishaudio/fish-audio-go@latest
 fi
 go mod tidy

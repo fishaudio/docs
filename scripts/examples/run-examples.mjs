@@ -79,17 +79,26 @@ export function extractExamples(file, text) {
   for (let i = 0; i < lines.length; i++) {
     // A CommonMark fence: three or more backticks or tildes, then the
     // language. It closes at a line of the same character, at least as long.
-    const open = /^(\s*)(`{3,}|~{3,})\s*([\w+-]+)?(.*)$/.exec(lines[i]);
+    // It may sit in a list item ("1. ```python") or a block quote ("> ```").
+    const open =
+      /^((?:\s*(?:>|[-*+]|\d{1,9}[.)])(?=\s))*\s*)(`{3,}|~{3,})\s*([\w+-]+)?(.*)$/.exec(
+        lines[i]
+      );
     if (!open) continue;
-    const [, indent, fence, tag = ""] = open;
+    const [, lead, fence, tag = ""] = open;
     if (fence[0] === "`" && open[4].includes("`")) continue;
+    const quoted = lead.includes(">");
+    // A list item's content is indented to where its fence starts.
+    const indent = quoted ? "" : " ".repeat(lead.length);
+    const unquote = l => (quoted ? l.replace(/^\s*(>\s?)+/, "") : l);
     const close = new RegExp(
-      `^\\s*${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`
+      `^[\\s>]*${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`
     );
     let j = i + 1;
     while (j < lines.length && !close.test(lines[j])) j++;
     const body = lines
       .slice(i + 1, j)
+      .map(unquote)
       .map(l => (l.startsWith(indent) ? l.slice(indent.length) : l.trimStart()))
       .join("\n");
     const lang = LANG[tag.toLowerCase()];
@@ -142,30 +151,62 @@ export function extractExamples(file, text) {
   return out;
 }
 
-// A complete example imports the SDK and makes its own client (in Go: is a
-// whole program); it runs exactly as written. Any other block continues its
-// page: it runs after the prelude for its language, which imports the SDK,
-// makes the client and stands in for the reader's own functions (prelude/*).
-// Limit: a Python or JavaScript example that loses its SDK import reads as a
-// fragment and gets the import from the prelude.
+// A block that uses a name only its page gives it (the client made earlier,
+// the reader's own helper functions, an SDK import further up) is a fragment:
+// it runs after the prelude for its language, which provides those names
+// (prelude/*). Any other block is complete and runs exactly as written; in Go
+// that is a `package main` program. A block wrongly taken as complete fails
+// with a missing name, so the mistake shows.
+const PAGE_NAMES = {
+  python:
+    "client FishAudio AsyncFishAudio Prosody ReferenceAudio TTSConfig save os asyncio audio_bytes sample send_to_websocket send_to_player update_captions play_audio text_chunks stream_text llm_tokens traceparent current_traceparent",
+  js: "client fishAudio audioFile request textStream audio traceparent currentTraceparent readFile writeFile createReadStream FishAudioClient play FishAudioError FishAudioTimeoutError RealtimeSTTError RealtimeTTSError RealtimeEvents NotFoundError UnauthorizedError BadRequestError ForbiddenError TooManyRequestsError PaymentRequiredError UnprocessableEntityError ServerError",
+};
+PAGE_NAMES.ts = PAGE_NAMES.js;
+
+function defines(code, name, lang) {
+  const n = name.replace(/\$/g, "\\$");
+  const forms =
+    lang === "python"
+      ? [
+          `^\\s*(def|class)\\s+${n}\\b`,
+          `^\\s*${n}\\s*(,[^=\\n]*)?=(?!=)`,
+          `^\\s*[\\w, ]*\\b${n}\\s*=(?!=)`,
+          `\\bimport\\s+([\\w.]+\\s+as\\s+)?${n}\\b`,
+          `^\\s*from\\s+\\S+\\s+import\\s+[^\\n]*\\b${n}\\b`,
+          `^\\s*from\\s+\\S+\\s+import\\s*\\([^)]*\\b${n}\\b`,
+          `\\b(for|as)\\s+(\\w+\\s*,\\s*)*${n}\\b`,
+          `\\bdef\\s+\\w+\\([^)]*\\b${n}\\b`,
+        ]
+      : [
+          `\\b(const|let|var|function|class)\\s+${n}\\b`,
+          `\\b(const|let|var)\\s*[{[][^=]*\\b${n}\\b[^=]*[}\\]]\\s*=`,
+          `^\\s*import\\b[^;]*\\b${n}\\b[^;]*\\bfrom\\b`,
+          `\\(\\s*([\\w\\s,]*,\\s*)?${n}\\b[^)]*\\)\\s*(=>|\\{)`,
+          `\\b${n}\\s*=>`,
+        ];
+  return forms.some(f => new RegExp(f, "m").test(code));
+}
+
+function uses(code, name) {
+  // As a name, not as a property (x.client), a key (client: ...) or a word
+  // inside a string or comment on the same line.
+  const n = name.replace(/\$/g, "\\$");
+  return code
+    .split("\n")
+    .map(l =>
+      l.replace(/(#|\/\/).*$/, "").replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""')
+    )
+    .some(l => new RegExp(`(?<![\\w.$])${n}\\b(?!\\s*:(?!:))`).test(l));
+}
+
 export function isFragment(ex) {
-  switch (ex.lang) {
-    case "python":
-      return !(
-        /^\s*(from|import)\s+fishaudio\b/m.test(ex.code) &&
-        /\b(Async)?FishAudio\s*\(/.test(ex.code)
-      );
-    case "js":
-    case "ts":
-      return !(
-        /from\s+["']fish-audio["']/.test(ex.code) &&
-        /new\s+FishAudioClient\s*\(/.test(ex.code)
-      );
-    case "go":
-      return !/^package\s+main\b/m.test(ex.code);
-    default:
-      return false;
-  }
+  if (ex.lang === "go") return !/^package\s+main\b/m.test(ex.code);
+  const names = PAGE_NAMES[ex.lang];
+  if (!names) return false;
+  return names
+    .split(" ")
+    .some(n => uses(ex.code, n) && !defines(ex.code, n, ex.lang));
 }
 
 // Placeholders a reader replaces with their own values. The runner puts in a
@@ -182,7 +223,7 @@ const CHANGES_VOICE =
   /\bvoices\.(update|delete)\s*\(|\.Voices\.(Update|Delete)\s*\(|(-X|--request)\s+(DELETE|PATCH|PUT)\b|method\s*[:=]\s*["'](DELETE|PATCH|PUT)["']|requests\.(delete|patch|put)\s*\(|http\.Method(Delete|Patch|Put)\b/i;
 const NO_VOICE = "00000000000000000000000000000000";
 export function fillPlaceholders(ex) {
-  let code = ex.code;
+  let code = tagTitles(ex.code);
   const voice = CHANGES_VOICE.test(code)
     ? NO_VOICE
     : process.env.REFERENCE_ID || DEFAULT_VOICE;
@@ -235,6 +276,13 @@ async function collectFiles(args) {
 
 const children = new Set();
 
+// The key never reaches the log: it is cut out of everything an example
+// prints (GitHub also masks secrets, but does not promise to).
+function redact(text) {
+  const key = process.env.FISH_API_KEY;
+  return key ? text.split(key).join("***") : text;
+}
+
 function run(cmd, args, opts = {}) {
   return new Promise(resolve => {
     const child = spawn(cmd, args, {
@@ -260,7 +308,7 @@ function run(cmd, args, opts = {}) {
     child.on("close", code => {
       children.delete(child.pid);
       clearTimeout(timer);
-      resolve({ code: timedOut ? "timeout" : code, out });
+      resolve({ code: timedOut ? "timeout" : code, out: redact(out) });
     });
     child.on("error", e => {
       children.delete(child.pid);
@@ -425,6 +473,11 @@ ${body}
 async function runGo(ex, code, dir, env) {
   const src = goProgram(ex, code);
   await writeFile(path.join(dir, "main.go"), src);
+  // Next to the example, not in it: logs the API's error answers (hooks/).
+  await cp(
+    path.join(HOOKS, "go", "zz_examples_http_log.go"),
+    path.join(dir, "zz_examples_http_log.go")
+  );
   // A fragment gets its imports from goimports; a whole program builds as
   // written, so a missing import fails it.
   let r = { code: 0 };
@@ -599,58 +652,87 @@ async function pool(items, n, fn) {
 }
 
 // Voices the examples create (cloning examples) are deleted at the end of the
-// run, so a daily run does not fill the account with copies. A voice is
-// deleted only when all three hold: it was not there when the run started, it
-// was created after the run started, and its title is one an example that ran
-// gives (such as "My Voice"). A voice someone else makes in the same minutes
-// under another title is left alone. A voice that cannot be deleted fails the
-// run, so copies cannot pile up unseen.
-async function ownVoices() {
+// run, so a daily run does not fill the account with copies. The runner adds
+// a tag of its own to the title of every voice an example creates ("My Voice
+// [examples 1a2b3c4d]"), and deletes exactly the voices with its tag: never a
+// voice someone else made, nor one another run is still using. A voice that
+// cannot be deleted fails the run. A run that was killed before it could
+// clean up leaves tagged voices; the next run deletes those after two hours.
+const TAG_PREFIX = "[examples ";
+const RUN_TAG = `${TAG_PREFIX}${randomUUID().slice(0, 8)}]`;
+const STALE_MS = 2 * 60 * 60 * 1000;
+const CREATES_VOICE =
+  /\bvoices\.(ivc\.)?create\s*\(|\.Voices\.Create\s*\(|\/model\b[\s\S]*(--form|-F)\s|(--form|-F)\s[\s\S]*\/model\b|POST[\s\S]{0,80}\/model["'\s]/;
+
+// The title of a voice a block creates gets the run's tag.
+export function tagTitles(code, tag = RUN_TAG) {
+  if (!CREATES_VOICE.test(code)) return code;
+  // curl first: its rewritten `"title=..."` no longer looks like `title="..."`.
+  return code
+    .replace(
+      /(--form|-F)\s+(?:(["'])title=([^"'\n]+)\2|title=(["'])([^"'\n]+)\4|title=([^\s"'\\]+))/g,
+      (_, flag, _q1, a, _q2, b, c) => `${flag} "title=${a ?? b ?? c} ${tag}"`
+    )
+    .replace(
+      /(\btitle\s*[:=]\s*)(["'])([^"'\n]+)\2/gi,
+      (_, a, q, t) => `${a}${q}${t} ${tag}${q}`
+    );
+}
+
+async function taggedVoices() {
+  const voices = [];
+  for (let page = 1; page <= 10; page++) {
+    const res = await apiFetch(
+      `https://api.fish.audio/model?self=true&sort_by=created_at&page_size=100&page_number=${page}&title=${encodeURIComponent(TAG_PREFIX)}`
+    );
+    if (!res.ok)
+      throw new Error(`could not list your voices: HTTP ${res.status}`);
+    const items = (await res.json()).items ?? [];
+    voices.push(...items.filter(v => v.title?.includes(TAG_PREFIX)));
+    if (items.length < 100) break;
+  }
+  return voices;
+}
+
+async function deleteVoice(v) {
+  try {
+    const res = await apiFetch(`https://api.fish.audio/model/${v._id}`, {
+      method: "DELETE",
+    });
+    return res.ok || res.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+// Deletes this run's voices, and those an earlier run left; returns the ones
+// of this run that could not be deleted.
+async function deleteTaggedVoices() {
+  const left = [];
+  for (const v of await taggedVoices()) {
+    const mine = v.title.includes(RUN_TAG);
+    const stale = Date.now() - Date.parse(v.created_at) > STALE_MS;
+    if (!mine && !stale) continue; // another run, still going
+    const ok = await deleteVoice(v);
+    console.log(
+      `${ok ? "Deleted" : "Could not delete"} the voice "${v.title}" (${v._id}) that ${mine ? "an example" : "an earlier run"} created.`
+    );
+    if (!ok && mine) left.push(v);
+  }
+  return left;
+}
+
+// A voice created during the run without the tag (its title was not a plain
+// string the runner could tag) is reported, not deleted: it might be someone
+// else's.
+async function untaggedNewVoices(startedAt) {
   const res = await apiFetch(
     "https://api.fish.audio/model?self=true&sort_by=created_at&page_size=100"
   );
-  if (!res.ok)
-    throw new Error(`could not list your voices: HTTP ${res.status}`);
-  return (await res.json()).items ?? [];
-}
-
-// The titles the examples give the voices they create: titles in a block that
-// creates a voice, not ones a search filters on.
-const CREATES_VOICE =
-  /\bvoices\.(ivc\.)?create\s*\(|\.Voices\.Create\s*\(|\/model\b[\s\S]*--form|--form[\s\S]*\/model\b|POST[\s\S]{0,80}\/model["'\s]/;
-export function voiceTitles(examples) {
-  const titles = new Set();
-  for (const ex of examples.filter(e => CREATES_VOICE.test(e.code)))
-    for (const m of ex.code.matchAll(
-      /\btitle\s*[:=]\s*(?:"([^"\n]+)"|'([^'\n]+)')|(?:--form|-F)\s+["']?title=["']?([^"'\\\n]+)/gi
-    ))
-      titles.add((m[1] ?? m[2] ?? m[3]).trim());
-  return titles;
-}
-
-async function deleteNewVoices(before, startedAt, titles) {
-  const known = new Set(before.map(v => v._id));
-  const created = (await ownVoices()).filter(
-    v =>
-      !known.has(v._id) &&
-      Date.parse(v.created_at) >= startedAt - 60_000 &&
-      titles.has(v.title)
+  if (!res.ok) return [];
+  return ((await res.json()).items ?? []).filter(
+    v => !v.title?.includes(TAG_PREFIX) && Date.parse(v.created_at) >= startedAt
   );
-  const left = [];
-  for (const v of created) {
-    let ok = false;
-    try {
-      const res = await apiFetch(`https://api.fish.audio/model/${v._id}`, {
-        method: "DELETE",
-      });
-      ok = res.ok || res.status === 404;
-    } catch {}
-    console.log(
-      `${ok ? "Deleted" : "Could not delete"} the voice "${v.title}" (${v._id}) that an example created.`
-    );
-    if (!ok) left.push(v);
-  }
-  return left;
 }
 
 // GitHub workflow commands: escape a message and a property value.
@@ -690,6 +772,17 @@ async function main() {
   }
 
   const files = await collectFiles(targets);
+  // A page directory with no example at all means the extractor broke.
+  for (const t of targets)
+    if ((await stat(t)).isDirectory()) {
+      let n = 0;
+      for (const f of files.filter(f => f.startsWith(t)))
+        n += extractExamples(f, await readFile(f, "utf8")).length;
+      if (!n) {
+        console.error(`No example found under ${t}.`);
+        process.exit(1);
+      }
+    }
   let examples = [];
   for (const f of files)
     examples.push(...extractExamples(f, await readFile(f, "utf8")));
@@ -722,11 +815,13 @@ async function main() {
   await makeFixtures(fixtures);
 
   const started = Date.now();
-  const voicesBefore = await ownVoices();
-  const titles = voiceTitles(toRun);
   const cleanUp = async () => {
     try {
-      const left = await deleteNewVoices(voicesBefore, started, titles);
+      const left = await deleteTaggedVoices();
+      for (const v of await untaggedNewVoices(started))
+        console.log(
+          `::warning::A voice was created during the run without the runner's tag, so it was not deleted: "${escData(v.title)}" (${v._id}). If an example made it, give that example a plain title string.`
+        );
       for (const v of left)
         console.log(
           `::error::The voice "${v.title}" (${v._id}) that an example created could not be deleted; delete it by hand.`

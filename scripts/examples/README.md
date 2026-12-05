@@ -11,9 +11,11 @@ example that a change in the API or an SDK breaks turns CI red that day.
 - Every fenced block in `python`, `javascript`/`js`, `typescript`/`ts` and
   `go` is an example. A `bash` block is an example when it calls
   `api.fish.audio`; install, `export` and playback commands are not.
-- A **complete** example (Python and JavaScript: it imports the SDK and makes
-  its own client; Go: `package main`) runs exactly as written.
-- Any other block **continues its page**: it runs after the
+- Any other block is **complete** (in Go: `package main`) and runs as
+  written, except that the title of a voice it creates gets the run's tag.
+- A block that uses a name only its page gives it (the `client` made earlier,
+  the reader's own functions, an SDK import further up) **continues its
+  page**: it runs after the
   [prelude](prelude/) for its language, which imports the SDK, makes the client
   (`client`, `fishAudio`, Go's `ctx` and `client`) and stands in for the
   reader's own functions (`send_to_player`, `text_chunks`, ...). A Go fragment
@@ -34,9 +36,13 @@ example that a change in the API or an SDK breaks turns CI red that day.
 - Docs pages run against the released SDKs (what `pip install`, `npm install`
   and `go get` give a reader today). A README runs against its SDK's `main`.
 - Voices an example creates are deleted at the end of the run, also when the
-  run is cancelled or the runner itself fails: only voices that are new since
-  the run started and carry a title that an example creating a voice gives
-  (`My Voice`). A voice that cannot be deleted fails
+  run is cancelled or the runner itself fails. The runner adds its own tag to
+  the title of every voice an example creates (`My Voice [examples 1a2b3c4d]`)
+  and deletes exactly the voices with that tag; voices someone else made, and
+  voices another run is still using, are left alone. Tagged voices that a
+  killed run left behind are deleted by the next run after two hours. A voice
+  an example creates under a title the runner could not tag (not a plain
+  string) is reported in the run, not deleted. A voice that cannot be deleted fails
   the run.
 
 ## What counts as passing
@@ -48,8 +54,9 @@ example that a change in the API or an SDK breaks turns CI red that day.
   handled says so with `example: expects-api-error` above its fence; it
   still has to exit 0. This is watched for JavaScript and TypeScript
   (`fetch`) and Python (`httpx`, which the SDK uses, and `requests`); curl
-  examples fail on an HTTP error by themselves. In a Go fragment, an `err`
-  that the block never checks is returned, so an SDK error fails it.
+  examples fail on an HTTP error by themselves. Go is watched through
+  `http.DefaultTransport`, which the SDK's default client uses; in a Go
+  fragment, an `err` that the block never checks is also returned.
 - A complete TypeScript example also type-checks (`tsc --strict`): Node runs
   TypeScript by dropping the types, so a wrong field type would otherwise pass.
 - A complete Go program builds as written; only a fragment gets its imports
@@ -139,19 +146,12 @@ what its toolchain needs, not the rest of the runner's environment.
 
 ## Known limits
 
-- A Python or JavaScript block that does not both import the SDK and make a
-  client runs after the prelude. So a complete example that loses an import
-  the prelude also makes (the SDK, `os`, `asyncio`, `fs`) still passes, and so
-  does a plain HTTP program (`requests`, `fetch`) missing one.
-- A fenced block inside a block quote (`> ```python`) is not found.
-- Cleanup goes by title and time, not by the ids the examples got back: a
-  voice someone else creates in the same account, during the run, under the
-  same title as an example's (`My Voice`), would be deleted too. Run it on an
-  account that people do not use by hand.
+- A complete example that loses an import of a name the prelude provides
+  (`FishAudio`, `client`, `os`, `asyncio`, `readFile`) reads as a fragment
+  and gets the name from the prelude, so it still passes.
+- An SDK call that fails with 5xx and succeeds on the SDK's own retry is
+  still logged; the example is run again and reported as passing on retry.
 - A function an example only defines, and never calls, is not exercised.
 - A run cancelled while an example is creating a voice waits 5 seconds for
-  the create to finish before it cleans up; a create that finishes later
-  leaves that voice in the account.
-- Two runs at the same time (a pull request during the daily run) may each
-  delete a voice the other's example just made under the same title; that
-  example then fails, and passes on the next run.
+  the create to finish before it cleans up; a voice whose create finishes
+  later is deleted by a run two or more hours later.
