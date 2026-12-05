@@ -136,6 +136,9 @@ what its toolchain needs, not the rest of the runner's environment.
 - A Python or JavaScript example that loses its SDK import reads as a
   fragment and gets the import from the prelude, so it still passes.
 - A function an example only defines, and never calls, is not exercised.
+- A run cancelled while an example is creating a voice waits 5 seconds for
+  the create to finish before it cleans up; a create that finishes later
+  leaves that voice in the account.
 - Two runs at the same time (a pull request during the daily run) may each
   delete a voice the other's example just made under the same title; that
   example then fails, and passes on the next run.

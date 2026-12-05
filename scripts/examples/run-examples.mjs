@@ -719,6 +719,9 @@ async function main() {
           process.kill(-pid, "SIGKILL");
         } catch {}
       console.log(`Stopped (${sig}); deleting the voices the examples made.`);
+      // A create that was in flight may still finish on the server: wait
+      // for it, within the 7.5 s GitHub gives before it terminates the job.
+      await new Promise(r => setTimeout(r, 5_000));
       await cleanUp();
       process.exit(130);
     });
