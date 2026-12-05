@@ -1,5 +1,5 @@
-# On PYTHONPATH while a Python example runs. It writes each error answer (4xx
-# except 429) from the Fish Audio API to $EXAMPLES_HTTP_LOG, so that an
+# On PYTHONPATH while a Python example runs. It writes each error answer (4xx and
+# 5xx; not 429, rate limiting) from the Fish Audio API to $EXAMPLES_HTTP_LOG, so that an
 # example which catches and prints an API error, or reads an error body as
 # data, does not count as passing. Covers httpx (the SDK) and requests.
 import os
@@ -8,7 +8,7 @@ _log = os.environ.get("EXAMPLES_HTTP_LOG")
 
 
 def _note(status, method, url):
-    if not _log or not (400 <= status < 500) or status == 429:
+    if not _log or status < 400 or status == 429:
         return
     url = str(url)
     if not url.startswith("https://api.fish.audio/"):

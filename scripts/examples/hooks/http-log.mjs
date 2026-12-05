@@ -1,5 +1,5 @@
 // Loaded with `node --import` before a JavaScript or TypeScript example. It
-// writes each error answer (4xx except 429) from the Fish Audio API to
+// writes each error answer (4xx and 5xx; not 429, rate limiting) from the Fish Audio API to
 // $EXAMPLES_HTTP_LOG, so that an example which catches and prints an API
 // error, or reads an error body as data, does not count as passing.
 import { appendFileSync } from "node:fs";
@@ -14,7 +14,6 @@ if (log && realFetch) {
     if (
       /^https:\/\/api\.fish\.audio\//.test(url) &&
       res.status >= 400 &&
-      res.status < 500 &&
       res.status !== 429
     ) {
       const method = init?.method ?? input?.method ?? "GET";

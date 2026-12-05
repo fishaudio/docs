@@ -3,10 +3,14 @@
 # of saving the error body as the output.
 set -eo pipefail
 curl() {
-  case " $* " in
-    *" --fail "* | *" -f "* | *" --fail-with-body "*) command curl --silent --show-error "$@" ;;
-    *) command curl --fail-with-body --silent --show-error "$@" ;;
-  esac
+  # -f also inside a cluster of short options, such as -fsS.
+  local a
+  for a in "$@"; do
+    case "$a" in
+      --fail | --fail-with-body | -f* | -[!-]*f*) command curl --silent --show-error "$@"; return ;;
+    esac
+  done
+  command curl --fail-with-body --silent --show-error "$@"
 }
 
 # ---- example ----

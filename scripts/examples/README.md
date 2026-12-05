@@ -29,21 +29,22 @@ example that a change in the API or an SDK breaks turns CI red that day.
 - Docs pages run against the released SDKs (what `pip install`, `npm install`
   and `go get` give a reader today). A README runs against its SDK's `main`.
 - Voices an example creates are deleted at the end of the run, also when the
-  run is cancelled: only voices that are new since the run started and carry a
-  title an example gives (`My Voice`). A voice that cannot be deleted fails
+  run is cancelled or the runner itself fails: only voices that are new since
+  the run started and carry a title that an example creating a voice gives
+  (`My Voice`). A voice that cannot be deleted fails
   the run.
 
 ## What counts as passing
 
 - The example exits 0 within 150 seconds.
-- The Fish Audio API answered none of its requests with a 4xx (other than
-  429). This catches an example that catches an API error and prints it, or
+- The Fish Audio API answered none of its requests with an error (4xx or
+  5xx; a 429 is rate limiting, which the SDKs retry). This catches an example that catches an API error and prints it, or
   reads an error body as data. A block written to show an API error being
   handled says so with `example: expects-api-error` above its fence; it
   still has to exit 0. This is watched for JavaScript and TypeScript
   (`fetch`) and Python (`httpx`, which the SDK uses, and `requests`); curl
-  examples fail on an HTTP error by themselves; a Go example has to return the
-  SDK's error.
+  examples fail on an HTTP error by themselves. In a Go fragment, an `err`
+  that the block never checks is returned, so an SDK error fails it.
 - A complete TypeScript example also type-checks (`tsc --strict`): Node runs
   TypeScript by dropping the types, so a wrong field type would otherwise pass.
 - A complete Go program builds as written; only a fragment gets its imports
@@ -133,8 +134,15 @@ what its toolchain needs, not the rest of the runner's environment.
 
 ## Known limits
 
-- A Python or JavaScript example that loses its SDK import reads as a
-  fragment and gets the import from the prelude, so it still passes.
+- A Python or JavaScript block that does not both import the SDK and make a
+  client runs after the prelude. So a complete example that loses an import
+  the prelude also makes (the SDK, `os`, `asyncio`, `fs`) still passes, and so
+  does a plain HTTP program (`requests`, `fetch`) missing one.
+- A fenced block inside a block quote (`> ```python`) is not found.
+- Cleanup goes by title and time, not by the ids the examples got back: a
+  voice someone else creates in the same account, during the run, under the
+  same title as an example's (`My Voice`), would be deleted too. Run it on an
+  account that people do not use by hand.
 - A function an example only defines, and never calls, is not exercised.
 - A run cancelled while an example is creating a voice waits 5 seconds for
   the create to finish before it cleans up; a create that finishes later

@@ -21,6 +21,7 @@
 // a reason is an error. See scripts/examples/README.md.
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   cp,
@@ -453,7 +454,15 @@ async function runGo(ex, code, dir, env) {
         (lines[k].trim() === "" || indent(lines[k]) >= own)
       )
         k++;
-      lines.splice(k, 0, `${"\t".repeat(own)}_ = ${name}`);
+      // An unused err is returned, so that an API error fails the example;
+      // any other value is marked used.
+      lines.splice(
+        k,
+        0,
+        name === "err"
+          ? `${"\t".repeat(own)}if err != nil {\n${"\t".repeat(own + 1)}return err\n${"\t".repeat(own)}}`
+          : `${"\t".repeat(own)}_ = ${name}`
+      );
     }
     const text = lines.join("\n");
     await writeFile(path.join(dir, "main.go"), text);
@@ -594,10 +603,13 @@ async function ownVoices() {
   return (await res.json()).items ?? [];
 }
 
-// The titles the examples give the voices they create.
+// The titles the examples give the voices they create: titles in a block that
+// creates a voice, not ones a search filters on.
+const CREATES_VOICE =
+  /\bvoices\.(ivc\.)?create\s*\(|\.Voices\.Create\s*\(|\/model\b[\s\S]*--form|--form[\s\S]*\/model\b|POST[\s\S]{0,80}\/model["'\s]/;
 export function voiceTitles(examples) {
   const titles = new Set();
-  for (const ex of examples)
+  for (const ex of examples.filter(e => CREATES_VOICE.test(e.code)))
     for (const m of ex.code.matchAll(
       /\btitle\s*[:=]\s*(?:"([^"\n]+)"|'([^'\n]+)')|(?:--form|-F)\s+["']?title=["']?([^"'\\\n]+)/gi
     ))
@@ -629,6 +641,11 @@ async function deleteNewVoices(before, startedAt, titles) {
   }
   return left;
 }
+
+// GitHub workflow commands: escape a message and a property value.
+const escData = v =>
+  String(v).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+const escProp = v => escData(v).replace(/:/g, "%3A").replace(/,/g, "%2C");
 
 // The line a reader would look at first: the error, not the stack below it.
 function errorLine(out) {
@@ -680,7 +697,7 @@ async function main() {
     console.log(
       `\n${examples.length} examples: ${toRun.length} run, ${skipped.length} skipped, ${badMarkers.length} bad markers`
     );
-    return;
+    process.exit(badMarkers.length ? 1 : 0);
   }
 
   if (!process.env.FISH_API_KEY) {
@@ -725,53 +742,67 @@ async function main() {
       await cleanUp();
       process.exit(130);
     });
-  const results = await pool(toRun, CONCURRENCY, async (ex, i) => {
-    let r = await runOne(ex, workRoot, fixtures, i);
-    let retried = false;
-    if (r.code !== 0) {
-      // One retry, so that a dropped connection or a passing 5xx does not
-      // turn the run red. An example that is really broken fails twice.
-      retried = true;
-      await new Promise(res => setTimeout(res, RETRY_DELAY_MS));
-      const first = r;
-      r = await runOne(ex, workRoot, fixtures, i);
-      if (r.code !== 0) r.firstOut = first.out;
-    }
-    const status =
-      r.code === 0 ? (retried ? "passed on retry" : "passed") : "failed";
-    console.log(
-      `${status === "failed" ? "FAIL" : status === "passed" ? "ok  " : "RETRY"} ${ex.file}:${ex.line} (${ex.lang}${isFragment(ex) ? ", fragment" : ""})`
-    );
-    return {
-      ex,
-      status,
-      out: r.out,
-      code: r.code,
-      error: r.code === 0 ? null : errorLine(r.out),
-    };
-  });
-
-  const cleaned = await cleanUp();
+  // An error in the runner itself (not in an example) fails that example,
+  // and the voices are cleaned up whatever happens.
+  const attempt = (ex, i) =>
+    runOne(ex, workRoot, fixtures, i).catch(e => ({
+      code: "runner-error",
+      out: `Error: the runner could not run this example: ${e.stack ?? e}`,
+    }));
+  let results;
+  let cleaned = false;
+  try {
+    results = await pool(toRun, CONCURRENCY, async (ex, i) => {
+      let r = await attempt(ex, i);
+      let retried = false;
+      if (r.code !== 0) {
+        // One retry, so that a dropped connection or a passing 5xx does not
+        // turn the run red. An example that is really broken fails twice.
+        retried = true;
+        await new Promise(res => setTimeout(res, RETRY_DELAY_MS));
+        const first = r;
+        r = await attempt(ex, i);
+        if (r.code !== 0) r.firstOut = first.out;
+      }
+      const status =
+        r.code === 0 ? (retried ? "passed on retry" : "passed") : "failed";
+      console.log(
+        `${status === "failed" ? "FAIL" : status === "passed" ? "ok  " : "RETRY"} ${ex.file}:${ex.line} (${ex.lang}${isFragment(ex) ? ", fragment" : ""})`
+      );
+      return {
+        ex,
+        status,
+        out: r.out,
+        code: r.code,
+        error: r.code === 0 ? null : errorLine(r.out),
+      };
+    });
+  } finally {
+    cleaned = await cleanUp();
+  }
 
   const failed = results.filter(r => r.status === "failed");
   const flaky = results.filter(r => r.status === "passed on retry");
 
   for (const r of failed) {
     const tail = r.out.trim().split("\n").slice(-25).join("\n");
+    // The example's own output cannot issue workflow commands.
+    const token = randomUUID();
     console.log(
-      `\n::group::FAILED ${r.ex.file}:${r.ex.line} (exit ${r.code})\n${tail}\n::endgroup::`
+      `\n::group::FAILED ${escData(`${r.ex.file}:${r.ex.line}`)} (exit ${r.code})\n::stop-commands::${token}\n${tail}\n::${token}::\n::endgroup::`
     );
-    const msg = errorLine(r.out).replace(/[\r\n%]/g, " ");
     console.log(
-      `::error file=${r.ex.file},line=${r.ex.line}::This example fails when run as written: ${msg}`
+      `::error file=${escProp(r.ex.file)},line=${r.ex.line}::${escData(`This example fails when run as written: ${errorLine(r.out)}`)}`
     );
   }
   for (const r of flaky)
     console.log(
-      `::warning file=${r.ex.file},line=${r.ex.line}::This example failed once and passed on retry.`
+      `::warning file=${escProp(r.ex.file)},line=${r.ex.line}::This example failed once and passed on retry.`
     );
   for (const e of badMarkers)
-    console.log(`::error file=${e.file},line=${e.line}::${e.markerError}`);
+    console.log(
+      `::error file=${escProp(e.file)},line=${e.line}::${escData(e.markerError)}`
+    );
 
   const summary = [
     `## Docs examples`,
