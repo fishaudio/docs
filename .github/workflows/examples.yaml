@@ -1,0 +1,199 @@
+name: Examples
+
+# Runs the code examples in the docs pages and in the three SDK READMEs
+# against the real API, the way a developer who copies them would. What runs,
+# and how to mark an example that cannot: scripts/examples/README.md.
+#
+# - Daily: every example. Docs pages run against the released SDKs (what
+#   `pip install`, `npm install` and `go get` give a reader today); each SDK
+#   README runs against that SDK's main branch, which it describes.
+# - Pull requests: the docs pages in scope that the PR changes. A PR that
+#   changes the runner runs everything, and runs each README from the SDK
+#   branch of the same name as the PR's branch when there is one (else main),
+#   so a runner change and README changes can be tried together.
+# - By hand: everything; `sdk_ref` runs the READMEs of an SDK branch instead
+#   of main, to try a README change before it is merged.
+#
+# A failed scheduled run is mailed by GitHub to whoever last changed the cron
+# line below, and shows in the Actions tab.
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # 01:17 UTC, 09:17 Taipei
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/*.mdx"
+      - "scripts/examples/**"
+      - ".github/workflows/examples.yaml"
+  workflow_dispatch:
+    inputs:
+      sdk_ref:
+        description: "Branch of the SDK repositories whose READMEs to run (default: main)"
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: examples-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Pages whose examples run. Not yet: the pages that use other providers'
+  # SDKs (compat, integrations), the agents API, and the SDK reference that is
+  # generated from the SDKs' docstrings.
+  DOC_PATHS: >-
+    developer-guide/getting-started
+    developer-guide/sdk-guide
+    developer-guide/best-practices
+    developer-guide/core-features
+    developer-guide/models-pricing
+    features
+    api-reference/errors.mdx
+    api-reference/observability.mdx
+    api-reference/endpoint
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.key.outputs.present }}
+      paths: ${{ steps.pages.outputs.paths }}
+      runner: ${{ steps.pages.outputs.runner }}
+    steps:
+      - id: key
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+        run: |
+          if [ -z "$FISH_API_KEY" ]; then
+            echo "::warning::The FISH_API_KEY secret is not available to this run (for example a pull request from a fork), so no example was run."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Choose the pages
+        id: pages
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ] && \
+             git diff --quiet "$BASE" HEAD -- scripts/examples .github/workflows/examples.yaml; then
+            echo "runner=false" >> "$GITHUB_OUTPUT"
+            paths=""
+            for f in $(git diff --name-only --diff-filter=AM "$BASE" HEAD -- '*.mdx'); do
+              for p in $DOC_PATHS; do
+                case "$f" in "$p" | "$p"/*) paths="$paths $f" ;; esac
+              done
+            done
+          else
+            echo "runner=true" >> "$GITHUB_OUTPUT"
+            paths="$DOC_PATHS"
+          fi
+          echo "paths=$paths" >> "$GITHUB_OUTPUT"
+          [ -n "$paths" ] || echo "This pull request changes no page whose examples run."
+
+  docs:
+    name: Docs pages
+    needs: plan
+    if: needs.plan.outputs.key == 'true' && needs.plan.outputs.paths != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EXAMPLES_WORKDIR: ${{ github.workspace }}/../examples-work
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Install the released SDKs
+        run: scripts/examples/setup.sh
+
+      - name: Run the examples
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          EXAMPLES_PYTHON: ${{ env.EXAMPLES_WORKDIR }}/.venv/bin/python
+          EXAMPLES_GOIMPORTS: ${{ env.EXAMPLES_WORKDIR }}/bin/goimports
+          PATHS: ${{ needs.plan.outputs.paths }}
+        run: node scripts/examples/run-examples.mjs $PATHS
+
+  readme:
+    name: README of ${{ matrix.sdk }}
+    # A README describes its SDK, not this repository, so a pull request here
+    # runs it only when the PR changes the runner.
+    # One job at a time, after the docs pages: each run deletes the voices
+    # created while it ran, which must not include another job's.
+    needs: [plan, docs]
+    if: >-
+      !cancelled() && needs.plan.outputs.key == 'true' &&
+      needs.plan.outputs.runner == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        sdk: [fish-audio-python, fish-audio-typescript, fish-audio-go]
+    env:
+      EXAMPLES_WORKDIR: ${{ github.workspace }}/../examples-work
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose the SDK branch
+        id: ref
+        env:
+          SDK: ${{ matrix.sdk }}
+          HEAD_REF: ${{ github.head_ref }}
+          INPUT_REF: ${{ inputs.sdk_ref }}
+        run: |
+          ref="${INPUT_REF:-main}"
+          if [ -n "$HEAD_REF" ] && git ls-remote --exit-code --heads "https://github.com/fishaudio/$SDK" "$HEAD_REF" >/dev/null; then
+            ref="$HEAD_REF"
+          fi
+          echo "Running the README of fishaudio/$SDK at $ref."
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: fishaudio/${{ matrix.sdk }}
+          ref: ${{ steps.ref.outputs.ref }}
+          path: sdk
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Install ${{ matrix.sdk }} from the checkout
+        env:
+          PY_SDK: ${{ matrix.sdk == 'fish-audio-python' && format('{0}/sdk', github.workspace) || '' }}
+          JS_SDK: ${{ matrix.sdk == 'fish-audio-typescript' && format('{0}/sdk', github.workspace) || '' }}
+          GO_SDK: ${{ matrix.sdk == 'fish-audio-go' && format('{0}/sdk', github.workspace) || '' }}
+        run: scripts/examples/setup.sh
+
+      - name: Run the README examples
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          EXAMPLES_PYTHON: ${{ env.EXAMPLES_WORKDIR }}/.venv/bin/python
+          EXAMPLES_GOIMPORTS: ${{ env.EXAMPLES_WORKDIR }}/bin/goimports
+        run: node scripts/examples/run-examples.mjs sdk/README.md

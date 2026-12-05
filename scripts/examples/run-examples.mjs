@@ -1,0 +1,658 @@
+#!/usr/bin/env node
+// Runs the code examples in the docs pages and the SDK READMEs against the
+// real Fish Audio API, as a developer who copies them would.
+//
+// Usage:
+//   node scripts/examples/run-examples.mjs [--list] [--only <substring>] <file|dir> ...
+//
+// Each fenced code block in python, javascript/js, typescript/ts or go is an
+// example. A bash block is an example only when it calls api.fish.audio
+// (install, export and playback commands are not). Every example runs unless
+// the line above its fence marks it:
+//
+//   {/* example: skip <reason> */}      in .mdx (MDX comment, not rendered)
+//   <!-- example: skip <reason> -->     in .md (HTML comment, not rendered)
+//
+// or, for a block that uses what the block before it in the same language
+// made, `example: continues`: it then runs with that block in front.
+//
+// A skipped example is listed with its reason in every run; a marker without
+// a reason is an error. See scripts/examples/README.md.
+
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import {
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+  appendFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PRELUDE = path.join(HERE, "prelude");
+const TIMEOUT_MS = Number(process.env.EXAMPLES_TIMEOUT_MS || 150_000);
+const CONCURRENCY = Number(process.env.EXAMPLES_CONCURRENCY || 4);
+const RETRY_DELAY_MS = 15_000;
+// A public voice from the Fish Audio library, for examples that need one.
+const DEFAULT_VOICE = "802e3bc2b27e49c2995d23ef70e6ac89";
+
+// Every audio file name an example mentions (such as "meeting.wav" or
+// "@speech.mp3") is there when it runs: a short clip the runner makes with the
+// API at the start, in the format the extension names. A file the example
+// writes is simply overwritten.
+const AUDIO_NAME = /[\w./-]*\.(wav|mp3|pcm|opus|ogg|flac|m4a)\b/g;
+const IMAGE_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+const LANG = {
+  python: "python",
+  py: "python",
+  javascript: "js",
+  js: "js",
+  typescript: "ts",
+  ts: "ts",
+  go: "go",
+  bash: "bash",
+  sh: "bash",
+  shell: "bash",
+  curl: "bash",
+};
+
+// ---------------------------------------------------------------- extraction
+
+export function extractExamples(file, text) {
+  const lines = text.split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const open = /^(\s*)```(\w+)(.*)$/.exec(lines[i]);
+    if (!open) continue;
+    const [, indent, tag] = open;
+    let j = i + 1;
+    while (
+      j < lines.length &&
+      !new RegExp(`^\\s{0,${indent.length}}\`{3,}\\s*$`).test(lines[j])
+    )
+      j++;
+    const body = lines
+      .slice(i + 1, j)
+      .map(l => (l.startsWith(indent) ? l.slice(indent.length) : l.trimStart()))
+      .join("\n");
+    const lang = LANG[tag.toLowerCase()];
+    const startLine = i + 1;
+    i = j;
+    if (!lang) continue;
+    if (lang === "bash" && !/api\.fish\.audio/.test(body)) continue;
+
+    let k = startLine - 2;
+    while (k >= 0 && lines[k].trim() === "") k--;
+    const prev = k >= 0 ? lines[k].trim() : "";
+    const marker =
+      /^\{\/\*\s*example:\s*(.*?)\s*\*\/\}$/.exec(prev) ||
+      /^<!--\s*example:\s*(.*?)\s*-->$/.exec(prev);
+    let skip = null;
+    let markerError = null;
+    let continues = null;
+    if (marker) {
+      const m = /^skip\b\s*(.*)$/.exec(marker[1]);
+      if (/^continues$/.test(marker[1])) {
+        continues = [...out].reverse().find(e => e.lang === lang);
+        if (!continues)
+          markerError =
+            "example: continues, but no earlier example in this language on the page";
+      } else if (!m) markerError = `unknown example marker "${marker[1]}"`;
+      else if (!m[1]) markerError = "example: skip needs a reason";
+      else skip = m[1];
+    }
+    // A block that continues the one before it runs with that block's code
+    // in front, as a reader who followed the page would have it.
+    const code = continues ? `${continues.code}\n${body}` : body;
+    out.push({
+      file,
+      line: startLine,
+      lang,
+      code,
+      skip,
+      markerError,
+      continues: !!continues,
+    });
+  }
+  return out;
+}
+
+// A complete example imports the SDK and makes its own client; it runs
+// exactly as written. Any other block continues its page: it runs after the
+// prelude for its language, which imports the SDK, makes the client and
+// stands in for the reader's own functions (prelude/*).
+export function isFragment(ex) {
+  switch (ex.lang) {
+    case "python":
+      return !(
+        /^\s*(from|import)\s+fishaudio\b/m.test(ex.code) &&
+        /\b(Async)?FishAudio\s*\(/.test(ex.code)
+      );
+    case "js":
+    case "ts":
+      return !(
+        /from\s+["']fish-audio["']/.test(ex.code) &&
+        /new\s+FishAudioClient\s*\(/.test(ex.code)
+      );
+    case "go":
+      return !/^package\s+main\b/m.test(ex.code);
+    default:
+      return false;
+  }
+}
+
+// Placeholders a reader replaces with their own values. The runner puts in a
+// working value so that the rest of the example still runs.
+const KEY_EXPR = {
+  python: '__import__("os").environ["FISH_API_KEY"]',
+  js: "process.env.FISH_API_KEY",
+  ts: "process.env.FISH_API_KEY",
+  go: 'os.Getenv("FISH_API_KEY")',
+};
+export function fillPlaceholders(ex) {
+  let code = ex.code;
+  const voice = process.env.REFERENCE_ID || DEFAULT_VOICE;
+  if (KEY_EXPR[ex.lang])
+    code = code.replace(
+      /(["'])(your_api_key|your_api_key_here|YOUR_API_KEY)\1/g,
+      KEY_EXPR[ex.lang]
+    );
+  code = code.replace(
+    /'Authorization: Bearer <token>'/g,
+    '"Authorization: Bearer $FISH_API_KEY"'
+  );
+  code = code.replace(/Bearer <token>/g, "Bearer $FISH_API_KEY");
+  code = code.replace(
+    /(["'])(your_model_id|YOUR_VOICE_ID|your_voice_id|model-id|<voice-id>|<model-id>|speaker-[a-z]-id)\1/g,
+    `$1${voice}$1`
+  );
+  // "/path/to/your/audio/file.mp3" and the like: the sample file of that type.
+  code = code.replace(
+    /(["'])\/?path\/to\/your\/[^"'\n]*?\.(\w+)\1/g,
+    (_, q, ext) => `${q}${ext === "png" ? "image.png" : `audio.${ext}`}${q}`
+  );
+  return code;
+}
+
+async function collectFiles(args) {
+  const files = [];
+  for (const a of args) {
+    const s = await stat(a);
+    if (s.isDirectory()) {
+      for (const e of await readdir(a, { recursive: true })) {
+        if (
+          /\.(md|mdx)$/.test(e) &&
+          !e.split(path.sep).includes("node_modules")
+        )
+          files.push(path.join(a, e));
+      }
+    } else files.push(a);
+  }
+  return files.sort();
+}
+
+// ------------------------------------------------------------------- running
+
+function run(cmd, args, opts = {}) {
+  return new Promise(resolve => {
+    const child = spawn(cmd, args, {
+      ...opts,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    let out = "";
+    const add = d => {
+      out += d;
+      if (out.length > 200_000) out = out.slice(-100_000);
+    };
+    child.stdout.on("data", add);
+    child.stderr.on("data", add);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {}
+    }, opts.timeout ?? TIMEOUT_MS);
+    child.on("close", code => {
+      clearTimeout(timer);
+      resolve({ code: timedOut ? "timeout" : code, out });
+    });
+    child.on("error", e => {
+      clearTimeout(timer);
+      resolve({ code: "spawn-error", out: String(e) });
+    });
+  });
+}
+
+async function makeFixtures(dir) {
+  await mkdir(dir, { recursive: true });
+  const make = async format => {
+    const res = await fetch("https://api.fish.audio/v1/tts", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.FISH_API_KEY}`,
+        "Content-Type": "application/json",
+        model: "s3-pro-free",
+      },
+      body: JSON.stringify({
+        text: "Hello from Fish Audio. This short clip is the sample audio for the documentation examples.",
+        format,
+        sample_rate: format === "wav" || format === "pcm" ? 16000 : undefined,
+      }),
+    });
+    if (!res.ok)
+      throw new Error(
+        `could not make the ${format} fixture: HTTP ${res.status} ${await res.text()}`
+      );
+    return Buffer.from(await res.arrayBuffer());
+  };
+  const wav = await make("wav");
+  const mp3 = await make("mp3");
+  const pcm = await make("pcm");
+  const fixtures = { wav, mp3, pcm, opus: await make("opus") };
+  fixtures.ogg = fixtures.opus;
+  fixtures.flac = fixtures.m4a = wav; // read as audio by the API, which detects the format
+  await writeFile(
+    path.join(dir, "fixtures.json"),
+    JSON.stringify(Object.keys(fixtures))
+  );
+  for (const [ext, data] of Object.entries(fixtures))
+    await writeFile(path.join(dir, `_sample.${ext}`), data);
+  // A 1x1 PNG, for examples that upload a cover image.
+  await writeFile(
+    path.join(dir, "image.png"),
+    Buffer.from(IMAGE_PNG, "base64")
+  );
+}
+
+async function placeFixtures(fixtures, dir, code) {
+  await cp(path.join(fixtures, "image.png"), path.join(dir, "image.png"));
+  for (const m of code.matchAll(AUDIO_NAME)) {
+    const name = m[0].replace(/^@/, "");
+    if (name.includes("://") || name.startsWith("/") || name.includes(".."))
+      continue;
+    const dest = path.join(dir, name);
+    await mkdir(path.dirname(dest), { recursive: true });
+    await cp(path.join(fixtures, `_sample.${m[1]}`), dest);
+  }
+  // The usual names for "your audio", also when the example builds the name.
+  for (const name of ["audio.wav", "audio.mp3", "speech.wav"])
+    await cp(
+      path.join(fixtures, `_sample.${name.split(".")[1]}`),
+      path.join(dir, name)
+    );
+}
+
+const goImports = [
+  "context",
+  "errors",
+  "fmt",
+  "io",
+  "log",
+  "os",
+  "time",
+  "strings",
+];
+
+function goProgram(ex, code) {
+  if (!isFragment(ex)) return code;
+  // Hoist import lines out of the fragment and run the rest inside a function
+  // that may return an error, after the prelude's ctx and client. goimports
+  // then fixes the import list.
+  const imports = [];
+  // Type and function declarations go to package level; the rest runs in run().
+  const decls = [];
+  const rest = [];
+  const src = code.split("\n");
+  for (let i = 0; i < src.length; i++) {
+    if (/^(type|func)\s/.test(src[i])) {
+      let j = i;
+      if (!/}\s*$/.test(src[i]) || /{\s*$/.test(src[i]))
+        while (j < src.length && src[j] !== "}") j++;
+      decls.push(...src.slice(i, j + 1));
+      i = j;
+    } else rest.push(src[i]);
+  }
+  const body = rest
+    .filter(l => {
+      const m = /^import\s+(.*)$/.exec(l.trim());
+      if (m && !m[1].startsWith("(")) {
+        imports.push(m[1]);
+        return false;
+      }
+      return true;
+    })
+    .join("\n");
+  return `package main
+
+import (
+\tfishaudio "github.com/fishaudio/fish-audio-go"
+${goImports.map(p => `\t"${p}"`).join("\n")}
+${imports.map(p => `\t${p}`).join("\n")}
+)
+
+${decls.join("\n")}
+
+var (
+\tctx    = context.Background()
+\tclient = fishaudio.NewClient()
+\t// Stand for the reader's own audio and long text.
+\taudioData, _ = os.ReadFile("audio.wav")
+\tlongText = "Hello from Fish Audio. This is a longer text for the stream."
+)
+
+func main() {
+\tif err := run(); err != nil {
+\t\tlog.Fatal(err)
+\t}
+}
+
+func run() error {
+${body}
+\treturn nil
+}
+`;
+}
+
+async function runGo(ex, code, dir, env) {
+  const src = goProgram(ex, code);
+  await writeFile(path.join(dir, "main.go"), src);
+  const goimports = process.env.EXAMPLES_GOIMPORTS || "goimports";
+  let r = await run(goimports, ["-w", "main.go"], { cwd: dir, env });
+  if (r.code !== 0) return r;
+  // A fragment may declare a value it does not use, which Go refuses to
+  // compile; mark those as used and build again.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    r = await run("go", ["build", "-o", "example", "."], { cwd: dir, env });
+    if (r.code === 0 || !isFragment(ex)) break;
+    const unused = [...r.out.matchAll(/declared and not used: (\w+)/g)].map(
+      m => m[1]
+    );
+    if (!unused.length) break;
+    // Mark each one used on the line after it is declared, in its own scope.
+    const lines = (await readFile(path.join(dir, "main.go"), "utf8")).split(
+      "\n"
+    );
+    const at = [
+      ...r.out.matchAll(/main\.go:(\d+):\d+: declared and not used: (\w+)/g),
+    ].map(m => [Number(m[1]), m[2]]);
+    const indent = l => /^\s*/.exec(l)[0].replace(/ {4}/g, "\t").length;
+    for (const [ln, name] of at.sort((a, b) => b[0] - a[0])) {
+      // Before the end of the scope it was declared in: the first later line
+      // indented less, or the wrapper's closing "return nil".
+      const own = indent(lines[ln - 1]);
+      let k = ln;
+      while (
+        k < lines.length &&
+        lines[k] !== "\treturn nil" &&
+        (lines[k].trim() === "" || indent(lines[k]) >= own)
+      )
+        k++;
+      lines.splice(k, 0, `${"\t".repeat(own)}_ = ${name}`);
+    }
+    const text = lines.join("\n");
+    await writeFile(path.join(dir, "main.go"), text);
+  }
+  if (r.code !== 0) return r;
+  return run(path.join(dir, "example"), ["audio.wav"], { cwd: dir, env });
+}
+
+async function runOne(ex, workRoot, fixtures, idx) {
+  const dir = path.join(workRoot, ex.lang === "go" ? "go" : ".", `ex-${idx}`);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  const env = {
+    ...process.env,
+    REFERENCE_ID: process.env.REFERENCE_ID || DEFAULT_VOICE,
+  };
+  const frag = isFragment(ex);
+  const code = fillPlaceholders(ex);
+  await placeFixtures(fixtures, dir, code);
+  // An example that reads the audio path from its command line gets a sample.
+  const argv = ["audio.wav"];
+  switch (ex.lang) {
+    case "python": {
+      const pre = frag
+        ? await readFile(path.join(PRELUDE, "prelude.py"), "utf8")
+        : "";
+      await writeFile(path.join(dir, "example.py"), pre + code + "\n");
+      return run(
+        process.env.EXAMPLES_PYTHON || "python3",
+        ["example.py", ...argv],
+        { cwd: dir, env }
+      );
+    }
+    case "js":
+    case "ts": {
+      const pre = frag
+        ? await readFile(path.join(PRELUDE, "prelude.mjs"), "utf8")
+        : "";
+      const name = ex.lang === "ts" ? "example.mts" : "example.mjs";
+      await writeFile(path.join(dir, name), pre + code + "\n");
+      return run("node", [name, ...argv], { cwd: dir, env });
+    }
+    case "go":
+      return runGo(ex, code, dir, env);
+    case "bash": {
+      const pre = await readFile(path.join(PRELUDE, "prelude.sh"), "utf8");
+      await writeFile(path.join(dir, "example.sh"), pre + code + "\n");
+      return run("bash", ["example.sh"], { cwd: dir, env });
+    }
+  }
+}
+
+async function pool(items, n, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: n }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i], i);
+      }
+    })
+  );
+  return results;
+}
+
+// Voices the examples create (cloning examples) are deleted at the end of the
+// run, so a daily run does not fill the account with copies. Only voices that
+// did not exist when the run started, and were created after it, are touched.
+async function ownVoices() {
+  const res = await fetch(
+    "https://api.fish.audio/model?self=true&sort_by=created_at&page_size=100",
+    {
+      headers: { Authorization: `Bearer ${process.env.FISH_API_KEY}` },
+    }
+  );
+  if (!res.ok)
+    throw new Error(`could not list your voices: HTTP ${res.status}`);
+  return (await res.json()).items ?? [];
+}
+
+async function deleteNewVoices(before, startedAt) {
+  const known = new Set(before.map(v => v._id));
+  const created = (await ownVoices()).filter(
+    v => !known.has(v._id) && Date.parse(v.created_at) >= startedAt - 60_000
+  );
+  for (const v of created) {
+    const res = await fetch(`https://api.fish.audio/model/${v._id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${process.env.FISH_API_KEY}` },
+    });
+    console.log(
+      `${res.ok ? "Deleted" : `Could not delete (HTTP ${res.status})`} the voice "${v.title}" (${v._id}) that an example created.`
+    );
+  }
+}
+
+// The line a reader would look at first: the error, not the stack below it.
+function errorLine(out) {
+  const lines = out.trim().split("\n");
+  const hit = lines.find(l =>
+    /(^\w*(Error|Exception)\b|\bError:|error:|undefined:|not defined|declared and not used|^curl: |^panic:|^\S+\.go:\d+)/.test(
+      l.trim()
+    )
+  );
+  return (hit || lines.slice(-1)[0] || "no output").trim().slice(0, 300);
+}
+
+// ---------------------------------------------------------------------- main
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const list = argv.includes("--list");
+  const onlyIdx = argv.indexOf("--only");
+  const only = onlyIdx >= 0 ? argv[onlyIdx + 1] : null;
+  const targets = argv.filter(
+    (a, i) => !a.startsWith("--") && !(onlyIdx >= 0 && i === onlyIdx + 1)
+  );
+  if (!targets.length) {
+    console.error(
+      "usage: run-examples.mjs [--list] [--only <substring>] <file|dir> ..."
+    );
+    process.exit(2);
+  }
+
+  const files = await collectFiles(targets);
+  let examples = [];
+  for (const f of files)
+    examples.push(...extractExamples(f, await readFile(f, "utf8")));
+  if (only)
+    examples = examples.filter(e => `${e.file}:${e.line}`.includes(only));
+
+  const badMarkers = examples.filter(e => e.markerError);
+  const skipped = examples.filter(e => e.skip);
+  const toRun = examples.filter(e => !e.skip && !e.markerError);
+
+  if (list) {
+    for (const e of examples)
+      console.log(
+        `${e.file}:${e.line}\t${e.lang}\t${e.markerError ? "BAD MARKER" : e.skip ? `skip: ${e.skip}` : isFragment(e) ? "run (fragment)" : "run"}`
+      );
+    console.log(
+      `\n${examples.length} examples: ${toRun.length} run, ${skipped.length} skipped, ${badMarkers.length} bad markers`
+    );
+    return;
+  }
+
+  if (!process.env.FISH_API_KEY) {
+    console.error("FISH_API_KEY is not set.");
+    process.exit(2);
+  }
+
+  const workRoot =
+    process.env.EXAMPLES_WORKDIR || path.join(tmpdir(), "fish-examples");
+  const fixtures = path.join(workRoot, "_fixtures");
+  await makeFixtures(fixtures);
+
+  const started = Date.now();
+  const voicesBefore = await ownVoices();
+  const results = await pool(toRun, CONCURRENCY, async (ex, i) => {
+    let r = await runOne(ex, workRoot, fixtures, i);
+    let retried = false;
+    if (r.code !== 0) {
+      // One retry, so that a dropped connection or a passing 5xx does not
+      // turn the run red. An example that is really broken fails twice.
+      retried = true;
+      await new Promise(res => setTimeout(res, RETRY_DELAY_MS));
+      const first = r;
+      r = await runOne(ex, workRoot, fixtures, i);
+      if (r.code !== 0) r.firstOut = first.out;
+    }
+    const status =
+      r.code === 0 ? (retried ? "passed on retry" : "passed") : "failed";
+    console.log(
+      `${status === "failed" ? "FAIL" : status === "passed" ? "ok  " : "RETRY"} ${ex.file}:${ex.line} (${ex.lang}${isFragment(ex) ? ", fragment" : ""})`
+    );
+    return {
+      ex,
+      status,
+      out: r.out,
+      code: r.code,
+      error: r.code === 0 ? null : errorLine(r.out),
+    };
+  });
+
+  try {
+    await deleteNewVoices(voicesBefore, started);
+  } catch (e) {
+    console.log(
+      `::warning::Voices created by the examples were not cleaned up: ${e.message}`
+    );
+  }
+
+  const failed = results.filter(r => r.status === "failed");
+  const flaky = results.filter(r => r.status === "passed on retry");
+
+  for (const r of failed) {
+    const tail = r.out.trim().split("\n").slice(-25).join("\n");
+    console.log(
+      `\n::group::FAILED ${r.ex.file}:${r.ex.line} (exit ${r.code})\n${tail}\n::endgroup::`
+    );
+    const msg = errorLine(r.out).replace(/[\r\n%]/g, " ");
+    console.log(
+      `::error file=${r.ex.file},line=${r.ex.line}::This example fails when run as written: ${msg}`
+    );
+  }
+  for (const r of flaky)
+    console.log(
+      `::warning file=${r.ex.file},line=${r.ex.line}::This example failed once and passed on retry.`
+    );
+  for (const e of badMarkers)
+    console.log(`::error file=${e.file},line=${e.line}::${e.markerError}`);
+
+  const summary = [
+    `## Docs examples`,
+    ``,
+    `${results.length} run in ${Math.round((Date.now() - started) / 1000)} s: ${results.length - failed.length} passed (${flaky.length} on retry), ${failed.length} failed. ${skipped.length} skipped by marker, ${badMarkers.length} bad markers.`,
+    ``,
+    ...(failed.length
+      ? [
+          `### Failed`,
+          ``,
+          ...failed.map(
+            r => `- \`${r.ex.file}:${r.ex.line}\` (${r.ex.lang}): ${r.error}`
+          ),
+          ``,
+        ]
+      : []),
+    `### Skipped by marker`,
+    ``,
+    ...skipped.map(e => `- \`${e.file}:${e.line}\` (${e.lang}): ${e.skip}`),
+    ``,
+  ].join("\n");
+  console.log(`\n${summary}`);
+  if (process.env.GITHUB_STEP_SUMMARY)
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
+  if (process.env.EXAMPLES_REPORT)
+    await writeFile(
+      process.env.EXAMPLES_REPORT,
+      JSON.stringify(
+        results.map(r => ({
+          file: r.ex.file,
+          line: r.ex.line,
+          lang: r.ex.lang,
+          status: r.status,
+          error: r.error,
+          out: r.out.slice(-4000),
+        })),
+        null,
+        2
+      )
+    );
+
+  process.exit(failed.length || badMarkers.length ? 1 : 0);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
