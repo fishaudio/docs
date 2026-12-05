@@ -642,10 +642,155 @@ Every batch run for an agent is recorded in its history, whether started from th
 
 - **List and fetch batches.** [List Test Batches](/api-reference/endpoint/agent/list-test-batches) returns an agent's batches with their status counts, newest first, ordered by each batch's newest run. Each batch carries `trigger_source` (`console` or `api`), `created_at` (when its first run was created), `finished_at` (when its last run finished), and `cancelled_at`. Call [Get Test Batch](/api-reference/endpoint/agent/get-test-batch) to inspect a single batch and its runs.
 - **Name or rename a batch.** Every batch carries `name`, `null` when it has none. Call [Update Test Batch](/api-reference/endpoint/agent/update-test-batch) with `{"name": "..."}` to set or change it at any time, or `{"name": null}` to clear it. Names are 1 to 120 characters after trimming whitespace and need not be unique.
-- **List runs by status.** To see which runs in a batch did not pass, call [List Test Runs](/api-reference/endpoint/agent/list-test-runs) with `batch_id` and `status=failed`, `status=error`, or `status=cancelled`. `status` accepts one value per request, and `status=error` returns error runs only without cancelled runs. Call [Get Test Run](/api-reference/endpoint/agent/get-test-run) for an individual run's full transcript, verdicts, and tool calls.
+- **List runs by status.** To see which runs in a batch did not pass, call [List Test Runs](/api-reference/endpoint/agent/list-test-runs) with `batch_id` and `status=failed`, `status=error`, or `status=cancelled`. `status` accepts one value per request, and `status=error` returns error runs only without cancelled runs. Call [Get Test Run](/api-reference/endpoint/agent/get-test-run) for an individual run's full transcript, verdicts, and tool calls, as described under [Read a run's result](#read-a-runs-result).
 
 </Tab>
 </Tabs>
+
+## Read a run's result
+
+[Get Test Run](/api-reference/endpoint/agent/get-test-run) returns one run in full. `status` and `judge_reasoning` give the verdict and the judge's reason. Only Get Test Run returns the result fields below, the batch and list endpoints do not, so call it for the runs that did not pass.
+
+Each test type has its own result field, named after its `test_type`:
+
+| Test type   | `test_type`  | Result field        |
+| ----------- | ------------ | ------------------- |
+| Single Turn | `next_reply` | `next_reply_result` |
+| Tool        | `tool`       | `tool_result`       |
+| Simulation  | `simulation` | `simulation_result` |
+
+A run fills only the field for its own test type, and the other two are `null`. All three are `null` for a run that never executed: still queued, failed while preparing, or cancelled before it started. `agent_reply`, the reply a Single Turn or Tool test judged, is still returned as before.
+
+### Single Turn and Tool runs
+
+`next_reply_result` and `tool_result` have the same shape and show the one turn the test ran:
+
+- `transcript` lists what the agent said in that turn, including the line it speaks before or after a tool call. The conversation you wrote in the test is not repeated here, it is in `test_snapshot`.
+- `tool_calls` lists each tool the agent ran in that turn, with its `input`, `status`, `output`, and `error`, so you can see which arguments the agent actually passed.
+
+Both lists number their entries in `seq`, the order the turn happened in. Sort the entries of the two lists together by `seq` to replay it. A turn where the agent said nothing or called no tool has `[]` in that list.
+
+The entries have the same format as the ones in `simulation_result`, so one parser reads all three result fields. A Single Turn or Tool run records less than a Simulation run, so some fields are empty:
+
+| Entry          | Filled in                                                                                                                                         | Empty                                                                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `transcript[]` | `role` (always `agent`), `text`, `created_at`, `seq`, `turn_id`, `node_id`, and `tool_line`, which is `true` for a line spoken around a tool call | `answered_by_model` is `null`. In a Simulation entry `tool_line` is `null`                                       |
+| `tool_calls[]` | `tool_name`, `input`, `status`, `output`, `error`, `created_at`, `seq`                                                                            | `id`, `tool_source`, and `node_id` are empty strings. `mock_source` and `turn_id` are `null`, and so is `mocked` |
+
+A system tool's `tool_name` starts with an underscore, for example `_end_call`. `mocked` is `null` because a Single Turn or Tool run does not report mocks. It does not mean the call reached the real tool. In a Simulation entry `mocked` is still `true` or `false`.
+
+This Tool run failed. The test expected `book_slot` with `day` set to `friday`, and `tool_result.tool_calls[0].input` shows the agent passed `fri`:
+
+```json
+{
+  "run_id": "343b2773169a45d78281b2f02612d71b",
+  "test_type": "tool",
+  "status": "failed",
+  "judge_reasoning": "Expected tool call was not matched. Tools called: book_slot.",
+  "next_reply_result": null,
+  "tool_result": {
+    "transcript": [
+      {
+        "role": "agent",
+        "text": "Let me book that for you.",
+        "turn_id": 3,
+        "node_id": "main",
+        "created_at": "2026-12-03T07:35:01.120Z",
+        "seq": 1,
+        "answered_by_model": null,
+        "tool_line": true
+      },
+      {
+        "role": "agent",
+        "text": "Done, you're booked for Friday at 3.",
+        "turn_id": 3,
+        "node_id": "main",
+        "created_at": "2026-12-03T07:35:02.480Z",
+        "seq": 3,
+        "answered_by_model": null,
+        "tool_line": false
+      }
+    ],
+    "tool_calls": [
+      {
+        "id": "",
+        "tool_name": "book_slot",
+        "tool_source": "",
+        "input": { "day": "fri", "time": "15:00" },
+        "status": "completed",
+        "output": "{\"ok\":true}",
+        "error": null,
+        "mocked": null,
+        "mock_source": null,
+        "node_id": "",
+        "turn_id": null,
+        "created_at": "2026-12-03T07:35:01.300Z",
+        "seq": 2
+      }
+    ]
+  },
+  "simulation_result": null,
+  "test_snapshot": {
+    "test_id": "9f3c1d6a8b2e4f70a1c5d3e8b7f60214",
+    "workspace_id": "<workspace-id>",
+    "name": "Books Friday 3pm",
+    "test_type": "tool",
+    "folder_id": null,
+    "created_at": "2026-12-01T09:12:40.000Z",
+    "updated_at": "2026-12-02T14:03:11.000Z",
+    "conversation": [
+      {
+        "role": "user",
+        "text": "Hi, this is {{customer_name}}. I need an appointment."
+      },
+      { "role": "agent", "text": "Sure, which day works for you?" },
+      { "role": "user", "text": "Friday at 3 please." }
+    ],
+    "expectation": "",
+    "success_examples": [],
+    "failure_examples": [],
+    "referenced_tool": {
+      "id": "<tool-id>",
+      "name": "book_slot",
+      "type": "webhook",
+      "description": ""
+    },
+    "tool_parameters": [{ "name": "day", "value": "friday", "type": "string" }],
+    "verify_absence": false,
+    "simulation": null,
+    "channel": null,
+    "dynamic_variables": { "customer_name": "Ana" },
+    "judge": null
+  },
+  "models": null
+}
+```
+
+The example leaves out the other run fields, such as `usage` and `judge`.
+
+### The test as it ran
+
+`test_snapshot` is the test as it was when the run started, in the same format [Get Test](/api-reference/endpoint/agent/get-test) returns without `agent_ids`, because the agents a test is attached to are not part of what a run ran. Dynamic variables stay as you wrote them, so `{{customer_name}}` is still a placeholder in the example above.
+
+Use it when a test passed yesterday and fails today: edit the test in between and the two runs' `test_snapshot` values differ, while `test_id` stays the same. The snapshot stays readable after the test is deleted. Runs from before this field existed have `test_snapshot` as `null`. To tell whether the agent's draft changed, compare `config_hash`.
+
+### Models
+
+`models` names the models a Simulation run played with, as the ids you pick them by:
+
+```json
+{
+  "models": {
+    "agent": "openai/gpt-6.1-terra-fast",
+    "simulated_user": "anthropic/claude-sonnet-5.5"
+  }
+}
+```
+
+- `agent` is the model the agent's draft was configured with when the run started. An agent on a custom LLM shows the model name of your endpoint. It is `null` on an older run recorded before the configured model was kept.
+- `simulated_user` is the model that played the user.
+
+`models` is `null` on a Single Turn or Tool run. The judge is in `judge`, and the agent's model is the one in its configuration.
 
 ## Tests run against the draft
 
