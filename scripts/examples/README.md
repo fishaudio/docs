@@ -49,7 +49,7 @@ example that a change in the API or an SDK breaks turns CI red that day.
 
 - The example exits 0 within 150 seconds.
 - The Fish Audio API answered none of its requests with an error (4xx or
-  5xx; a 429 is rate limiting, which the SDKs retry). This catches an example that catches an API error and prints it, or
+  5xx, 429 included). This catches an example that catches an API error and prints it, or
   reads an error body as data. A block written to show an API error being
   handled says so with `example: expects-api-error` above its fence; it
   still has to exit 0. This is watched for JavaScript and TypeScript
@@ -142,15 +142,19 @@ The examples run with the `FISH_API_KEY` secret. GitHub gives it to scheduled
 runs and to pull requests from branches of this repository, whose authors can
 already change workflows; a pull request from a fork gets no secret, and its
 examples run daily after it is merged. An example's process gets the key and
-what its toolchain needs, not the rest of the runner's environment.
+what its toolchain needs, not the rest of the runner's environment, and the
+key is cut out of everything the runner prints. If the key should not be
+usable by every pull request from this repository before review, give the
+workflow a key of a separate test account.
 
 ## Known limits
 
 - A complete example that loses an import of a name the prelude provides
   (`FishAudio`, `client`, `os`, `asyncio`, `readFile`) reads as a fragment
   and gets the name from the prelude, so it still passes.
-- An SDK call that fails with 5xx and succeeds on the SDK's own retry is
-  still logged; the example is run again and reported as passing on retry.
+- An SDK call that fails with 5xx or 429 and succeeds on the SDK's own retry
+  is still logged; the example is run again and reported as passing on retry.
+- A shell example that handles a failed `curl` itself and exits 0 passes.
 - A function an example only defines, and never calls, is not exercised.
 - A run cancelled while an example is creating a voice waits 5 seconds for
   the create to finish before it cleans up; a voice whose create finishes

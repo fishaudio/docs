@@ -81,7 +81,7 @@ export function extractExamples(file, text) {
     // language. It closes at a line of the same character, at least as long.
     // It may sit in a list item ("1. ```python") or a block quote ("> ```").
     const open =
-      /^((?:\s*(?:>|[-*+]|\d{1,9}[.)])(?=\s))*\s*)(`{3,}|~{3,})\s*([\w+-]+)?(.*)$/.exec(
+      /^((?:\s*(?:>|(?:[-*+]|\d{1,9}[.)])(?=\s)))*\s*)(`{3,}|~{3,})\s*([\w+-]+)?(.*)$/.exec(
         lines[i]
       );
     if (!open) continue;
@@ -169,7 +169,7 @@ function defines(code, name, lang) {
   const forms =
     lang === "python"
       ? [
-          `^\\s*(def|class)\\s+${n}\\b`,
+          `^\\s*(async\\s+def|def|class)\\s+${n}\\b`,
           `^\\s*${n}\\s*(,[^=\\n]*)?=(?!=)`,
           `^\\s*[\\w, ]*\\b${n}\\s*=(?!=)`,
           `\\bimport\\s+([\\w.]+\\s+as\\s+)?${n}\\b`,
@@ -275,6 +275,9 @@ async function collectFiles(args) {
 // ------------------------------------------------------------------- running
 
 const children = new Set();
+// Set when the run is cancelled: no new example or retry starts, and the
+// runner's own requests are tried once, so cleanup fits in GitHub's grace time.
+let stopping = false;
 
 // The key never reaches the log: it is cut out of everything an example
 // prints (GitHub also masks secrets, but does not promise to).
@@ -322,7 +325,7 @@ function run(cmd, args, opts = {}) {
 // three times, so a passing network error or 5xx does not stop the run.
 async function apiFetch(url, init = {}) {
   let last;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < (stopping ? 1 : 3); attempt++) {
     if (attempt) await new Promise(r => setTimeout(r, 5_000 * attempt));
     try {
       const res = await fetch(url, {
@@ -642,7 +645,7 @@ async function pool(items, n, fn) {
   let next = 0;
   await Promise.all(
     Array.from({ length: n }, async () => {
-      while (next < items.length) {
+      while (next < items.length && !stopping) {
         const i = next++;
         results[i] = await fn(items[i], i);
       }
@@ -660,6 +663,8 @@ async function pool(items, n, fn) {
 // clean up leaves tagged voices; the next run deletes those after two hours.
 const TAG_PREFIX = "[examples ";
 const RUN_TAG = `${TAG_PREFIX}${randomUUID().slice(0, 8)}]`;
+// Only a title that ends in exactly such a tag is the runner's.
+const TAG_RE = /\[examples [0-9a-f]{8}\]$/;
 const STALE_MS = 2 * 60 * 60 * 1000;
 const CREATES_VOICE =
   /\bvoices\.(ivc\.)?create\s*\(|\.Voices\.Create\s*\(|\/model\b[\s\S]*(--form|-F)\s|(--form|-F)\s[\s\S]*\/model\b|POST[\s\S]{0,80}\/model["'\s]/;
@@ -688,13 +693,14 @@ async function taggedVoices() {
     if (!res.ok)
       throw new Error(`could not list your voices: HTTP ${res.status}`);
     const items = (await res.json()).items ?? [];
-    voices.push(...items.filter(v => v.title?.includes(TAG_PREFIX)));
+    voices.push(...items.filter(v => TAG_RE.test(v.title ?? "")));
     if (items.length < 100) break;
   }
   return voices;
 }
 
 async function deleteVoice(v) {
+  if ([DEFAULT_VOICE, process.env.REFERENCE_ID].includes(v._id)) return false;
   try {
     const res = await apiFetch(`https://api.fish.audio/model/${v._id}`, {
       method: "DELETE",
@@ -710,7 +716,7 @@ async function deleteVoice(v) {
 async function deleteTaggedVoices() {
   const left = [];
   for (const v of await taggedVoices()) {
-    const mine = v.title.includes(RUN_TAG);
+    const mine = v.title.endsWith(RUN_TAG);
     const stale = Date.now() - Date.parse(v.created_at) > STALE_MS;
     if (!mine && !stale) continue; // another run, still going
     const ok = await deleteVoice(v);
@@ -718,6 +724,10 @@ async function deleteTaggedVoices() {
       `${ok ? "Deleted" : "Could not delete"} the voice "${v.title}" (${v._id}) that ${mine ? "an example" : "an earlier run"} created.`
     );
     if (!ok && mine) left.push(v);
+    if (!ok && !mine)
+      console.log(
+        `::warning::A voice an earlier run left could not be deleted: "${escData(v.title)}" (${v._id}).`
+      );
   }
   return left;
 }
@@ -731,7 +741,7 @@ async function untaggedNewVoices(startedAt) {
   );
   if (!res.ok) return [];
   return ((await res.json()).items ?? []).filter(
-    v => !v.title?.includes(TAG_PREFIX) && Date.parse(v.created_at) >= startedAt
+    v => !TAG_RE.test(v.title ?? "") && Date.parse(v.created_at) >= startedAt
   );
 }
 
@@ -754,6 +764,11 @@ function errorLine(out) {
 // ---------------------------------------------------------------------- main
 
 async function main() {
+  // Nothing the runner prints carries the key.
+  for (const k of ["log", "error", "warn"]) {
+    const orig = console[k].bind(console);
+    console[k] = (...a) => orig(...a.map(x => redact(String(x))));
+  }
   const argv = process.argv.slice(2);
   const list = argv.includes("--list");
   const onlyIdx = argv.indexOf("--only");
@@ -772,17 +787,20 @@ async function main() {
   }
 
   const files = await collectFiles(targets);
-  // A page directory with no example at all means the extractor broke.
-  for (const t of targets)
-    if ((await stat(t)).isDirectory()) {
-      let n = 0;
-      for (const f of files.filter(f => f.startsWith(t)))
-        n += extractExamples(f, await readFile(f, "utf8")).length;
-      if (!n) {
-        console.error(`No example found under ${t}.`);
-        process.exit(1);
-      }
+  // A page directory with no example at all, or (with --require-examples) a
+  // file without one, means the extractor broke or the page lost them.
+  const requireAll = argv.includes("--require-examples");
+  for (const t of targets) {
+    const dir = (await stat(t)).isDirectory();
+    if (!dir && !requireAll) continue;
+    let n = 0;
+    for (const f of files.filter(f => (dir ? f.startsWith(t) : f === t)))
+      n += extractExamples(f, await readFile(f, "utf8")).length;
+    if (!n) {
+      console.error(`::error::No example found in ${escData(t)}.`);
+      process.exit(1);
     }
+  }
   let examples = [];
   for (const f of files)
     examples.push(...extractExamples(f, await readFile(f, "utf8")));
@@ -824,19 +842,25 @@ async function main() {
         );
       for (const v of left)
         console.log(
-          `::error::The voice "${v.title}" (${v._id}) that an example created could not be deleted; delete it by hand.`
+          `::error::The voice "${escData(v.title)}" (${v._id}) that an example created could not be deleted; delete it by hand.`
         );
       return left.length === 0;
     } catch (e) {
       console.log(
-        `::error::Voices created by the examples were not cleaned up: ${e.message}`
+        `::error::Voices created by the examples were not cleaned up: ${escData(e.message)}`
       );
       return false;
     }
   };
-  // A cancelled run (a newer push, or by hand) still deletes its voices.
+  // One cleanup, whichever path gets there first.
+  let cleanup = null;
+  const cleanUpOnce = () => (cleanup ??= cleanUp());
+  // A cancelled run (a newer push, or by hand) still deletes its voices. The
+  // first signal owns the cleanup; GitHub's later SIGTERM finds it running.
   for (const sig of ["SIGINT", "SIGTERM"])
-    process.once(sig, async () => {
+    process.on(sig, async () => {
+      if (stopping) return;
+      stopping = true;
       for (const pid of children)
         try {
           process.kill(-pid, "SIGKILL");
@@ -845,13 +869,16 @@ async function main() {
       // A create that was in flight may still finish on the server: wait
       // for it, within the 7.5 s GitHub gives before it terminates the job.
       await new Promise(r => setTimeout(r, 5_000));
-      await cleanUp();
+      await cleanUpOnce();
       process.exit(130);
     });
   // An error in the runner itself (not in an example) fails that example,
   // and the voices are cleaned up whatever happens.
   const attempt = (ex, i) =>
-    runOne(ex, workRoot, fixtures, i).catch(e => ({
+    (stopping
+      ? Promise.resolve({ code: "stopped", out: "Stopped before it ran." })
+      : runOne(ex, workRoot, fixtures, i)
+    ).catch(e => ({
       code: "runner-error",
       out: `Error: the runner could not run this example: ${e.stack ?? e}`,
     }));
@@ -861,7 +888,7 @@ async function main() {
     results = await pool(toRun, CONCURRENCY, async (ex, i) => {
       let r = await attempt(ex, i);
       let retried = false;
-      if (r.code !== 0) {
+      if (r.code !== 0 && !stopping) {
         // One retry, so that a dropped connection or a passing 5xx does not
         // turn the run red. An example that is really broken fails twice.
         retried = true;
@@ -884,7 +911,10 @@ async function main() {
       };
     });
   } finally {
-    cleaned = await cleanUp();
+    // On a signal, the handler cleans up (after waiting for creates in
+    // flight) and exits.
+    if (stopping) await new Promise(() => {});
+    cleaned = await cleanUpOnce();
   }
 
   const failed = results.filter(r => r.status === "failed");
@@ -932,7 +962,7 @@ async function main() {
   ].join("\n");
   console.log(`\n${summary}`);
   if (process.env.GITHUB_STEP_SUMMARY)
-    await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, redact(summary));
   if (process.env.EXAMPLES_REPORT)
     await writeFile(
       process.env.EXAMPLES_REPORT,
