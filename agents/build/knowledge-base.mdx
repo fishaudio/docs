@@ -5,26 +5,31 @@ description: "Ground your agent in your own documents: add a source once, attach
 icon: "book"
 ---
 
-The knowledge base is a workspace-wide document library. Add a source once (an uploaded Markdown or plain-text file) and attach it to any number of agents. In conversation, the agent draws on attached sources to answer questions its [instructions](/agents/build/configuration) alone can't cover: product details, policies, FAQs, procedures.
+The knowledge base is a workspace-wide document library. Add a source once (a PDF, a Word document, a Markdown or plain-text file, or pasted text) and attach it to any number of agents. In conversation, the agent draws on attached sources to answer questions its [instructions](/agents/build/configuration) alone can't cover: product details, policies, FAQs, procedures.
 
 ## Add sources
 
 Sources come in two scopes:
 
-- **Workspace sources** live in the shared library. Add them from the workspace-level **Knowledge base** page with **Add file**: choose a `.md` or `.txt` file (UTF-8 text, up to 1 MB) and give the source a name and an optional description. Workspace sources can be attached to any number of agents.
-- **Agent-private sources** belong to a single agent. On your agent's **Knowledge base** tab, **New private file** creates a source that is attached to that agent immediately. It doesn't appear in the shared library, can't be attached to other agents, and is not listed by the [knowledge-sources API](#manage-sources-over-the-api).
+- **Workspace sources** live in the shared library. Add them from the workspace-level **Knowledge base** page with **Add source**: choose a PDF, Word (`.docx`), `.md` or `.txt` file, or paste the text directly, then give the source a name and an optional description. Workspace sources can be attached to any number of agents.
+- **Agent-private sources** belong to a single agent. On your agent's **Knowledge base** tab, **New private source** creates a source that is attached to that agent immediately. It doesn't appear in the shared library, can't be attached to other agents, and is not listed by the [knowledge-sources API](#manage-sources-over-the-api).
 
 To attach a shared source to an agent, open the agent's **Knowledge base** tab and click **Import from global knowledge base**.
 
-Every source is plain text and stays editable after upload: open a source to view its content and edit the text in place.
+Every source is stored as text. A PDF or Word file is read once at upload, and the text it holds is what the agent uses. Table rows stay on one line, and Word headings are kept.
+
+Open a source to view its text:
+
+- A source added as a text file or pasted text can be edited in place.
+- A source added as a PDF or Word file is read-only. Replace the file to change it.
 
 <Note>
-PDF, Office, and scanned documents are not supported. Convert them to Markdown or plain text first.
+A PDF needs a text layer. Run a scanned PDF through OCR before uploading it. Save an older `.doc` file as `.docx`. Text in a Word header or footer is not read, so put details like a phone number in the body.
 </Note>
 
 ### Upload validation
 
-Files are validated, parsed, and indexed as part of the upload itself. When the upload succeeds, the source is immediately available to attached agents. If the file is empty, over 1 MB, or not UTF-8 text, the upload is rejected with an error and nothing is created.
+Files are validated, parsed, and indexed as part of the upload itself. When the upload succeeds, the source is immediately available to attached agents. The upload is rejected with an error, and nothing is created, when the file is empty, over its [size limit](#limits), or has no text to read. A text file must be UTF-8. The error says which it was.
 
 ### Folders
 
@@ -67,8 +72,9 @@ When you [publish](/agents/deploy/versions-publishing) an agent, the published v
 
 | Limit | Value |
 |---|---|
-| File upload formats | `.md`, `.txt` |
-| File size | 1 MB per file |
+| File upload formats | `.pdf`, `.docx`, `.md`, `.txt` |
+| File size | 20 MB per PDF or Word file, 1 MB per text file |
+| Text per source | 1 MB, counted on the text read from a PDF or Word file |
 | Sources per agent | 100 |
 | Inline threshold | 8 KB total attached content |
 
@@ -81,7 +87,7 @@ Knowledge sources are exposed at `/v1/agent/knowledge-sources`. Only workspace s
 | Endpoint | Description |
 |---|---|
 | `GET /v1/agent/knowledge-sources` | List sources in your workspace |
-| `POST /v1/agent/knowledge-sources` | Create a source: multipart upload with the `.md`/`.txt` file in the `source` field |
+| `POST /v1/agent/knowledge-sources` | Create a source: multipart upload with the file in the `source` field |
 | `GET /v1/agent/knowledge-sources/{source_id}` | Retrieve a source |
 | `PATCH /v1/agent/knowledge-sources/{source_id}` | Rename a source or replace its content. Multipart like create; omitted fields keep their values, and a new `source` file bumps `revision_number` |
 | `DELETE /v1/agent/knowledge-sources/{source_id}` | Delete a source |
@@ -95,6 +101,13 @@ curl --request POST https://api.fish.audio/v1/agent/knowledge-sources \
   --form "description=Answers for the support agent"
 ```
 
+```bash Create a source from a PDF
+curl --request POST https://api.fish.audio/v1/agent/knowledge-sources \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --form "source=@price-list.pdf" \
+  --form "name=Price list"
+```
+
 ```bash Replace content
 curl --request PATCH https://api.fish.audio/v1/agent/knowledge-sources/{source_id} \
   --header "Authorization: Bearer $FISH_API_KEY" \
@@ -106,7 +119,7 @@ curl https://api.fish.audio/v1/agent/knowledge-sources/{source_id}/agents \
   --header "Authorization: Bearer $FISH_API_KEY"
 ```
 
-Only the `source` file part is required on create: `name` falls back to the uploaded file's name.
+Only the `source` file part is required on create: `name` falls back to the uploaded file's name. For a PDF or Word file, `content` in the response is the text read from it and `size_bytes` is the size of that text.
 
 ### Organize sources in folders
 
