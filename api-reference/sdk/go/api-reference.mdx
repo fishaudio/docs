@@ -49,6 +49,15 @@ func Bool(v bool) *bool
 
 Bool returns a pointer to v. Optional boolean settings are pointers so that "not set" \(nil, the server default applies\) differs from false.
 
+<a name="Strings"></a>
+## func Strings
+
+```go
+func Strings(v ...string) *[]string
+```
+
+Strings returns a pointer to a slice of the given strings, for optional list settings such as ASRRealtimeParams.LanguageHints. Such a setting is a pointer so that the parameter struct stays comparable with ==.
+
 <a name="APIError"></a>
 ## type APIError
 
@@ -399,9 +408,13 @@ const (
     ASRModelTranscribe1Pro ASRModel = "transcribe-1-pro"
     // ASRModelTranscribe2Pro is the recommended model for file transcription.
     ASRModelTranscribe2Pro ASRModel = "transcribe-2-pro"
-    // ASRModelTranscribeStream1 is the realtime model (Preview), used by
-    // ASRService.StreamWebSocket.
+    // ASRModelTranscribeStream1 is the earlier realtime model. It is what
+    // the API serves when the model name is not one it knows.
     ASRModelTranscribeStream1 ASRModel = "transcribe-stream-1"
+    // ASRModelTranscribeStream2 is the recommended realtime model, and the
+    // default of ASRService.StreamWebSocket. It also takes ASRResults.TextFormat,
+    // ASRResults.PrimarySpeaker and ASRRealtimeParams.LanguageHints.
+    ASRModelTranscribeStream2 ASRModel = "transcribe-stream-2"
 )
 ```
 
@@ -512,12 +525,17 @@ func (e *ASRRealtimeError) IsFishAudioError()
 <a name="ASRRealtimeParams"></a>
 ## type ASRRealtimeParams
 
-ASRRealtimeParams contains parameters for a realtime speech\-to\-text session. The zero value is a valid session: 16 kHz audio, auto turn detection, and the server's defaults for everything else.
+ASRRealtimeParams contains parameters for a realtime speech\-to\-text session. The zero value is a valid session: transcribe\-stream\-2, 16 kHz audio, auto turn detection, and the server's defaults for everything else.
 
 ```go
 type ASRRealtimeParams struct {
-    // Model is the realtime model, sent as the "model" header.
-    // Default: ASRModelTranscribeStream1.
+    // Model is the realtime model, sent as the "model" header:
+    // ASRModelTranscribeStream2 (recommended) or ASRModelTranscribeStream1.
+    // Default: ASRModelTranscribeStream2. The API serves any name it does
+    // not know with transcribe-stream-1, without an error:
+    // ASRSessionStartedEvent.Config["model"] is the model serving the
+    // session, and the SDK logs a warning with log/slog when it is not the
+    // model asked for.
     Model ASRModel
     // SampleRate is the sample rate of your audio in Hz: 8000, 12000, 16000,
     // 22050, 24000, 32000, 44100 or 48000. The server converts it, so do not
@@ -532,6 +550,13 @@ type ASRRealtimeParams struct {
     Context *ASRContext
     // ClientReferenceID is your own ID for the session, up to 256 characters.
     ClientReferenceID string
+    // LanguageHints is for transcribe-stream-2 only. It names the language
+    // you expect, as a code such as "en", so accented speech is transcribed
+    // in the right language. The API takes one code at present: more than
+    // one, or a code it does not support, is an invalid_config error. Set it
+    // with Strings("en"). nil or an empty list is not sent.
+    // transcribe-stream-1 ignores the field without an error.
+    LanguageHints *[]string
 }
 ```
 
@@ -722,6 +747,21 @@ type ASRResults struct {
     VADEvents *bool `msgpack:"vad_events,omitempty"`
     // EOTEvents sends ASREOTProbEvent messages. Default: false.
     EOTEvents *bool `msgpack:"eot_events,omitempty"`
+    // TextFormat is for transcribe-stream-2 only. It chooses how numbers,
+    // amounts and times are written: ASRTextFormatWritten ("$25 at 3:30 PM",
+    // the default) or ASRTextFormatSpoken ("twenty-five dollars at three
+    // thirty PM"). Set it when the session starts: the API defines it for
+    // the whole session. transcribe-stream-1 refuses the field with an
+    // invalid_config error, so leave it empty there.
+    TextFormat ASRTextFormat `msgpack:"text_format,omitempty"`
+    // PrimarySpeaker is for transcribe-stream-2 only. Bool(true) transcribes
+    // the person speaking to your agent and leaves out other voices in the
+    // background. Default: false. It can be changed with Configure.
+    // transcribe-stream-1 refuses the field, also when it is Bool(false), so
+    // leave it nil there: at the start that is an invalid_config error, and
+    // a Configure that carries it changes nothing (ASRConfiguredEvent.OK is
+    // false, with the reason in Message).
+    PrimarySpeaker *bool `msgpack:"primary_speaker,omitempty"`
 }
 ```
 
@@ -949,7 +989,7 @@ func (*ASRSpeechStartEvent) EventType() string
 <a name="ASRTextFormat"></a>
 ## type ASRTextFormat
 
-ASRTextFormat chooses how transcribe\-2\-pro writes numbers, dates, times and amounts.
+ASRTextFormat chooses how transcribe\-2\-pro \(file transcription\) and transcribe\-stream\-2 \(realtime\) write numbers, dates, times and amounts.
 
 ```go
 type ASRTextFormat string
