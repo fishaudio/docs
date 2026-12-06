@@ -260,7 +260,7 @@ The webhook's `analysis` also carries fields that the session detail does not. N
 
 `call_sid` is the carrier's id of the call. Today that is Twilio's CallSid on an inbound call through a Twilio number. It is the same value the [inbound call webhook](#inbound-call-webhook) request carries, so you can join that request to the session. It is an empty string on web sessions, outbound calls, and calls through your own SIP trunk.
 
-`end_user_id` and `metadata` are echoed exactly as you set them when creating the session. Use them to correlate the event with records in your own system. `branch_id` is deprecated. It is an internal configuration-lineage identifier and is safe to ignore, and it is still sent. What lands in `summary`, `data`, and `criteria_results` is defined by your [analysis configuration](/agents/monitor/post-call-analysis).
+`end_user_id` and `metadata` are echoed exactly as you set them when creating the session, or in the [inbound call webhook](#inbound-call-webhook) response. Use them to correlate the event with records in your own system. `branch_id` is deprecated. It is an internal configuration-lineage identifier and is safe to ignore, and it is still sent. What lands in `summary`, `data`, and `criteria_results` is defined by your [analysis configuration](/agents/monitor/post-call-analysis).
 
 The example shows a `completed` analysis. `analysis.status` can also be `skipped` (nothing to analyze: the caller never spoke, or analysis is disabled) or `error` (the run failed, with the cause in `analysis.error`); both arrive with `summary: null` and empty `data` / `criteria_results`. Check the status before reading results.
 
@@ -405,7 +405,7 @@ Parse payloads without rejecting unknown fields. A receiver that validates again
 
 ## Inbound call webhook
 
-`webhooks.conversation_init` is a single endpoint called while an [inbound phone call](/agents/telephony/inbound-calls) is being set up, before the agent answers. It receives the caller's number and returns `dynamic_variables` that fill the `{{placeholders}}` in the agent's published prompt and first message, so the agent can greet a known customer by name or pick up an open order. In the console it is the **Inbound call webhook** on the agent's Webhooks page.
+`webhooks.conversation_init` is a single endpoint called while an [inbound phone call](/agents/telephony/inbound-calls) is being set up, before the agent answers. It receives the caller's number and returns `dynamic_variables` that fill the `{{placeholders}}` in the agent's published prompt and first message, so the agent can greet a known customer by name or pick up an open order. The response can also replace parts of the configuration for this call and attach your own identifiers to the session, see [Response](#response). In the console it is the **Inbound call webhook** on the agent's Webhooks page.
 
 Only inbound phone calls use it. Web sessions and outbound calls carry their [dynamic variables](/agents/build/dynamic-variables) on the request that creates them, and [preview calls](/agents/test/preview-calls) never call it.
 
@@ -428,7 +428,7 @@ curl --request PATCH https://api.fish.audio/v1/agent/agents/YOUR_AGENT_ID/config
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `url`             | Required. Same rules as a `post_call` URL: up to 4000 characters, public address only                                                                                              |
 | `secret`          | Optional signing key, up to 256 characters. Write-only: reads return `has_secret`. When set, requests carry the same [signature header](#verify-the-signature) as post-call events |
-| `timeout_seconds` | How long the platform waits for your response before connecting the call without variables. `1` to `8`, default `5`                                                                |
+| `timeout_seconds` | How long the platform waits for your response before connecting the call without it. `1` to `8`, default `5`                                                                       |
 
 Send `"conversation_init": null` to remove the endpoint. Like the rest of the configuration, the change applies to phone calls after the next [publish](/agents/deploy/versions-publishing).
 
@@ -463,7 +463,15 @@ For calls through a Twilio number, `call_sid` works too: `GET /v1/agent/sessions
 
 ### Response
 
-Respond with a `2xx` status and a JSON object whose `dynamic_variables` follow the same rules as on session creation: names match `[A-Za-z][A-Za-z0-9_]*`, values are strings (up to 100,000 characters), numbers, or booleans, and at most 500 entries totaling 1 MiB are read.
+Respond with a `2xx` status and a JSON object. Every field is optional.
+
+| Field               | Description                                                                                                                                                                                                                        |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dynamic_variables` | Values for the `{{placeholders}}`. Same rules as on session creation: names match `[A-Za-z][A-Za-z0-9_]*`, values are strings (up to 100,000 characters), numbers, or booleans. At most 500 entries totaling 1 MiB are read.      |
+| `overrides`         | Replaces parts of the published configuration for this call. Same fields as [`overrides`](/agents/deploy/authenticated-sessions#overrides) on session creation, subject to the agent's override allowlist.                         |
+| `end_user_id`       | Your identifier for the caller, up to 256 characters. Stored on the session, where you can [filter by it](/agents/monitor/conversation-history).                                                                                   |
+| `metadata`          | Your own key-value object, up to 16 KB as JSON. Stored on the session and returned verbatim on session queries and post-call webhooks.                                                                                             |
+| `llm_extra_body`    | JSON object, up to 16 KB. Forwarded to your [custom LLM](/agents/build/custom-llm) endpoint on every request as `fishaudio_extra_body`.                                                                                            |
 
 ```json Response
 {
@@ -471,11 +479,28 @@ Respond with a `2xx` status and a JSON object whose `dynamic_variables` follow t
     "customer_name": "Ada",
     "plan": "Pro",
     "open_orders": 2
-  }
+  },
+  "overrides": {
+    "first_message": "Welcome back, {{customer_name}}.",
+    "language": "en"
+  },
+  "end_user_id": "customer-42",
+  "metadata": { "crm_id": "42" },
+  "llm_extra_body": { "chat_id": "chat-9" }
 }
 ```
 
-An entry that breaks a rule is dropped on its own; the call still connects with the rest. Other fields in the response are ignored, so the contract can grow without breaking deployed endpoints. A placeholder that receives no value takes the agent's configured [default value](/agents/build/dynamic-variables#default-values), and follows the agent's **If a variable has no value** setting (`on_missing` in the API) when there is none.
+The fields have the same names and shapes as on [`POST /v1/agent/sessions`](/agents/deploy/authenticated-sessions#request-fields) and on [outbound calls](/agents/telephony/outbound-calls#request-fields). `{{placeholders}}` in an overridden prompt or first message render from the `dynamic_variables` of the same response.
+
+A field or variable that breaks a rule is dropped on its own. The call still connects with the rest. This covers:
+
+- An override that is not on the agent's allowlist
+- A field that `overrides` does not have on session creation
+- A value of the wrong type, or over its limit
+
+Session creation rejects the same input with `400` or `422`. Other top-level fields in the response are ignored, so the contract can grow without breaking deployed endpoints.
+
+A placeholder that receives no value takes the agent's configured [default value](/agents/build/dynamic-variables#default-values), and follows the agent's **If a variable has no value** setting (`on_missing` in the API) when there is none.
 
 <Note>
   A variable in a [transfer destination's phone
@@ -491,11 +516,12 @@ with {{open_orders}} open orders. Greet them by name.
 
 ### Failure behavior
 
-The endpoint can personalize a call but never block one. The caller is waiting while the request runs, so keep the handler fast and the timeout short. Whenever the call connects without your variables, every placeholder falls back to its configured [default value](/agents/build/dynamic-variables#default-values), so give each one a default that reads well on its own.
+The endpoint can personalize a call but never block one. The caller is waiting while the request runs, so keep the handler fast and the timeout short. Whenever the call connects without your response, the agent runs on its published configuration. Every placeholder falls back to its configured [default value](/agents/build/dynamic-variables#default-values), so give each one a default that reads well on its own.
 
 | Outcome                                | Effect                                                                           |
 | -------------------------------------- | -------------------------------------------------------------------------------- |
 | Response within the timeout            | Variables are rendered into the prompt, first message, and webhook tool requests |
+| A response field that breaks a rule    | That field is dropped, the rest of the response applies                          |
 | Timeout                                | The call connects on the defaults; the request is not retried                    |
 | Connection error or non-`2xx` response | One immediate retry, then the call connects on the defaults                      |
 | Body is not a JSON object              | The call connects on the defaults                                                |
