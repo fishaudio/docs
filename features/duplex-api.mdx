@@ -26,7 +26,7 @@ The API is a voice protocol. Browser, WebRTC, or telephony connections to your a
 
 Open one server-to-server connection per call to `wss://api.fish.audio/v1/duplex/converse`. Keep your API key on the backend.
 
-Authenticate the WebSocket upgrade with `Authorization: Bearer YOUR_FISH_API_KEY`. This header belongs to the connection request, not to a `session.start` frame.
+Authenticate the WebSocket upgrade with `Authorization: Bearer YOUR_FISH_API_KEY`. This header belongs to the connection request, not to a `session.start` frame. Scoped API keys require the `realtime:write` scope; Classic API keys include it automatically (see [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes)).
 
 ```mermaid
 flowchart LR
@@ -235,7 +235,7 @@ Choose a [voice](#choose-a-voice) in the same language, and instruct your LLM to
 
 ## Connection errors and recovery
 
-Handle an HTTP refusal during the WebSocket upgrade separately from a close after the connection opens. For a capacity-related `429`, honor `Retry-After` when supplied and retry with backoff and jitter.
+Handle an HTTP refusal during the WebSocket upgrade separately from a close after the connection opens: `401` indicates a missing or invalid API key, `402` indicates insufficient API credit or a key spend limit reached, `403` indicates a scoped API key missing the `realtime:write` scope, and `429` indicates a concurrency limit or server capacity refusal (honor `Retry-After` when supplied and retry with backoff and jitter).
 
 | WebSocket close code | Meaning and next step                                                                                                        |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -243,6 +243,7 @@ Handle an HTTP refusal during the WebSocket upgrade separately from a close afte
 | `1002` / `4400`      | Protocol or message error. Check binary MessagePack framing, fields, types, and the initial `session.start` before retrying. |
 | `1009`               | Message too large. Reduce frame sizes and respect the session limits.                                                        |
 | `1012`               | Server restarting. Release the old connection and reconnect with backoff.                                                    |
+| `4002`               | API key spend limit reached mid-session (`api_key_spend_limit_exceeded`). Raise or reset the key's spend limit before reconnecting. |
 | `4408`               | Startup or idle timeout. Check the startup sequence and continuous caller-audio clock.                                       |
 | `4409`               | Client is not reading fast enough. Drain incoming events/audio and check for a blocked event loop.                           |
 | `4413`               | Session limit reached. Finish local cleanup and start a new session when needed.                                             |
@@ -261,9 +262,9 @@ For an ambience bed, the starter mixes it into outbound agent audio on the backe
 
 ## Pricing
 
-The Duplex API (`live-3`) costs **$1.00 / session hour**, billed per session second from `session.started` and rounded up to the nearest second. Maximum session duration is 30 minutes (`1,800` seconds). Connections that fail or close before `session.started` are not billed.
+The Duplex API (`live-3`) costs **\$1.00 / session hour**, billed per session second from `session.started` until close (including silence and `listen.pause` time) and rounded up to the nearest second. Maximum session duration is 30 minutes (`1,800` seconds, or at most \$0.50 per session). Connections that fail or close before `session.started` are not billed.
 
-See [Pricing & Rate Limits](/developer-guide/models-pricing/pricing-and-rate-limits#duplex-api) for billing details and concurrency limits.
+Each open Duplex WebSocket session holds one concurrency slot from the moment it opens until it closes, shared with your other API requests. See [Pricing & Rate Limits](/developer-guide/models-pricing/pricing-and-rate-limits#duplex-api) and [Concurrent Request Limits](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits).
 
 ## Protocol reference
 
