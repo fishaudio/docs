@@ -1079,7 +1079,7 @@
           {
             "in": "query",
             "name": "end_reason",
-            "description": "Comma-separated end reason filter (user_hangup/agent_hangup/escalated/conversation_timeout/heartbeat_timeout/agent_join_timeout/internal_error/llm_endpoint_failure/room_join_timeout/cancelled/dial_failed/call_rejected).",
+            "description": "Comma-separated end reason filter (user_hangup/api_hangup/agent_hangup/escalated/conversation_timeout/heartbeat_timeout/agent_join_timeout/internal_error/llm_endpoint_failure/room_join_timeout/cancelled/dial_failed/call_rejected/out_of_credit).",
             "required": false,
             "schema": {
               "anyOf": [
@@ -2072,6 +2072,7 @@
                         {
                           "enum": [
                             "user_hangup",
+                            "api_hangup",
                             "agent_hangup",
                             "escalated",
                             "conversation_timeout",
@@ -2082,7 +2083,8 @@
                             "room_join_timeout",
                             "cancelled",
                             "dial_failed",
-                            "call_rejected"
+                            "call_rejected",
+                            "out_of_credit"
                           ],
                           "type": "string"
                         },
@@ -2325,6 +2327,32 @@
                       "default": null,
                       "title": "Duration Seconds"
                     },
+                    "silence_duration_seconds": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Seconds of the session that were billed at the silence rate: of every stretch in which neither side spoke, the part past its first 10 seconds. They are part of the billed agent seconds. Null when none were: the session had no such silence, is not billed yet, or is priced by an Enterprise contract, which bills silence as the contract says.",
+                      "title": "Silence Duration Seconds"
+                    },
+                    "silence_saved_amount": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "What the silence rate took off the session's bill, in USD as a decimal string with six decimals, for example `0.066500`: the price of silence_duration_seconds at the session's own agent minute, less what they were billed. Null whenever silence_duration_seconds is null.",
+                      "title": "Silence Saved Amount"
+                    },
                     "participant_identity": {
                       "anyOf": [
                         {
@@ -2390,6 +2418,14 @@
                         }
                       ],
                       "default": null
+                    },
+                    "silence_windows": {
+                      "description": "The stretches of the session that were billed at the silence rate, oldest first, never overlapping. Each lies inside the seconds billed at the agent rate. Their time adds up to silence_duration_seconds in whole seconds, except for a silence whose position was not recorded, which has no window. Empty when silence_duration_seconds is null.",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentSessionSilenceWindow"
+                      },
+                      "title": "Silence Windows",
+                      "type": "array"
                     },
                     "unattributed_llm_usage": {
                       "items": {
@@ -3275,6 +3311,343 @@
         ]
       }
     },
+    "/v1/agent/sessions/{session_id}/listen": {
+      "post": {
+        "summary": "Listen to Live Agent Session",
+        "description": "Issue short-lived, hidden, subscribe-only LiveKit credentials to monitor an\nactive phone or web session in real time. The observer cannot publish audio\nor data and is hidden from the caller and agent. Returns 409 if the session\nis not currently active.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Read-only live monitor credentials for an active session.",
+                  "properties": {
+                    "session_id": {
+                      "title": "Session Id",
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "title": "Expires At",
+                      "type": "string"
+                    },
+                    "transport": {
+                      "const": "livekit",
+                      "default": "livekit",
+                      "title": "Transport",
+                      "type": "string"
+                    },
+                    "livekit_url": {
+                      "title": "Livekit Url",
+                      "type": "string"
+                    },
+                    "token": {
+                      "title": "Token",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "session_id",
+                    "expires_at",
+                    "livekit_url",
+                    "token"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request forbidden -- authorization will not help",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflict",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The user has sent too many requests in a given amount of time (\"rate limiting\")",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Invalid responses from another server/proxy",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agent Sessions"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "Listen to Live Session",
+            "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/agent/sessions/<session-id>/listen \\\n  --header 'Authorization: Bearer <token>'"
+          }
+        ]
+      }
+    },
     "/v1/agent/sessions/{session_id}/analysis/rerun": {
       "post": {
         "summary": "Rerun Session Analysis",
@@ -4078,6 +4451,33 @@
                       "title": "Overrides Allowed",
                       "type": "array"
                     },
+                    "avatar": {
+                      "anyOf": [
+                        {
+                          "discriminator": {
+                            "mapping": {
+                              "image": "#/components/schemas/AgentImageAvatar",
+                              "orb": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            "propertyName": "type"
+                          },
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            {
+                              "$ref": "#/components/schemas/AgentImageAvatar"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Custom avatar for the agent: either a two-color gradient orb or an HTTPS image URL. Null when using the built-in default avatar.",
+                      "title": "Avatar"
+                    },
                     "created_at": {
                       "format": "date-time",
                       "title": "Created At",
@@ -4360,6 +4760,33 @@
                       },
                       "title": "Overrides Allowed",
                       "type": "array"
+                    },
+                    "avatar": {
+                      "anyOf": [
+                        {
+                          "discriminator": {
+                            "mapping": {
+                              "image": "#/components/schemas/AgentImageAvatar",
+                              "orb": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            "propertyName": "type"
+                          },
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            {
+                              "$ref": "#/components/schemas/AgentImageAvatar"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Custom avatar for the agent: either a two-color gradient orb or an HTTPS image URL. Null when using the built-in default avatar.",
+                      "title": "Avatar"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -4644,6 +5071,33 @@
                       },
                       "title": "Overrides Allowed",
                       "type": "array"
+                    },
+                    "avatar": {
+                      "anyOf": [
+                        {
+                          "discriminator": {
+                            "mapping": {
+                              "image": "#/components/schemas/AgentImageAvatar",
+                              "orb": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            "propertyName": "type"
+                          },
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            {
+                              "$ref": "#/components/schemas/AgentImageAvatar"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Custom avatar for the agent: either a two-color gradient orb or an HTTPS image URL. Null when using the built-in default avatar.",
+                      "title": "Avatar"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -5088,6 +5542,33 @@
                     "agent_name": {
                       "title": "Agent Name",
                       "type": "string"
+                    },
+                    "avatar": {
+                      "anyOf": [
+                        {
+                          "discriminator": {
+                            "mapping": {
+                              "image": "#/components/schemas/AgentImageAvatar",
+                              "orb": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            "propertyName": "type"
+                          },
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            {
+                              "$ref": "#/components/schemas/AgentImageAvatar"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Custom avatar for the widget: either a two-color gradient orb or an HTTPS image URL. Null when the widget uses its built-in default orb.",
+                      "title": "Avatar"
                     }
                   },
                   "required": [
@@ -5274,6 +5755,33 @@
                       },
                       "title": "Overrides Allowed",
                       "type": "array"
+                    },
+                    "avatar": {
+                      "anyOf": [
+                        {
+                          "discriminator": {
+                            "mapping": {
+                              "image": "#/components/schemas/AgentImageAvatar",
+                              "orb": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            "propertyName": "type"
+                          },
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/AgentOrbAvatar"
+                            },
+                            {
+                              "$ref": "#/components/schemas/AgentImageAvatar"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Custom avatar for the agent: either a two-color gradient orb or an HTTPS image URL. Null when using the built-in default avatar.",
+                      "title": "Avatar"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -15124,7 +15632,7 @@
       },
       "patch": {
         "summary": "Update Tool",
-        "description": "Patch tool fields; omitted fields keep their value (null is rejected —\nsend an empty string to clear a text field). `headers` replaces the header\nlist wholesale — include credential values again whenever you send it,\nsince reads never return them. Attached agents' drafts pick up the change\nimmediately; published versions stay frozen until re-published, except\nfor credential values: a new authorization_bearer / authorization_basic\nvalue reaches published versions at their next session, as long as the\nheader keeps its name and kind. Calls already in progress keep the value\nthey started with.",
+        "description": "Patch tool fields; omitted fields keep their value (null is rejected —\nsend an empty string to clear a text field). `headers` replaces the header\nlist wholesale, and a header left out is deleted. To change one header,\ntake the `headers` that Get Tool returned, change that one and send the\nwhole list back: write-only headers (credentials) come back with\n`value: null`, and sending that null keeps the stored value, matched by\nname (case-insensitive) and kind. To replace a credential give its new\nvalue; to clear it send an empty string. Sending null for a header with\nno stored value of that name and kind returns 422, as does null on a\nheader that is not write-only. Attached agents' drafts pick up the change\nimmediately; published versions stay frozen until re-published, except\nfor credential values: a new authorization_bearer / authorization_basic\nvalue reaches published versions at their next session, as long as the\nheader keeps its name and kind. Calls already in progress keep the value\nthey started with.",
         "security": [
           {
             "BearerAuth": []
@@ -21814,7 +22322,8 @@
                         {
                           "enum": [
                             "out_of_credit",
-                            "provisioning_failed"
+                            "provisioning_failed",
+                            "released_by_carrier"
                           ],
                           "type": "string"
                         },
@@ -21823,7 +22332,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. More values may be added, so treat an unknown one as a generic error.",
+                      "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. `released_by_carrier` means the carrier took the number back, so it can no longer place or take calls, and its daily fee has stopped. Release it and buy another number. More values may be added, so treat an unknown one as a generic error.",
                       "title": "Status Reason"
                     },
                     "status_detail": {
@@ -21905,6 +22414,19 @@
                       "description": "Imported `sip` numbers: custom SIP headers added to every outbound INVITE through the termination.",
                       "title": "Termination Headers",
                       "type": "object"
+                    },
+                    "sip_origination_uri": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Imported `sip` numbers: point your trunk's origination (inbound calls) at this address. `null` for other numbers.",
+                      "title": "Sip Origination Uri"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -22382,7 +22904,8 @@
                         {
                           "enum": [
                             "out_of_credit",
-                            "provisioning_failed"
+                            "provisioning_failed",
+                            "released_by_carrier"
                           ],
                           "type": "string"
                         },
@@ -22391,7 +22914,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. More values may be added, so treat an unknown one as a generic error.",
+                      "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. `released_by_carrier` means the carrier took the number back, so it can no longer place or take calls, and its daily fee has stopped. Release it and buy another number. More values may be added, so treat an unknown one as a generic error.",
                       "title": "Status Reason"
                     },
                     "status_detail": {
@@ -22473,6 +22996,19 @@
                       "description": "Imported `sip` numbers: custom SIP headers added to every outbound INVITE through the termination.",
                       "title": "Termination Headers",
                       "type": "object"
+                    },
+                    "sip_origination_uri": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Imported `sip` numbers: point your trunk's origination (inbound calls) at this address. `null` for other numbers.",
+                      "title": "Sip Origination Uri"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -22810,7 +23346,8 @@
                         {
                           "enum": [
                             "out_of_credit",
-                            "provisioning_failed"
+                            "provisioning_failed",
+                            "released_by_carrier"
                           ],
                           "type": "string"
                         },
@@ -22819,7 +23356,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. More values may be added, so treat an unknown one as a generic error.",
+                      "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. `released_by_carrier` means the carrier took the number back, so it can no longer place or take calls, and its daily fee has stopped. Release it and buy another number. More values may be added, so treat an unknown one as a generic error.",
                       "title": "Status Reason"
                     },
                     "status_detail": {
@@ -22901,6 +23438,19 @@
                       "description": "Imported `sip` numbers: custom SIP headers added to every outbound INVITE through the termination.",
                       "title": "Termination Headers",
                       "type": "object"
+                    },
+                    "sip_origination_uri": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Imported `sip` numbers: point your trunk's origination (inbound calls) at this address. `null` for other numbers.",
+                      "title": "Sip Origination Uri"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -23530,7 +24080,8 @@
                         {
                           "enum": [
                             "out_of_credit",
-                            "provisioning_failed"
+                            "provisioning_failed",
+                            "released_by_carrier"
                           ],
                           "type": "string"
                         },
@@ -23539,7 +24090,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. More values may be added, so treat an unknown one as a generic error.",
+                      "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. `released_by_carrier` means the carrier took the number back, so it can no longer place or take calls, and its daily fee has stopped. Release it and buy another number. More values may be added, so treat an unknown one as a generic error.",
                       "title": "Status Reason"
                     },
                     "status_detail": {
@@ -23621,6 +24172,19 @@
                       "description": "Imported `sip` numbers: custom SIP headers added to every outbound INVITE through the termination.",
                       "title": "Termination Headers",
                       "type": "object"
+                    },
+                    "sip_origination_uri": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Imported `sip` numbers: point your trunk's origination (inbound calls) at this address. `null` for other numbers.",
+                      "title": "Sip Origination Uri"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -33967,6 +34531,7 @@
               {
                 "enum": [
                   "user_hangup",
+                  "api_hangup",
                   "agent_hangup",
                   "escalated",
                   "conversation_timeout",
@@ -33977,7 +34542,8 @@
                   "room_join_timeout",
                   "cancelled",
                   "dial_failed",
-                  "call_rejected"
+                  "call_rejected",
+                  "out_of_credit"
                 ],
                 "type": "string"
               },
@@ -34219,6 +34785,32 @@
             ],
             "default": null,
             "title": "Duration Seconds"
+          },
+          "silence_duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seconds of the session that were billed at the silence rate: of every stretch in which neither side spoke, the part past its first 10 seconds. They are part of the billed agent seconds. Null when none were: the session had no such silence, is not billed yet, or is priced by an Enterprise contract, which bills silence as the contract says.",
+            "title": "Silence Duration Seconds"
+          },
+          "silence_saved_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the silence rate took off the session's bill, in USD as a decimal string with six decimals, for example `0.066500`: the price of silence_duration_seconds at the session's own agent minute, less what they were billed. Null whenever silence_duration_seconds is null.",
+            "title": "Silence Saved Amount"
           },
           "participant_identity": {
             "anyOf": [
@@ -35155,7 +35747,7 @@
         "type": "object"
       },
       "AgentSessionEngineFallback": {
-        "description": "One time the session did not speak with the speech engine or the voice\nits agent is set up with. `from` is what it was set up with, `to` is what\nspoke instead.\n\n- unsupported_language: the speech engine does not speak the session's\n  language (live3 speaks English only), so the whole session was spoken\n  by the agent's text-to-speech model. `detail` is the session's language.\n- invalid_config: the speech engine refused the agent's voice settings,\n  so the whole session was spoken by the agent's text-to-speech model.\n  `message` is what the engine said.\n- engine_unavailable: the speech engine was not available, when the\n  session started or from `occurred_at` during it. Replies from\n  `occurred_at` on were spoken by the agent's text-to-speech model, which\n  is the whole session when the engine could not take it.\n- voice_unusable: the speech engine could not use the agent's voice, so\n  the session stayed on the engine and spoke in the voice `to` names.\n  When the cause is the voice itself, `detail` names it (for example\n  no_transcript, too_long, text_mismatch, no_clip or not_found) and\n  `message` is what the engine said.",
+        "description": "One time the session did not speak with the speech engine or the voice\nits agent is set up with. `from` is what it was set up with, `to` is what\nspoke instead.\n\n- unsupported_language: the speech engine does not speak the session's\n  language in the agent's voice, so the whole session was spoken by the\n  agent's text-to-speech model. live3 speaks English, and in a Voice\n  Library voice or a clone also Japanese, Chinese, Korean, Spanish,\n  French, German and Portuguese. Its own voices speak English only.\n  `detail` is the session's language.\n- invalid_config: the speech engine refused the agent's voice settings,\n  so the whole session was spoken by the agent's text-to-speech model.\n  `message` is what the engine said. A voice the engine cannot use is one\n  of them, and `detail` then names the cause (for example no_clip,\n  too_short or not_found).\n- engine_unavailable: the speech engine was not available, when the\n  session started or from `occurred_at` during it. Replies from\n  `occurred_at` on were spoken by the agent's text-to-speech model, which\n  is the whole session when the engine could not take it.\n- voice_unusable: on older sessions only. The speech engine could not\n  use the agent's voice, so the session stayed on the engine and spoke in\n  the voice `to` names. When the cause is the voice itself, `detail`\n  names it (for example no_transcript, too_long, text_mismatch, no_clip\n  or not_found) and `message` is what the engine said. Such a session is\n  now spoken by the agent's text-to-speech model and reported as\n  invalid_config.",
         "properties": {
           "occurred_at": {
             "anyOf": [
@@ -35719,6 +36311,27 @@
           "content"
         ],
         "title": "AgentSessionMessageItem",
+        "type": "object"
+      },
+      "AgentSessionSilenceWindow": {
+        "description": "One stretch of a session that was billed at the silence rate.",
+        "properties": {
+          "started_at": {
+            "description": "When the discount began, as an RFC 3339 timestamp in UTC: the moment neither side had spoken for 10 seconds, or the start of the billed seconds when the silence was already running.",
+            "title": "Started At",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "When it ended, as an RFC 3339 timestamp in UTC: the moment either side spoke again, or the end of the seconds billed at the agent rate (the end of the session, the agent leaving, or the moment a transfer connected the caller to a person).",
+            "title": "Ended At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "started_at",
+          "ended_at"
+        ],
+        "title": "AgentSessionSilenceWindow",
         "type": "object"
       },
       "AgentSessionToolCallItem": {
@@ -36699,6 +37312,58 @@
         "title": "AgentSessionTransferRecordingEntity",
         "type": "object"
       },
+      "AgentImageAvatar": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "image",
+            "title": "Type",
+            "type": "string"
+          },
+          "url": {
+            "description": "HTTPS image URL displayed in place of the default avatar (`https://` only, no embedded credentials or whitespace, up to 2,048 characters).",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "url"
+        ],
+        "title": "AgentImageAvatar",
+        "type": "object"
+      },
+      "AgentOrbAvatar": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "orb",
+            "title": "Type",
+            "type": "string"
+          },
+          "color_1": {
+            "description": "Primary orb gradient color as a 6-digit hex value (e.g. `#7cc4ff`).",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Color 1",
+            "type": "string"
+          },
+          "color_2": {
+            "description": "Secondary orb gradient color as a 6-digit hex value (e.g. `#0a3f8f`).",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Color 2",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "color_1",
+          "color_2"
+        ],
+        "title": "AgentOrbAvatar",
+        "type": "object"
+      },
       "PublicAgentEntity": {
         "properties": {
           "agent_id": {
@@ -36767,6 +37432,33 @@
             },
             "title": "Overrides Allowed",
             "type": "array"
+          },
+          "avatar": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "image": "#/components/schemas/AgentImageAvatar",
+                    "orb": "#/components/schemas/AgentOrbAvatar"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentOrbAvatar"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AgentImageAvatar"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Custom avatar for the agent: either a two-color gradient orb or an HTTPS image URL. Null when using the built-in default avatar.",
+            "title": "Avatar"
           },
           "created_at": {
             "format": "date-time",
@@ -37041,6 +37733,18 @@
               }
             ],
             "default": null
+          },
+          "voicemail_detection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentVoicemailDetectionPatch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Voicemail detection on outbound phone calls. When it is on and the call reaches a voicemail greeting, the agent does what `action` says. A call screener, a phone menu or a hold queue is not voicemail and does not trigger it. Inbound calls and web and API sessions ignore it. Fields you leave out keep their value."
           }
         },
         "title": "AgentOutboundPatch",
@@ -37455,6 +38159,73 @@
           }
         },
         "title": "AgentTurnDetectorPatch",
+        "type": "object"
+      },
+      "AgentVoicemailDetectionPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether the agent detects voicemail on outbound phone calls. Default false.",
+            "title": "Enabled"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hang_up",
+                  "leave_message"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the agent does when the call reaches voicemail. `hang_up` (default) ends the call without leaving a message. `leave_message` waits for the greeting to finish, leaves a message and then ends the call. `message_mode` sets how the message is made.",
+            "title": "Action"
+          },
+          "message_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "generated",
+                  "fixed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How the voicemail message is made. It only matters when `action` is `leave_message`. With `generated` the agent's model writes a short message when the voicemail is recognized, and follows what the system prompt says to leave on a voicemail if it says anything. With `fixed` the agent says `message` word for word. A `fixed` mode with an empty `message` leaves a generated message. Omitted means `generated`, and a read leaves the field out at `generated`.",
+            "title": "Message Mode"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The message the agent says word for word in the `fixed` message_mode, at most 2000 characters. A `message` sent without `message_mode: \"fixed\"` is stored but not said. `{{variable}}` placeholders are filled in for each call. On a call where one of them has no value, or where the text is blank once they are filled in, the agent hangs up without leaving a message. Kept when `message_mode` is `generated` or `action` is `hang_up`. \"\" clears it, and an empty message is left out of what a read returns.",
+            "title": "Message"
+          }
+        },
+        "title": "AgentVoicemailDetectionPatch",
         "type": "object"
       },
       "PublicAgentAnalysisCriterion": {
@@ -38215,6 +38986,33 @@
             ],
             "default": null,
             "description": "Optional initial draft configuration, applied atop the platform defaults; one call provisions a fully configured agent."
+          },
+          "avatar": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "image": "#/components/schemas/AgentImageAvatar",
+                    "orb": "#/components/schemas/AgentOrbAvatar"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentOrbAvatar"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AgentImageAvatar"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional custom avatar for the agent: either a two-color gradient orb or an HTTPS image URL. Omit or send null for the default avatar.",
+            "title": "Avatar"
           }
         },
         "required": [
@@ -38814,7 +39612,7 @@
               }
             ],
             "default": null,
-            "description": "The agent's voice: a Voice Library voice or one of your clones by id, or with engine live3 one of the speech model's own voices by its lowercase name (clara, nora, owen, marco, milo, jonah, harper, patricia, and for the DT situation maddie, ethan, tyler, brianna). A name is rejected while the engine is fish_tts. When a session of an agent on one of the names runs on Fish TTS (another language, or the speech model unavailable), it speaks a Voice Library counterpart of that voice.",
+            "description": "The agent's voice: a Voice Library voice or one of your clones by id, or with engine live3 one of the speech model's own voices by its lowercase name (clara, nora, owen, marco, milo, jonah, harper, patricia, and for the DT situation maddie, ethan, tyler, brianna). A name is rejected while the engine is fish_tts. When a session of an agent on one of the names runs on Fish TTS (a language other than English, or the speech model unavailable), it speaks a Voice Library counterpart of that voice.",
             "title": "Voice Id"
           },
           "speaking_language": {
@@ -38940,7 +39738,7 @@
               }
             ],
             "default": null,
-            "description": "Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech model on the call: it listens while it speaks and takes turns on its own. English only: sessions in another language run on fish_tts. fish_tts speaks the model's text through Fish TTS in the agent's voice, and is what agents from before the engine existed run. While the engine is live3, speech recognition is managed automatically by the platform, and switching to live3 turns asr.multilingual on unless the same patch sets it. An agent still on the default voice also starts on the speech model's voice Clara at the switch, unless it had one of the speech model's voices before or the same patch picks a voice. An agent with a voice of its own keeps speaking it.",
+            "description": "Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech model on the call: it listens while it speaks and takes turns on its own. It speaks English, and in a Voice Library voice or a clone also Japanese, Chinese, Korean, Spanish, French, German and Portuguese (ja, zh, ko, es, fr, de, pt). The speech model's own voices are English: an agent on one of them runs sessions in another language on fish_tts, and so does every agent for a session in a language outside these eight. fish_tts speaks the model's text through Fish TTS in the agent's voice, and is what agents from before the engine existed run. While the engine is live3, speech recognition is managed automatically by the platform, and switching to live3 turns asr.multilingual on unless the same patch sets it. An agent still on the default voice also starts on the speech model's voice Clara at the switch, unless it had one of the speech model's voices before or the same patch picks a voice. An agent with a voice of its own keeps speaking it.",
             "title": "Engine"
           },
           "live3_prompt": {
@@ -39347,6 +40145,33 @@
             "default": null,
             "description": "Which session-creation overrides callers may use. An empty list rejects all overrides.",
             "title": "Overrides Allowed"
+          },
+          "avatar": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "image": "#/components/schemas/AgentImageAvatar",
+                    "orb": "#/components/schemas/AgentOrbAvatar"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentOrbAvatar"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AgentImageAvatar"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Custom avatar for the agent: either a two-color gradient orb or an HTTPS image URL. Omit to keep the current value; send null to reset to the default avatar.",
+            "title": "Avatar"
           }
         },
         "title": "PublicAgentUpdatePayload",
@@ -40224,7 +41049,7 @@
         "type": "object"
       },
       "AgentOutboundConfig": {
-        "description": "Deprecated (2026-09-07): kept for compatibility only. `amd_enabled` and\n`voicemail` no longer change call behavior; outbound calls greet as soon as\nthe callee answers, and `answered_by` is always `unknown`.",
+        "description": "Settings for outbound phone calls. `voicemail_detection` is the one in\nuse. `amd_enabled` and `voicemail` are deprecated (2026-09-07), kept for\ncompatibility only, and no longer change call behavior.",
         "properties": {
           "amd_enabled": {
             "default": true,
@@ -40241,6 +41066,10 @@
               }
             ],
             "default": null
+          },
+          "voicemail_detection": {
+            "$ref": "#/components/schemas/AgentVoicemailDetectionConfig",
+            "description": "Voicemail detection on outbound phone calls. When it is on and the call reaches a voicemail greeting, the agent does what `action` says. A call screener, a phone menu or a hold queue is not voicemail and does not trigger it. Inbound calls and web and API sessions ignore it."
           }
         },
         "title": "AgentOutboundConfig",
@@ -40680,6 +41509,45 @@
         "title": "AgentVariablesConfig",
         "type": "object"
       },
+      "AgentVoicemailDetectionConfig": {
+        "description": "Voicemail detection on outbound phone calls, off by default.",
+        "properties": {
+          "enabled": {
+            "default": false,
+            "description": "Whether the agent detects voicemail on outbound phone calls. Default false.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "action": {
+            "default": "hang_up",
+            "description": "What the agent does when the call reaches voicemail. `hang_up` (default) ends the call without leaving a message. `leave_message` waits for the greeting to finish, leaves a message and then ends the call. `message_mode` sets how the message is made.",
+            "enum": [
+              "hang_up",
+              "leave_message"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "message_mode": {
+            "default": "generated",
+            "description": "How the voicemail message is made. It only matters when `action` is `leave_message`. With `generated` the agent's model writes a short message when the voicemail is recognized, and follows what the system prompt says to leave on a voicemail if it says anything. With `fixed` the agent says `message` word for word. A `fixed` mode with an empty `message` leaves a generated message. Omitted means `generated`, and a read leaves the field out at `generated`.",
+            "enum": [
+              "generated",
+              "fixed"
+            ],
+            "title": "Message Mode",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "description": "The message the agent says word for word in the `fixed` message_mode, at most 2000 characters. A `message` sent without `message_mode: \"fixed\"` is stored but not said. `{{variable}}` placeholders are filled in for each call. On a call where one of them has no value, or where the text is blank once they are filled in, the agent hangs up without leaving a message. Kept when `message_mode` is `generated` or `action` is `hang_up`. \"\" clears it, and an empty message is left out of what a read returns.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "title": "AgentVoicemailDetectionConfig",
+        "type": "object"
+      },
       "PublicAgentAsrConfig": {
         "description": "The asr section as the public API reads it: without the console-only\nnoise cancellation and speaker label switches.",
         "properties": {
@@ -40762,7 +41630,7 @@
         "description": "The voice section as the public API reads it: without the console-only\nsentence buffering switch, live-3 playout and live-3 self-ASR model.",
         "properties": {
           "voice_id": {
-            "description": "The agent's voice: a Voice Library voice or one of your clones by id, or with engine live3 one of the speech model's own voices by its lowercase name (clara, nora, owen, marco, milo, jonah, harper, patricia, and for the DT situation maddie, ethan, tyler, brianna). A name is rejected while the engine is fish_tts. When a session of an agent on one of the names runs on Fish TTS (another language, or the speech model unavailable), it speaks a Voice Library counterpart of that voice.",
+            "description": "The agent's voice: a Voice Library voice or one of your clones by id, or with engine live3 one of the speech model's own voices by its lowercase name (clara, nora, owen, marco, milo, jonah, harper, patricia, and for the DT situation maddie, ethan, tyler, brianna). A name is rejected while the engine is fish_tts. When a session of an agent on one of the names runs on Fish TTS (a language other than English, or the speech model unavailable), it speaks a Voice Library counterpart of that voice.",
             "title": "Voice Id",
             "type": "string"
           },
@@ -40849,7 +41717,7 @@
           },
           "engine": {
             "default": "fish_tts",
-            "description": "Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech model on the call: it listens while it speaks and takes turns on its own. English only: sessions in another language run on fish_tts. fish_tts speaks the model's text through Fish TTS in the agent's voice, and is what agents from before the engine existed run. While the engine is live3, speech recognition is managed automatically by the platform, and switching to live3 turns asr.multilingual on unless the same patch sets it. An agent still on the default voice also starts on the speech model's voice Clara at the switch, unless it had one of the speech model's voices before or the same patch picks a voice. An agent with a voice of its own keeps speaking it.",
+            "description": "Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech model on the call: it listens while it speaks and takes turns on its own. It speaks English, and in a Voice Library voice or a clone also Japanese, Chinese, Korean, Spanish, French, German and Portuguese (ja, zh, ko, es, fr, de, pt). The speech model's own voices are English: an agent on one of them runs sessions in another language on fish_tts, and so does every agent for a session in a language outside these eight. fish_tts speaks the model's text through Fish TTS in the agent's voice, and is what agents from before the engine existed run. While the engine is live3, speech recognition is managed automatically by the platform, and switching to live3 turns asr.multilingual on unless the same patch sets it. An agent still on the default voice also starts on the speech model's voice Clara at the switch, unless it had one of the speech model's voices before or the same patch picks a voice. An agent with a voice of its own keeps speaking it.",
             "enum": [
               "fish_tts",
               "live3"
@@ -43043,7 +43911,7 @@
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/AgentWebhookHeaderPayload"
+                  "$ref": "#/components/schemas/PublicToolHeaderInput"
                 },
                 "type": "array"
               },
@@ -43052,6 +43920,7 @@
               }
             ],
             "default": null,
+            "description": "Replaces the whole header list; a header left out is deleted. Send back what Get Tool returned, changed where you want: a write-only header read back with `value: null` keeps its stored value.",
             "title": "Headers"
           },
           "timeout_seconds": {
@@ -43142,6 +44011,46 @@
           }
         },
         "title": "PublicAgentToolUpdatePayload",
+        "type": "object"
+      },
+      "PublicToolHeaderInput": {
+        "description": "A header on the PATCH request: same as the create payload except that\n`value` may be null.",
+        "properties": {
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Header value, always present. A string sets the value (up to 4000 characters, may contain `{{variables}}`); an empty string clears it; null keeps the value already stored for the header with the same name (case-insensitive) and kind, so a header read back from Get Tool with `value: null` can be sent back unchanged. null is accepted only for write-only headers: the credential kinds (authorization_bearer / authorization_basic) and custom headers whose name looks like a credential (containing auth, token, secret, password, cookie, signature, credential, bearer, jwt, api-key or a standalone key). Returns 422 when null is sent for any other header, when the same name appears twice alongside a null, or when no stored header has that name and kind.",
+            "title": "Value"
+          },
+          "kind": {
+            "default": "custom",
+            "enum": [
+              "custom",
+              "authorization_bearer",
+              "authorization_basic"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "PublicToolHeaderInput",
         "type": "object"
       },
       "AgentWebhookToolSigningSecretRotatePayload": {
@@ -44364,7 +45273,8 @@
               {
                 "enum": [
                   "out_of_credit",
-                  "provisioning_failed"
+                  "provisioning_failed",
+                  "released_by_carrier"
                 ],
                 "type": "string"
               },
@@ -44373,7 +45283,7 @@
               }
             ],
             "default": null,
-            "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. More values may be added, so treat an unknown one as a generic error.",
+            "description": "Why the number is in `error`, `null` in every other status. `out_of_credit` means the API credit balance could not pay the number's daily fee, so the number is suspended and refuses calls. Top up API credit and it resumes by itself. A number left unpaid for 30 days is released. `provisioning_failed` means buying or importing the number did not finish and it cannot take calls. Release it, then buy or import the number again. `released_by_carrier` means the carrier took the number back, so it can no longer place or take calls, and its daily fee has stopped. Release it and buy another number. More values may be added, so treat an unknown one as a generic error.",
             "title": "Status Reason"
           },
           "status_detail": {
@@ -44455,6 +45365,19 @@
             "description": "Imported `sip` numbers: custom SIP headers added to every outbound INVITE through the termination.",
             "title": "Termination Headers",
             "type": "object"
+          },
+          "sip_origination_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Imported `sip` numbers: point your trunk's origination (inbound calls) at this address. `null` for other numbers.",
+            "title": "Sip Origination Uri"
           },
           "created_at": {
             "format": "date-time",
