@@ -4,27 +4,36 @@ The two SDKs have **different** exception models. The tables below reflect what 
 
 ## Python exceptions
 
-Hierarchy (all subclasses of `FishAudioError`):
+From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudioError`, including refused WebSocket handshakes, connection failures and timeouts. Not wrapped: your own text/audio source's exception, `TypeError` for a wrong text source, and WebSocket decoder errors (`httpx_ws.WebSocketInvalidTypeReceived` for a text frame on TTS); an unreadable `tts.stream_with_timestamps()` event raises `FishAudioError`. Every one has `.trace_id` and `.error_code` (either can be `None`): quote both to support.
 
-| Exception             | When                                           | Attributes                        |
-| --------------------- | ---------------------------------------------- | --------------------------------- |
-| `APIError`            | base for HTTP errors                           | `.status`, `.message`, `.body`    |
-| `AuthenticationError` | 401 (bad/missing key)                          | (APIError)                        |
-| `PermissionError`     | 403                                            | (APIError)                        |
-| `NotFoundError`       | 404 (e.g. `voices.get()` with an unknown id)   | (APIError)                        |
-| `RateLimitError`      | 429                                            | (APIError)                        |
-| `ServerError`         | 5xx                                            | (APIError)                        |
-| `WebSocketError`      | realtime stream failed                         | —                                 |
-| `DependencyError`     | missing system tool (e.g. ffmpeg for `play()`) | `.dependency`, `.install_command` |
+| Exception                  | When                                                    | Attributes / notes                                     |
+| -------------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
+| `APIError`                 | base for error responses and refused handshakes         | `.status`, `.message`, `.body`, `.headers`             |
+| `BadRequestError`          | 400 (bad parameter, unknown `reference_id`); 1.10.0+    | (APIError)                                             |
+| `AuthenticationError`      | 401 (bad/missing key)                                   | (APIError)                                             |
+| `PaymentRequiredError`     | 402 (no API credit); 1.10.0+                            | (APIError)                                             |
+| `PermissionError`          | 403                                                     | (APIError)                                             |
+| `NotFoundError`            | 404 (e.g. `voices.get()` with an unknown id)            | (APIError)                                             |
+| `UnprocessableEntityError` | 422 (e.g. `voices.list(page_size=0)`); 1.10.0+          | (APIError)                                             |
+| `RateLimitError`           | 429                                                     | (APIError)                                             |
+| `ServerError`              | 5xx                                                     | (APIError)                                             |
+| `APIConnectionError`       | no response: refused, DNS, broken; 1.10.0+              | also the httpx class raised before                     |
+| `APITimeoutError`          | HTTP request or handshake timed out; 1.10.0+            | subclass of `APIConnectionError`                       |
+| `WebSocketError`           | the server ended or closed a realtime TTS stream early  | —                                                      |
+| `WebSocketConnectionError` | a realtime stream lost its connection; 1.10.0+          | subclass of `WebSocketError` and `APIConnectionError`  |
+| `ASRRealtimeError`         | a realtime STT session ended with an error              | `.error_type`, `.code`, `.request_id`, `.close_code`   |
+| `DependencyError`          | missing system tool (e.g. ffmpeg for `play()`)          | `.dependency`, `.install_command`                      |
+
+Before 1.10.0: 400/402/422 were plain `APIError`; connection failures and timeouts raised httpx errors (`httpx.ConnectError`, `httpx.ReadTimeout`, ...); a refused `tts.stream_websocket` handshake raised `httpx_ws.WebSocketUpgradeError`. Those catches still work on 1.10.0 but are deprecated. A recoverable realtime STT error is not raised: it is an `error` event and the session continues.
 
 ```python
 from fishaudio import FishAudio
 from fishaudio.exceptions import (
-    AuthenticationError,
-    RateLimitError,
-    NotFoundError,
+    APIConnectionError,
     APIError,
+    AuthenticationError,
     FishAudioError,
+    RateLimitError,
 )
 
 client = FishAudio()
@@ -34,19 +43,19 @@ except AuthenticationError:
     ...  # bad API key
 except RateLimitError:
     ...  # slow down / out of quota
-except NotFoundError:
-    ...  # 404, e.g. voices.get() with an unknown id
 except APIError as e:
-    print(e.status, e.message)  # any other HTTP error; 400 for an unknown reference_id
+    print(e.status, e.message)  # any other error response; 400 for an unknown reference_id
+except APIConnectionError as e:
+    print("no response:", e)    # connection failed, broke or timed out (1.10.0+)
 except FishAudioError as e:
-    print("SDK error:", e)      # non-HTTP (e.g. WebSocketError, DependencyError)
+    print("SDK error:", e, e.trace_id, e.error_code)  # e.g. WebSocketError, DependencyError
 ```
 
 > **Do not catch `fishaudio.exceptions.ValidationError`.** The class exists and is exported, but the SDK **never raises it**. Invalid `TTSConfig` values raise pydantic's `ValidationError` before any request is sent (not a `FishAudioError`). Values the API rejects come back as an `APIError`: `400` from text to speech (an unknown `format`, an out-of-range value, an unknown `reference_id`), `422` for an invalid query parameter such as `voices.list(page_size=0)`.
 
 ### Retries & timeouts (Python)
 
-- **No automatic retries.** The Python client makes a single request and raises on failure. Implement your own retry loop if you need one (e.g. back off on `RateLimitError`).
+- **No automatic retries.** The Python client makes a single request and raises on failure. Implement your own retry loop if you need one (e.g. back off on `RateLimitError`, `ServerError` and, from 1.10.0, `APIConnectionError`).
 - **Timeout** is set on the client: `FishAudio(timeout=240.0)` (seconds, default 240).
 - `RequestOptions(max_retries=...)` exists but is currently a **no-op**, so don't rely on it. `RequestOptions(timeout=..., additional_headers=...)` does work per request:
 
