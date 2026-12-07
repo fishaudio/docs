@@ -4,27 +4,36 @@ The two SDKs have **different** exception models. The tables below reflect what 
 
 ## Python exceptions
 
-Hierarchy (all subclasses of `FishAudioError`):
+From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudioError`, including refused WebSocket handshakes, connection failures and timeouts. Not wrapped: your own text/audio source's exception, `TypeError` for a wrong text source, and WebSocket decoder errors (`httpx_ws.WebSocketInvalidTypeReceived` for a text frame on TTS); an unreadable `tts.stream_with_timestamps()` event raises `FishAudioError`. Every one has `.trace_id` and `.error_code` (either can be `None`): quote both to support.
 
-| Exception             | When                                           | Attributes                        |
-| --------------------- | ---------------------------------------------- | --------------------------------- |
-| `APIError`            | base for HTTP errors                           | `.status`, `.message`, `.body`    |
-| `AuthenticationError` | 401 (bad/missing key)                          | (APIError)                        |
-| `PermissionError`     | 403                                            | (APIError)                        |
-| `NotFoundError`       | 404 (voice id not found)                       | (APIError)                        |
-| `RateLimitError`      | 429                                            | (APIError)                        |
-| `ServerError`         | 5xx                                            | (APIError)                        |
-| `WebSocketError`      | realtime stream failed                         | —                                 |
-| `DependencyError`     | missing system tool (e.g. ffmpeg for `play()`) | `.dependency`, `.install_command` |
+| Exception                  | When                                                    | Attributes / notes                                     |
+| -------------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
+| `APIError`                 | base for error responses and refused handshakes         | `.status`, `.message`, `.body`, `.headers`             |
+| `BadRequestError`          | 400 (bad parameter, unknown `reference_id`); 1.10.0+    | (APIError)                                             |
+| `AuthenticationError`      | 401 (bad/missing key)                                   | (APIError)                                             |
+| `PaymentRequiredError`     | 402 (no API credit); 1.10.0+                            | (APIError)                                             |
+| `PermissionError`          | 403                                                     | (APIError)                                             |
+| `NotFoundError`            | 404 (e.g. `voices.get()` with an unknown id)            | (APIError)                                             |
+| `UnprocessableEntityError` | 422 (e.g. `voices.list(page_size=0)`); 1.10.0+          | (APIError)                                             |
+| `RateLimitError`           | 429                                                     | (APIError)                                             |
+| `ServerError`              | 5xx                                                     | (APIError)                                             |
+| `APIConnectionError`       | no response: refused, DNS, broken; 1.10.0+              | also the httpx class raised before                     |
+| `APITimeoutError`          | HTTP request or handshake timed out; 1.10.0+            | subclass of `APIConnectionError`                       |
+| `WebSocketError`           | the server ended or closed a realtime TTS stream early  | —                                                      |
+| `WebSocketConnectionError` | a realtime stream lost its connection; 1.10.0+          | subclass of `WebSocketError` and `APIConnectionError`  |
+| `ASRRealtimeError`         | a realtime STT session ended with an error              | `.error_type`, `.code`, `.request_id`, `.close_code`   |
+| `DependencyError`          | missing system tool (e.g. ffmpeg for `play()`)          | `.dependency`, `.install_command`                      |
+
+Before 1.10.0: 400/402/422 were plain `APIError`; connection failures and timeouts raised httpx errors (`httpx.ConnectError`, `httpx.ReadTimeout`, ...); a refused `tts.stream_websocket` handshake raised `httpx_ws.WebSocketUpgradeError`. Those catches still work on 1.10.0 but are deprecated. A recoverable realtime STT error is not raised: it is an `error` event and the session continues.
 
 ```python
 from fishaudio import FishAudio
 from fishaudio.exceptions import (
-    AuthenticationError,
-    RateLimitError,
-    NotFoundError,
+    APIConnectionError,
     APIError,
+    AuthenticationError,
     FishAudioError,
+    RateLimitError,
 )
 
 client = FishAudio()
@@ -34,19 +43,19 @@ except AuthenticationError:
     ...  # bad API key
 except RateLimitError:
     ...  # slow down / out of quota
-except NotFoundError:
-    ...  # reference_id doesn't exist
 except APIError as e:
-    print(e.status, e.message)  # any other HTTP error
+    print(e.status, e.message)  # any other error response; 400 for an unknown reference_id
+except APIConnectionError as e:
+    print("no response:", e)    # connection failed, broke or timed out (1.10.0+)
 except FishAudioError as e:
-    print("SDK error:", e)      # non-HTTP (e.g. WebSocketError, DependencyError)
+    print("SDK error:", e, e.trace_id, e.error_code)  # e.g. WebSocketError, DependencyError
 ```
 
-> **Do not catch `ValidationError`.** The class exists and is exported, but the SDK **never raises it**. Invalid input comes back as an `APIError` (HTTP 422). Catch `APIError` (and read `.status == 422`) instead.
+> **Do not catch `fishaudio.exceptions.ValidationError`.** The class exists and is exported, but the SDK **never raises it**. Invalid `TTSConfig` values raise pydantic's `ValidationError` before any request is sent (not a `FishAudioError`). Values the API rejects come back as an `APIError`: `400` from text to speech (an unknown `format`, an out-of-range value, an unknown `reference_id`), `422` for an invalid query parameter such as `voices.list(page_size=0)`.
 
 ### Retries & timeouts (Python)
 
-- **No automatic retries.** The Python client makes a single request and raises on failure. Implement your own retry loop if you need one (e.g. back off on `RateLimitError`).
+- **No automatic retries.** The Python client makes a single request and raises on failure. Implement your own retry loop if you need one (e.g. back off on `RateLimitError`, `ServerError` and, from 1.10.0, `APIConnectionError`).
 - **Timeout** is set on the client: `FishAudio(timeout=240.0)` (seconds, default 240).
 - `RequestOptions(max_retries=...)` exists but is currently a **no-op**, so don't rely on it. `RequestOptions(timeout=..., additional_headers=...)` does work per request:
 
@@ -76,8 +85,10 @@ try {
   });
 } catch (err) {
   if (err instanceof UnprocessableEntityError) {
-    const body = err.body as { detail?: unknown } | undefined;
-    console.error("422 validation:", body?.detail); // [{ loc, msg, type }]
+    type Body = { message?: string; errors?: { field: string; in: string; code: string; message: string }[] };
+    const body = typeof err.body === "object" && err.body !== null ? (err.body as Body) : undefined;
+    // errors, when present: e.g. [{ field: "page_size", in: "query", code: "out_of_range", ... }]
+    console.error("422 validation:", body?.errors || body?.message || err.body || err.message);
   } else if (err instanceof FishAudioError) {
     if (err.statusCode === undefined) {
       console.error("no status:", err.message); // a timeout or a network error
@@ -94,7 +105,7 @@ What the JS client actually throws for ordinary HTTP requests (`convert`, `voice
 
 | Error                                                 | When                                                                                        |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `UnprocessableEntityError` (extends `FishAudioError`) | 422, the **only** typed HTTP subclass thrown; `.body` is `{ detail: [{ loc, msg, type }] }` |
+| `UnprocessableEntityError` (extends `FishAudioError`) | 422, the **only** typed HTTP subclass thrown; for a JSON response `.body` is `{ status, message, errors?: [{ field, in, code, message }] }`, and `errors` is not always present; a response that is not JSON leaves `.body` a string. Read it with the guarded fallback in the example above |
 | `FishAudioError`                                      | every other non-2xx response; read `.statusCode`, `.body`, `.rawResponse`                   |
 | `FishAudioError` with no `statusCode`                 | no usable response: the request exceeded the timeout or the network failed. with Node.js's built-in `fetch`, 0.2.0 does not throw the exported `FishAudioTimeoutError`; a `fetch` that rejects with `AbortError` does |
 
@@ -113,10 +124,10 @@ All of these extend `FishAudioError`. `err.statusCode` is set when the handshake
 ### Retries & timeouts (JavaScript)
 
 - **Automatic retries are built in.** The client retries `408`, `429`, and `>= 500` with exponential backoff (≈1 s base, 60 s cap) plus jitter, honoring `Retry-After`. You don't need to hand-roll a 429 loop.
-- Tune per call via `requestOptions` (the trailing argument on every HTTP method; `speechToText.convertRealtime` takes only `abortSignal` and `timeoutInSeconds`, and `textToSpeech.convertRealtime` takes none):
+- Tune per call via `requestOptions` (the trailing argument on every HTTP method; in 0.5.0, `speechToText.convertRealtime` takes `abortSignal`, `timeoutInSeconds` and `headers`, and `textToSpeech.convertRealtime` takes `headers`, sent on the WebSocket handshake; see `https://docs.fish.audio/api-reference/sdk/javascript/api-reference#request-options`):
 
 ```ts
-const audio = await client.textToSpeech.convert({ text: "Hello!" }, "s2-pro", {
+const audio = await client.textToSpeech.convert({ text: "Hello!" }, "s3-pro", {
   maxRetries: 5,
   timeoutInSeconds: 30,
   abortSignal: controller.signal,

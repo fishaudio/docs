@@ -76,16 +76,85 @@ The realtime endpoints of the [compatible APIs](/developer-guide/compat/capabili
 Two models serve this endpoint, with the same turn detection, messages, and limits. Choose one with the `model` header when you connect.
 
 - **`transcribe-stream-2` (recommended)**: send `model: transcribe-stream-2`, written exactly. Adds:
-  - **`language_hints`**: pass a single language hint (from 52 supported codes) in `config` or `configure` to guide recognition.
+  - **`language_hints`**: pass a single language hint (from 52 supported codes), the language you expect such as `["en"]`, in `config` or `configure` to guide recognition.
   - **`results.text_format`**: choose `"written"` (the default) for digits and symbols, or `"spoken"` for words, the way they were said, in `config` or `configure`.
-  - **`results.primary_speaker`**: opt-in acoustic primary-speaker filtering on finalized multi-speaker turns (`config` or `configure`).
+  - **`results.primary_speaker`**: `true` transcribes the person speaking to your agent and leaves out background voices, using opt-in acoustic primary-speaker filtering on finalized multi-speaker turns (`config` or `configure`).
 - **`transcribe-stream-1`**: the default when no `model` header is sent, or when the header is not an exact match. Refuses `results.text_format` and `results.primary_speaker` with `invalid_config` (or `configured` with `ok: false`), and ignores well-typed `language_hints`.
 
 Both models also support structured [`results.speaker_turns`](/api-reference/endpoint/websocket/asr-realtime#speaker-turns). `session_started.config.model` names the model that serves the session. See the [Transcribe 2 model card](/developer-guide/models-pricing/models/transcribe-2#benchmarks) for benchmarks.
 
 ## Quick start
 
-The steps below use the protocol directly: you connect with any WebSocket client and exchange MessagePack messages. The Python SDK (`fish-audio-sdk` 1.5.0 or later) wraps this endpoint as `client.asr.stream_websocket()`, and the JavaScript SDK (`fish-audio` 0.2.0 or later, Node.js only) as [`client.speechToText.convertRealtime()`](/api-reference/sdk/javascript/api-reference#speech-to-text).
+With the Python or TypeScript SDK, pass an iterator of audio chunks and read the events it returns. Install it with `pip install --upgrade fish-audio-sdk` or `npm install fish-audio` and set `FISH_API_KEY` in your environment.
+
+<CodeGroup>
+
+```python Python
+import wave
+
+from fishaudio import FishAudio
+
+client = FishAudio()  # reads FISH_API_KEY
+
+
+def audio_chunks():
+    # From a microphone, yield each chunk as you capture it.
+    with wave.open("speech.wav", "rb") as wav:  # 16-bit mono PCM, 16 kHz
+        while chunk := wav.readframes(640):  # 40 ms
+            yield chunk
+
+
+for event in client.asr.stream_websocket(
+    audio_chunks(), sample_rate=16000, drafts=True, diarize=False
+):
+    if event.type == "draft":  # live text of the open turn, not final
+        print("...", event.text)
+    elif event.type == "committed":  # final transcript of the turn
+        print(event.text)
+```
+
+```typescript TypeScript
+import { createReadStream } from "node:fs";
+import { FishAudioClient } from "fish-audio";
+
+const client = new FishAudioClient(); // reads FISH_API_KEY
+
+// Raw 16-bit mono PCM at 16 kHz, 40 ms (1280 bytes) per chunk.
+// From a microphone, yield each chunk as you capture it.
+async function* audioChunks() {
+  yield* createReadStream("speech.pcm", { highWaterMark: 1280 });
+}
+
+const stream = client.speechToText.convertRealtime(
+  { sample_rate: 16000, drafts: true, diarize: false },
+  audioChunks()
+);
+
+for await (const event of stream) {
+  if (event.type === "draft") {
+    console.log("...", event.text); // live text of the open turn, not final
+  } else if (event.type === "committed") {
+    console.log(event.text); // final transcript of the turn
+  }
+}
+```
+
+</CodeGroup>
+
+The Python example reads a WAV file and the TypeScript example reads raw PCM; to make `speech.pcm`, run `ffmpeg -i input.mp3 -ac 1 -ar 16000 -f s16le speech.pcm`. Transcripts start with a speaker tag such as `<|speaker:0|>` by default; `diarize=False` (`diarize: false` in TypeScript) gives plain text. With `AsyncFishAudio`, pass an async iterator and read the events with `async for`.
+
+<Note>
+  `client.asr.stream_websocket()` requires `fish-audio-sdk` 1.5.0 or later.
+  [`client.speechToText.convertRealtime()`](/api-reference/sdk/javascript/api-reference#speech-to-text)
+  requires `fish-audio` 0.2.0 or later and runs in Node.js only. For the control
+  methods and errors of both SDKs, see [Choose what you
+  receive](/developer-guide/sdk-guide/cookbook/realtime-transcription#choose-what-you-receive)
+  in the recipe.
+</Note>
+
+### Without the SDK
+
+In other languages and in browsers, connect with any WebSocket client and exchange MessagePack messages. The SDKs do these steps for you.
 
 <Steps>
   <Step title="Connect">
@@ -120,7 +189,7 @@ The steps below use the protocol directly: you connect with any WebSocket client
 }
 ```
 
-[Transcribe a live audio stream](/developer-guide/sdk-guide/cookbook/realtime-transcription) has complete, tested clients in Python and Node.js, and a browser microphone page with a server relay.
+[Transcribe a live audio stream](/developer-guide/sdk-guide/cookbook/realtime-transcription) has a complete recipe with the Python and TypeScript SDKs, WebSocket clients in Python and Node.js, and a browser microphone page with a server relay.
 
 ## How a session works
 
@@ -208,11 +277,11 @@ Send 16-bit little-endian PCM, mono, at 8000, 12000, 16000, 22050, 24000, 32000,
 
 ### Speakers
 
-Transcripts contain speaker tags such as `<|speaker:0|>`, stable within a session. Strip them, or send `results.diarize: false` for plain text. Whitespace right after a tag can vary, so trim the text after you strip the tags. Set `results.speaker_turns: true` for a structured [`speaker_turns`](/api-reference/endpoint/websocket/asr-realtime#speaker-turns) list alongside `text`, or `results.primary_speaker: true` on `transcribe-stream-2` to keep the primary speaker and filter out quieter background speakers on finalized multi-speaker turns. Transcripts can also contain sound tags such as `[laughter]` or `[pause]`. Strip them too, or send `results.tag_audio_events: false` to remove them; see [Sound tags](/api-reference/endpoint/websocket/asr-realtime#sound-tags).
+Transcripts contain speaker tags such as `<|speaker:0|>`, stable within a session. Strip them, or send `results.diarize: false` (`diarize=False` in the Python SDK, `diarize: false` in the TypeScript SDK) for plain text. Whitespace right after a tag can vary, so trim the text after you strip the tags. Set `results.speaker_turns: true` for a structured [`speaker_turns`](/api-reference/endpoint/websocket/asr-realtime#speaker-turns) list alongside `text`, or `results.primary_speaker: true` on `transcribe-stream-2` to keep the primary speaker and filter out quieter background speakers on finalized multi-speaker turns. Transcripts can also contain sound tags such as `[laughter]` or `[pause]`. Strip them too, or send `results.tag_audio_events: false` to remove them; see [Sound tags](/api-reference/endpoint/websocket/asr-realtime#sound-tags).
 
 ### Keys and browsers
 
-Your API key travels in a request header. Connect from your server, never from a web page. To transcribe a browser microphone, relay the audio through your server, as shown in the [quickstart](/developer-guide/sdk-guide/cookbook/realtime-transcription#capture-from-a-browser-microphone).
+Never put a long-lived `sk-fish-` API key in a web page. To connect directly from a browser, mint a short-lived single-use `ek-fish-` token on your backend and pass `["bearer", token]` as the WebSocket subprotocol (see [Ephemeral Tokens for Browsers and Client Apps](/developer-guide/getting-started/ephemeral-tokens); note that browser-direct WebSockets cannot set a custom `model` header and use the default `transcribe-stream-1`). If you need `transcribe-stream-2` from a browser, relay the audio through your server, as shown in the [quickstart](/developer-guide/sdk-guide/cookbook/realtime-transcription#capture-from-a-browser-microphone).
 
 ### Limits
 

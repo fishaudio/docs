@@ -49,22 +49,20 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
     ```python
     from fishaudio import FishAudio
 
-    # Initialize client
-    client = FishAudio(api_key="your_api_key")
+    # Initialize client (reads FISH_API_KEY)
+    client = FishAudio()
 
     # Stream text word by word
     def stream_text():
-        text = "Hello, this is being generated in real time"
+        text = "[warmly] Hello, this is being generated in real time."
         for word in text.split():
             yield word + " "
 
     # Generate speech as text streams
     audio_stream = client.tts.stream_websocket(
         stream_text(),
-        reference_id="your_voice_model_id",
-        temperature=0.7,  # Controls variation
-        top_p=0.7,  # Controls diversity
-        latency="balanced"
+        model="s3-pro",
+        latency="balanced",
     )
 
     with open("output.mp3", "wb") as f:
@@ -78,8 +76,6 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
     import { writeFile } from "fs/promises";
     import path from "path";
 
-    const apiKey = "your_api_key";
-    const referenceId = "your_voice_model_id";
 
     async function* makeTextStream() {
       const chunks = [
@@ -94,12 +90,12 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
     }
 
     async function main() {
-      const client = new FishAudioClient({ apiKey });
+      const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
 
-      // For realtime, set text to "" and stream content via makeTextStream
+      // For realtime, set text to "" and stream content via makeTextStream.
+      // Add reference_id to speak in a voice from the Voice Library or your clone.
       const request = {
         text: "",
-        reference_id: referenceId,
       };
 
       const connection = await client.textToSpeech.convertRealtime(
@@ -109,16 +105,23 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
 
       // Collect audio and write to a file when the stream ends
       const chunks = [];
+      let failed = false;
       connection.on(RealtimeEvents.OPEN, () => console.log("WebSocket opened"));
       connection.on(RealtimeEvents.AUDIO_CHUNK, (audio) => {
         if (audio instanceof Uint8Array || Buffer.isBuffer(audio)) {
           chunks.push(Buffer.from(audio));
         }
       });
-      connection.on(RealtimeEvents.ERROR, (err) =>
-        console.error("WebSocket error:", err)
-      );
+      // Needs fish-audio 0.5.0 or later, which also reports a text source that throws.
+      connection.on(RealtimeEvents.ERROR, (err) => {
+        failed = true; // for example "Reference not found"; CLOSE follows
+        console.error("WebSocket error:", err);
+      });
       connection.on(RealtimeEvents.CLOSE, async () => {
+        if (failed) {
+          process.exitCode = 1;
+          return; // write nothing for a failed stream
+        }
         const outPath = path.resolve(process.cwd(), "out.mp3");
         await writeFile(outPath, Buffer.concat(chunks));
         console.log("Saved to", outPath);
@@ -138,8 +141,8 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
 ### Speed vs Quality
 
 **Latency Modes:**
-- **Normal:** Best quality, ~500ms latency
-- **Balanced:** Good quality, ~300ms latency
+- **Normal:** Best quality, higher latency
+- **Balanced:** Good quality, lower latency
 
 <Tabs>
   <Tab title="Python">
@@ -147,7 +150,6 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
     # Use latency parameter with stream_websocket
     audio_stream = client.tts.stream_websocket(
         text_chunks(),
-        reference_id="model_id",
         latency="balanced"  # For faster response
     )
     ```
@@ -156,7 +158,6 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
     ```javascript
     const request = {
       text: "",
-      reference_id: "model_id",
       latency: "balanced", // For faster response
     };
     ```
@@ -165,13 +166,27 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
 
 ### Voice Control
 
-**Temperature** (0.1 - 1.0):
+On `s3-pro` the service sets the sampling: `temperature` and `top_p` are accepted but don't change the audio. Steer the delivery with `[bracket]` directions in the text instead, as in the example above.
+
+On older models, pass them in `TTSConfig`. `stream_websocket()` has no `temperature` or `top_p` argument of its own.
+
+**Temperature** (0.0 - 1.0, default 0.7):
 - Lower: More consistent, predictable
 - Higher: More varied, expressive
 
-**Top-p** (0.1 - 1.0):
+**Top-p** (0.0 - 1.0, default 0.7):
 - Lower: More focused
 - Higher: More diverse
+
+```python
+from fishaudio.types import TTSConfig
+
+audio_stream = client.tts.stream_websocket(
+    stream_text(),
+    model="s2.1-pro",
+    config=TTSConfig(temperature=0.5, top_p=0.7),
+)
+```
 
 ## Real-time Applications
 
@@ -403,7 +418,7 @@ For smooth playback:
 
 ### Dynamic Voice Switching
 
-Change voices mid-stream:
+The set of voices is fixed when a stream starts: one `reference_id`, or, in JavaScript (`fish-audio` 0.5.0), a list of them for a multi-speaker dialogue. The Python SDK (`fish-audio-sdk` 1.8.1) officially supports one id per stream. To speak in a voice outside that set, start a new stream with its `reference_id`. These fragments use `client` from the examples above; `play_audio` and `streamSpeech` stand for your own playback and stream functions; `streamSpeech` returns a promise that resolves when its audio has finished playing, so each turn waits for the one before it.
 
 <Tabs>
   <Tab title="Python">
@@ -412,7 +427,8 @@ Change voices mid-stream:
     def text1():
         yield "Hello from voice one."
 
-    audio1 = client.tts.stream_websocket(text1(), reference_id="voice1")
+    # Public voices from the Voice Library; replace them with your own voice ids
+    audio1 = client.tts.stream_websocket(text1(), reference_id="9a9cf47702da476aa4629e2506d4a857")
     for chunk in audio1:
         play_audio(chunk)
 
@@ -420,20 +436,23 @@ Change voices mid-stream:
     def text2():
         yield "And now voice two!"
 
-    audio2 = client.tts.stream_websocket(text2(), reference_id="voice2")
+    audio2 = client.tts.stream_websocket(text2(), reference_id="933563129e564b19a115bedd57b7406a")
     for chunk in audio2:
         play_audio(chunk)
     ```
   </Tab>
   <Tab title="JavaScript">
     ```javascript
+    // Fragment: streamSpeech(text, request) stands for your own function that runs
+    // one realtime stream, like the example above, and resolves after playback ends.
     // Start with one voice
-    const request1 = { reference_id: "voice1" };
-    streamSpeech("Hello from voice one.", request1);
+    // Public voices from the Voice Library; replace them with your own voice ids
+    const request1 = { reference_id: "9a9cf47702da476aa4629e2506d4a857" };
+    await streamSpeech("Hello from voice one.", request1);
 
     // Switch to another
-    const request2 = { reference_id: "voice2" };
-    streamSpeech("And now voice two!", request2);
+    const request2 = { reference_id: "933563129e564b19a115bedd57b7406a" };
+    await streamSpeech("And now voice two!", request2);
     ```
   </Tab>
 </Tabs>
@@ -446,14 +465,14 @@ Add emotions dynamically:
   <Tab title="Python">
     ```python
     def emotional_speech(text, emotion):
-        emotional_text = f"({emotion}) {text}"
+        emotional_text = f"[{emotion}] {text}"
         stream_speech(emotional_text)
     ```
   </Tab>
   <Tab title="JavaScript">
     ```javascript
     function emotionalSpeech(text, emotion) {
-      const emotionalText = `(${emotion}) ${text}`;
+      const emotionalText = `[${emotion}] ${text}`;
       streamSpeech(emotionalText);
     }
     ```

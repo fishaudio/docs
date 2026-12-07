@@ -4,13 +4,39 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Regenerate all audio, not only pages whose text changed"
+        type: boolean
+        default: true
+
+# One run at a time: runs share the API key and audio/_manifest.json in R2,
+# and two at once would overwrite each other's manifest. A run that starts
+# while another is going waits instead.
+concurrency:
+  group: tts
+  cancel-in-progress: false
 
 jobs:
   generate-tts:
     runs-on: ubuntu-latest
+    # A push regenerates only the pages whose text changed, but a full rebuild
+    # (--force, or the first run without a manifest) took 5 h 36 min with
+    # s3-pro on 12-02 (128 pages), close to GitHub's 6-hour job limit; this
+    # stops the job just before it so the cause shows as a timeout. Audio
+    # finished before a timeout is kept in the manifest, so the next run
+    # continues from there.
+    timeout-minutes: 355
 
     steps:
+      # A push run generates from the tip of main when it starts, not from the
+      # commit that queued it: with one run at a time, GitHub keeps only the
+      # latest pending run, which is not always the latest commit (on 12-02
+      # the run left pending was for an older commit than the one it
+      # replaced).
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref_name || '' }}
 
       - uses: actions/setup-node@v6
         with:
@@ -19,17 +45,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Test the TTS model wrapper
+      - name: Test the TTS script
         run: npm run test:tts
 
-      # speak-mintlify is pinned in package.json. scripts/tts-generate.mjs runs
-      # its CLI and sends TTS_MODEL with every request (without it, the SDK
-      # speak-mintlify uses sends `s1`).
+      # scripts/tts-generate.mjs uses speak-mintlify (pinned in package.json)
+      # for the page list, text, voices and R2 paths, and skips audio whose
+      # text, model and voice match audio/_manifest.json. It sends TTS_MODEL
+      # with every request, retries a request whose audio stops arriving,
+      # drops <|...|> tags from page text, and fails the step when any page
+      # fails. A manual run regenerates everything unless `force` is off.
       - name: Generate TTS audio
         run: node scripts/tts-generate.mjs generate . $FORCE_FLAG
         env:
           TTS_MODEL: s3-pro
-          FORCE_FLAG: ${{ github.event_name == 'workflow_dispatch' && '--force' || '' }}
+          FORCE_FLAG: ${{ github.event_name == 'workflow_dispatch' && inputs.force && '--force' || '' }}
           FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
           S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
           S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
@@ -41,5 +70,5 @@ jobs:
       # steps were removed. Pages now use the runtime page= form
       # (<AudioTranscript page="..." />): the cleanup command cannot see those
       # references and would delete live audio, and there is no MDX change to
-      # open a PR for. `generate` still uploads the audio to R2, which is all
-      # the page= form needs.
+      # open a PR for. The script uploads the audio to R2, which is all the
+      # page= form needs, and does not edit pages.
