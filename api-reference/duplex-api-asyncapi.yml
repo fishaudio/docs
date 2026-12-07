@@ -3,8 +3,6 @@ info:
   title: Fish Audio Duplex API
   version: 1.0.0
   description: |
-    Preview — invitation only, currently limited to selected customers.
-
     Voice interaction protocol over binary MessagePack WebSockets.
 
     ## Protocol Overview
@@ -22,7 +20,7 @@ info:
     - Max frame size: `131,072 bytes` (128 KB); max map keys or array items: `16`; max `reply.text` chunk: `4,096 bytes`.
     - Unknown keys or mismatched types are rejected as protocol errors.
 servers:
-  preview:
+  production:
     host: api.fish.audio
     protocol: wss
     description: Fish Audio Duplex API WebSocket server
@@ -62,6 +60,10 @@ channels:
         $ref: "#/components/messages/TurnBackchannel"
       turnInterim:
         $ref: "#/components/messages/TurnInterim"
+      turnSpeechStarted:
+        $ref: "#/components/messages/TurnSpeechStarted"
+      turnSpeechEnded:
+        $ref: "#/components/messages/TurnSpeechEnded"
       replyStarted:
         $ref: "#/components/messages/ReplyStarted"
       replyProgress:
@@ -102,6 +104,8 @@ operations:
       - $ref: "#/channels/duplexConverse/messages/turnDropped"
       - $ref: "#/channels/duplexConverse/messages/turnBackchannel"
       - $ref: "#/channels/duplexConverse/messages/turnInterim"
+      - $ref: "#/channels/duplexConverse/messages/turnSpeechStarted"
+      - $ref: "#/channels/duplexConverse/messages/turnSpeechEnded"
       - $ref: "#/channels/duplexConverse/messages/replyStarted"
       - $ref: "#/channels/duplexConverse/messages/replyProgress"
       - $ref: "#/channels/duplexConverse/messages/replyInterrupted"
@@ -199,6 +203,10 @@ components:
                 type: boolean
                 default: false
                 description: Emit streaming `turn.interim` ASR drafts for live UI captions.
+              speech_started:
+                type: boolean
+                default: false
+                description: Emit `turn.speech_started` and `turn.speech_ended` when the service begins and finishes tracking a caller sound (speech, noise, cough, or echo — not necessarily a turn). Do not send `reply.cancel` on `turn.speech_started` alone.
           own_speech:
             type: string
             enum:
@@ -206,6 +214,15 @@ components:
               - quiet
             default: natural
             description: "`natural` enables conversational prosody/breaths; `quiet` suppresses autonomous sounds."
+          backchannel:
+            type: object
+            description: 'Optional autonomous backchannel sensitivity settings. Not used with `own_speech: "quiet"`.'
+            properties:
+              strength:
+                type: integer
+                minimum: 1
+                maximum: 10
+                description: How readily the model backchannels at caller pauses and acknowledges turns (`1`–`10`). Omit for the server default.
           playback:
             type: object
             properties:
@@ -375,6 +392,7 @@ components:
           - limits
           - text_rules
           - audio
+          - noise_cancellation
         properties:
           seq:
             type: integer
@@ -511,6 +529,11 @@ components:
             type: string
           text:
             type: string
+          language:
+            type:
+              - string
+              - "null"
+            description: Detected ISO 639-1 language code of `text`, or `null` when unavailable.
           agent:
             $ref: "#/components/schemas/AgentSnapshot"
       examples:
@@ -520,6 +543,7 @@ components:
             eager_id: e_01
             turn_id: t_01
             text: Can I get a burger meal
+            language: en
             agent:
               reply_id: null
               state: idle
@@ -574,6 +598,11 @@ components:
             type: string
           text:
             type: string
+          language:
+            type:
+              - string
+              - "null"
+            description: Detected ISO 639-1 language code of `text`, or `null` when unavailable.
           kind:
             type: string
             enum:
@@ -597,6 +626,7 @@ components:
             type: turn.committed
             turn_id: t_01
             text: Can I get a burger meal
+            language: en
             kind: turn
             approved_eager_id: e_01
             lead_ms: 280
@@ -615,6 +645,7 @@ components:
         required:
           - seq
           - type
+          - turn_id
           - reason
           - agent
         properties:
@@ -623,6 +654,9 @@ components:
           type:
             type: string
             const: turn.dropped
+          turn_id:
+            type: string
+            description: Turn ID carried by earlier `turn.speech_started`, `turn.eager`, or `turn.interim` events for this sound, if any.
           reason:
             type: string
             enum:
@@ -677,6 +711,53 @@ components:
           turn_id:
             type: string
           text:
+            type: string
+          language:
+            type:
+              - string
+              - "null"
+            description: Detected ISO 639-1 language code of `text`, or `null` when unavailable.
+    TurnSpeechStarted:
+      name: turn.speech_started
+      title: turn.speech_started
+      contentType: application/msgpack
+      description: 'Emitted when the service begins tracking a sound on the caller audio stream (`turns.speech_started: true`). Any sound — speech, background noise, a cough, or echo — can trigger this event; it does not decide a turn, so do not send `reply.cancel` on `turn.speech_started` alone.'
+      payload:
+        type: object
+        required:
+          - seq
+          - type
+          - turn_id
+          - at_ms
+        properties:
+          seq:
+            type: integer
+          type:
+            type: string
+            const: turn.speech_started
+          turn_id:
+            type: string
+          at_ms:
+            type: integer
+            description: Session output timestamp where the tracked caller sound started.
+    TurnSpeechEnded:
+      name: turn.speech_ended
+      title: turn.speech_ended
+      contentType: application/msgpack
+      description: 'Emitted when the service finishes tracking the sound opened by `turn.speech_started` (`turns.speech_started: true`). Marks the end of tracking for that `turn_id` and does not necessarily mean the caller is silent.'
+      payload:
+        type: object
+        required:
+          - seq
+          - type
+          - turn_id
+        properties:
+          seq:
+            type: integer
+          type:
+            type: string
+            const: turn.speech_ended
+          turn_id:
             type: string
     ReplyStarted:
       name: reply.started
@@ -757,6 +838,7 @@ components:
             enum:
               - caller
               - client
+              - replaced
           heard_text:
             type: string
           basis:
@@ -923,7 +1005,6 @@ components:
               - "null"
             enum:
               - caller
-              - agent
               - null
   schemas:
     AgentSnapshot:
