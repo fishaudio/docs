@@ -84,7 +84,7 @@ Create an [API key](/developer-guide/getting-started/api-key) and set `FISH_API_
 
 Every example on this page selects `transcribe-2-pro`, except the `transcribe-1-pro` language hint example under [Language](#language). The examples below also request timestamps.
 
-Install the Python SDK first: `pip install fish-audio-sdk`.
+Install the Python SDK first: `pip install --upgrade "fish-audio-sdk>=1.5.0"`.
 
 <CodeGroup>
 
@@ -97,11 +97,10 @@ client = FishAudio()  # reads FISH_API_KEY
 with open("speech.wav", "rb") as f:
     result = client.asr.transcribe(
         audio=f.read(),
+        model="transcribe-2-pro",
         include_timestamps=True,
-        request_options=RequestOptions(
-            timeout=900,  # long recordings can take several minutes
-            additional_headers={"model": "transcribe-2-pro"},
-        ),
+        # long recordings can take several minutes
+        request_options=RequestOptions(timeout=900),
     )
 
 print(result.text)
@@ -117,6 +116,7 @@ curl --request POST https://api.fish.audio/v1/asr \
 ```
 
 ```javascript JavaScript (Node.js 20+)
+// Save as transcribe.mjs: top-level await needs an ES module
 import { readFile } from "node:fs/promises";
 
 const form = new FormData();
@@ -166,10 +166,8 @@ Each segment is `{ "text", "start", "end" }`, with times in **seconds**. Segment
 ```python Python
 result = client.asr.transcribe(
     audio=audio_bytes,
+    model="transcribe-2-pro",
     include_timestamps=True,
-    request_options=RequestOptions(
-        additional_headers={"model": "transcribe-2-pro"}
-    ),
 )
 
 print(f"{result.duration:.1f}s total")
@@ -436,6 +434,7 @@ curl --request POST https://api.fish.audio/v1/asr \
 ```
 
 ```javascript JavaScript (Node.js 20+)
+// Save as transcribe.mjs: top-level await needs an ES module
 import { readFile } from "node:fs/promises";
 
 const form = new FormData();
@@ -497,14 +496,12 @@ If the language cannot be determined (for example, very short audio), `language_
 <CodeGroup>
 
 ```python Python
-pro = RequestOptions(additional_headers={"model": "transcribe-1-pro"})
-
 # Auto-detect
-result = client.asr.transcribe(audio=audio_bytes, request_options=pro)
+result = client.asr.transcribe(audio=audio_bytes, model="transcribe-1-pro")
 
 # Provide a language hint
 result = client.asr.transcribe(
-    audio=audio_bytes, language="zh", request_options=pro
+    audio=audio_bytes, language="zh", model="transcribe-1-pro"
 )
 
 ```
@@ -557,6 +554,7 @@ Set your HTTP client's timeout accordingly. The official SDKs' default timeout c
 - Node.js: the built-in `fetch` stops waiting for a response after 5 minutes, even if you pass a longer `AbortSignal`. For longer requests, use `fetch` from the `undici` package with a dispatcher that waits longer. `undici` 7 runs on Node.js 20.18.1 and later; `undici` 8 requires Node.js 22.19 or later.
 
 ```javascript
+// Save as transcribe.mjs: top-level await needs an ES module
 import { readFile } from "node:fs/promises";
 import { Agent, FormData, fetch } from "undici"; // npm install undici@7
 
@@ -612,7 +610,7 @@ The error body depends on where the error comes from:
 
 Retry 429 and 5xx responses with exponential backoff; 429 responses have no `Retry-After` header. Do not retry other 4xx responses; change the request first. New `code` values may be added; handle unknown codes by HTTP status. See the [API reference](/api-reference/endpoint/openapi-v1/speech-to-text#errors) for every status and code.
 
-With the Python SDK, a failed request raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx). `e.status` is the HTTP status, and `e.body` is the raw response body, where Pro model errors carry `code` and `request_id`:
+With the Python SDK, a failed request raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx; since `fish-audio-sdk` 1.10.0 also `BadRequestError` for 400, and `e.trace_id` and `e.error_code` for support). A request that gets no response raises `APIConnectionError` since 1.10.0 (httpx's own error before). `e.status` is the HTTP status, and `e.body` is the raw response body, where Pro model errors carry `code` and `request_id`:
 
 ```python
 import json
@@ -620,12 +618,7 @@ import json
 from fishaudio.exceptions import APIError
 
 try:
-    result = client.asr.transcribe(
-        audio=audio_bytes,
-        request_options=RequestOptions(
-            additional_headers={"model": "transcribe-2-pro"}
-        ),
-    )
+    result = client.asr.transcribe(audio=audio_bytes, model="transcribe-2-pro")
 except APIError as e:
     try:
         error = json.loads(e.body or "{}")
@@ -651,10 +644,8 @@ async def main():
     with open("speech.wav", "rb") as f:
         result = await client.asr.transcribe(
             audio=f.read(),
-            request_options=RequestOptions(
-                timeout=900,
-                additional_headers={"model": "transcribe-2-pro"},
-            ),
+            model="transcribe-2-pro",
+            request_options=RequestOptions(timeout=900),
         )
     print(result.text)
 
@@ -670,12 +661,13 @@ from fishaudio.core import RequestOptions
 
 async def transcribe_all(paths):
     client = AsyncFishAudio()
-    pro = RequestOptions(
-        timeout=900, additional_headers={"model": "transcribe-2-pro"}
-    )
+    options = RequestOptions(timeout=900)
     clips = [open(p, "rb").read() for p in paths]
     return await asyncio.gather(*[
-        client.asr.transcribe(audio=clip, request_options=pro) for clip in clips
+        client.asr.transcribe(
+            audio=clip, model="transcribe-2-pro", request_options=options
+        )
+        for clip in clips
     ])
 
 for result in asyncio.run(transcribe_all(["speech.wav"])):
@@ -684,7 +676,7 @@ for result in asyncio.run(transcribe_all(["speech.wav"])):
 
 ### Direct API (MessagePack)
 
-`POST /v1/asr` also accepts a [MessagePack](https://msgpack.org) body instead of multipart form data, the same path the API reference links to for low-overhead, server-side calls. Calling the API directly also lets you send the request fields the Python SDK cannot, such as `diarize`. Pack the audio bytes and options into one payload and set `Content-Type: application/msgpack`:
+`POST /v1/asr` also accepts a [MessagePack](https://msgpack.org) body instead of multipart form data, the same path the API reference links to for low-overhead, server-side calls. Calling the API directly also lets you send request fields that Python SDK versions before 1.9.0 cannot, such as `diarize`. Pack the audio bytes and options into one payload and set `Content-Type: application/msgpack`:
 
 ```python
 import os

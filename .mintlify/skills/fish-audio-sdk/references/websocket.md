@@ -48,7 +48,7 @@ asyncio.run(main())
 
 `stream_websocket` keyword params mirror `convert`: `reference_id`, `references`, `format`, `latency`, `speed`, `config`, `model` (default `"s3-pro"` from `fish-audio-sdk` 1.8.0; `"s2.1-pro"` in 1.7.x, see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`), plus `ws_options` (a `WebSocketOptions` for keepalive/message-size tuning). The sync version also accepts `max_workers` (default `10`) for its background sender thread; the async version does not.
 
-When the call gives no voice (no `reference_id` or `references`, neither as an argument nor in `config`), the default voice speaks. An unknown `reference_id` makes the server send an `error` event (`Reference not found`) and no audio, and the server does not always close the connection: `fish-audio-sdk` 1.8.1 does not raise on that event and the iterator waits for as long as the connection stays open, so check the id first with `client.voices.get(voice_id)`, or `await client.voices.get(voice_id)` on `AsyncFishAudio` (raises `NotFoundError`). The JS SDK (`fish-audio` 0.5.0) emits `RealtimeEvents.ERROR` with that message, then `CLOSE`.
+When the call gives no voice (no `reference_id` or `references`, neither as an argument nor in `config`), the default voice speaks. An unknown `reference_id` makes the server send an `error` event (`Reference not found`) and no audio. Since `fish-audio-sdk` 1.9.0, `stream_websocket` raises `WebSocketError` on that event; 1.8.1 and earlier do not raise and the iterator waits for as long as the connection stays open (the server does not always close it). To catch a wrong id before streaming, check it with `client.voices.get(voice_id)`, or `await client.voices.get(voice_id)` on `AsyncFishAudio` (raises `NotFoundError`). The JS SDK emits `RealtimeEvents.ERROR` with that message, then `CLOSE`; from `fish-audio` 0.7.0 the error is a `RealtimeTTSError`.
 
 For manual control, yield events instead of strings:
 
@@ -68,7 +68,7 @@ The SDK sends the start/stop frames for you; you only supply text/flush.
 Returns a `RealtimeConnection`; subscribe to events with `RealtimeEvents`. Set `request.text` to `""` and stream the real text via the second argument.
 
 ```ts
-import { FishAudioClient, RealtimeEvents } from "fish-audio";
+import { FishAudioClient, FishAudioError, RealtimeEvents, RealtimeTTSError } from "fish-audio";
 import { writeFile } from "node:fs/promises";
 
 const client = new FishAudioClient();
@@ -95,10 +95,17 @@ connection.on(RealtimeEvents.AUDIO_CHUNK, audio => {
   if (audio instanceof Uint8Array || Buffer.isBuffer(audio))
     chunks.push(Buffer.from(audio));
 });
-// Needs fish-audio 0.5.0 or later, which also reports a text source that throws.
+// Needs fish-audio 0.7.0 or later for RealtimeTTSError and status errors.
 connection.on(RealtimeEvents.ERROR, err => {
   failed = true; // CLOSE follows
-  console.error(err);
+  if (err instanceof RealtimeTTSError) {
+    // failed after connecting: server error ("Reference not found") or early close (closeCode)
+    console.error(err.message, err.closeCode, err.rawResponse?.headers.get("x-fish-trace-id"));
+  } else if (err instanceof FishAudioError) {
+    console.error("refused:", err.statusCode, err.message); // e.g. 401 invalid key
+  } else {
+    console.error(err); // network error, or your text source threw
+  }
 });
 connection.on(RealtimeEvents.CLOSE, async () => {
   if (failed) {
@@ -114,4 +121,4 @@ connection.on(RealtimeEvents.CLOSE, async () => {
 ## Protocol notes
 
 - The close frame's event literal is **`"stop"`**, not `"close"` (handled for you by both SDKs; relevant only if you drop to raw frames; use the `fish-audio-api` skill for that).
-- Python (`fish-audio-sdk` 1.8.1): which exception a failed stream raises, and when it arrives inside an exception group, is in the cookbook tip at `https://docs.fish.audio/developer-guide/sdk-guide/cookbook/realtime-llm-to-speech`. An `error` event raises nothing and the stream waits. JS (`fish-audio` 0.5.0): an `ERROR` event, then `CLOSE`, also when the text source throws. Retry with a new call.
+- Python (`fish-audio-sdk` 1.10.0): a refused handshake raises the status class (`AuthenticationError` for 401, ...); a stream the server ends with an error raises `WebSocketError`; a lost connection raises `WebSocketConnectionError` (subclass of `WebSocketError` and `APIConnectionError`). All are `FishAudioError` with `e.trace_id`. Older versions: see the cookbook tip at `https://docs.fish.audio/developer-guide/sdk-guide/cookbook/realtime-llm-to-speech`. JS (`fish-audio` 0.7.0): an `ERROR` event, then `CLOSE`, also when the text source throws; the error is the status class for a refused handshake, `RealtimeTTSError` for a failed stream. Retry with a new call.

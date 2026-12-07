@@ -96,7 +96,7 @@ file.end();
 
 ## Stream from an LLM
 
-When text arrives token by token, feed a generator to `stream_websocket`. It opens a WebSocket, sends text as you produce it, and yields audio chunks back, so speech keeps pace with your model. The Python example plays the reply with `ffplay`, which comes with [FFmpeg](https://ffmpeg.org/download.html); install FFmpeg so that `ffplay` is on your `PATH`.
+When text arrives token by token, feed a generator to `stream_websocket` (in JavaScript, to `textToSpeech.convertRealtime`). It opens a WebSocket, sends text as you produce it, and yields audio chunks back, so speech keeps pace with your model. The Python example plays the reply with `ffplay`, which comes with [FFmpeg](https://ffmpeg.org/download.html); install FFmpeg so that `ffplay` is on your `PATH`.
 
 <CodeGroup>
 ```python Python
@@ -121,6 +121,47 @@ with subprocess.Popen(
         player.stdin.flush()
 ```
 
+```javascript JavaScript
+import { FishAudioClient, FishAudioError, RealtimeEvents, RealtimeTTSError } from "fish-audio";
+import { createWriteStream } from "fs";
+
+const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
+
+async function* llmTokens() {
+  // Replace with your real streaming LLM call
+  for (const token of ["The ", "first ", "move ", "sets ", "everything ", "in ", "motion."]) {
+    yield token;
+  }
+}
+
+// text stays empty: the text comes from llmTokens()
+const connection = await client.textToSpeech.convertRealtime(
+  { text: "", format: "mp3" },
+  llmTokens(),
+  "s3-pro"
+);
+
+const file = createWriteStream("out.mp3");
+connection.on(RealtimeEvents.AUDIO_CHUNK, (audio) => {
+  file.write(Buffer.from(audio)); // or play / forward each chunk as it arrives
+});
+connection.on(RealtimeEvents.ERROR, (err) => {
+  process.exitCode = 1;
+  if (err instanceof RealtimeTTSError) {
+    // The stream failed after connecting: the server reported an error, such as
+    // "Reference not found", or the connection closed early (closeCode).
+    const traceId = err.rawResponse?.headers.get("x-fish-trace-id");
+    console.error("Stream failed:", err.message, err.closeCode ?? "", traceId ?? "");
+  } else if (err instanceof FishAudioError) {
+    // The server refused the connection, such as 401 for an invalid API key.
+    console.error("Connection refused:", err.statusCode, err.message);
+  } else {
+    console.error(err); // a network error, or an error from your text source
+  }
+});
+connection.on(RealtimeEvents.CLOSE, () => file.end()); // the stream is over
+```
+
 ```bash API (WebSocket)
 # Token-level streaming uses the WebSocket endpoint, not curl.
 # The Python SDK's stream_websocket() handles the protocol for you.
@@ -129,7 +170,9 @@ with subprocess.Popen(
 ```
 </CodeGroup>
 
-The samples on this page use the default voice. To speak in another voice, pass its id as `reference_id`, for example `reference_id="9a9cf47702da476aa4629e2506d4a857"` (a public English voice; replace it with any voice from the [Voice Library](/overview/platform) or your own [clone](/features/voice-cloning)). The id is the last part of the voice's page URL (`https://fish.audio/m/<id>`). If no voice has that id, the server answers with an `error` event (`Reference not found`), sends no audio, and does not always close the connection. With `fish-audio-sdk` 1.8.1, `stream_websocket` does not raise on that event and waits for as long as the connection stays open. To catch a wrong id before you stream, look it up first: `client.voices.get(voice_id)` (with `AsyncFishAudio`, `await client.voices.get(voice_id)`) raises `NotFoundError` for an id that doesn't exist.
+The JavaScript example needs `fish-audio` 0.7.0 or later (`npm install fish-audio`) and runs in Node.js only. Always attach an `ERROR` listener: when a stream fails, `ERROR` comes before `CLOSE`, and an `error` event with no listener is thrown. `RealtimeTTSError` is new in 0.7.0; earlier versions report a failed stream, and a refused connection, as a plain `Error` without a status. After a stream the server finished, the connection stays open for another `StartEvent` but does not keep Node.js running; after a failure, call `convertRealtime()` again.
+
+The samples on this page use the default voice. To speak in another voice, pass its id as `reference_id`, for example `reference_id="9a9cf47702da476aa4629e2506d4a857"` (a public English voice; replace it with any voice from the [Voice Library](/overview/platform) or your own [clone](/features/voice-cloning)). The id is the last part of the voice's page URL (`https://fish.audio/m/<id>`). If no voice has that id, the server answers with an `error` event (`Reference not found`) and sends no audio. Since `fish-audio-sdk` 1.9.0, `stream_websocket` raises `WebSocketError` on that event (with `e.trace_id` since 1.10.0); in the JavaScript SDK, `ERROR` gets a `RealtimeTTSError`. With `fish-audio-sdk` 1.8.1 and earlier, `stream_websocket` does not raise on that event and waits for as long as the connection stays open, which the server does not always close. To catch a wrong id before you stream, look it up first: `client.voices.get(voice_id)` (with `AsyncFishAudio`, `await client.voices.get(voice_id)`) raises `NotFoundError` for an id that doesn't exist.
 
 `fishaudio.utils.play()` is not a streaming player: it collects every chunk it is given before it starts playing, and each call starts a new player. Calling it per chunk plays fragments one after another with a gap, and calling it on the stream waits for the last chunk.
 
@@ -148,23 +191,59 @@ The samples on this page use the default voice. To speak in another voice, pass 
 
 ## Control where audio generates
 
-The WebSocket buffers incoming text and generates audio once it has enough context for natural-sounding speech, so you don't need to batch tokens yourself. When you *do* want a clean break (end of a sentence, a deliberate pause, or the end of a turn), yield a `FlushEvent` to force generation immediately. Wrap text in a `TextEvent` if you prefer explicit events over bare strings.
+The WebSocket buffers incoming text and generates audio once it has enough context for natural-sounding speech, so you don't need to batch tokens yourself. Two things to know when your text arrives with pauses:
 
-```python
+- The server starts generating once it has about 50 characters.
+- It keeps the last sentence it has received until more text, a `flush` event, or the end of the stream arrives.
+
+So when your text source stays open but quiet, for example while your LLM runs a tool after "One moment." or between two turns on one connection, that sentence is not spoken until the pause ends. A `flush` makes the server generate everything buffered so far, now.
+
+Flush at the end of a sentence or right before a pause. A flush after a complete sentence keeps the words; at most it makes that sentence break a little longer. A flush inside a sentence adds pauses and can change the words: "The fee is 3." followed by a flush and "5 dollars" is read "three, five dollars".
+
+The SDKs send this flush for you: when the text sent so far ends a sentence and your text source then gives nothing for 300 ms, they send one `flush`. They flush only at the end of a sentence, never after a number such as "3."; an abbreviation such as "Dr." just before a pause counts as an end. This needs `fish-audio-sdk` 1.11.0 (Python), `fish-audio` 0.8.0 (JavaScript) or `fish-audio-go` 1.5.0; turn it off with `auto_flush=False`, `{ autoFlush: false }` or `WebSocketOptions.AutoFlush`. When a line before a pause ends without punctuation, or you want every flush under your own control, put a flush in the text stream yourself, at the place where the server should speak what it has:
+
+<CodeGroup>
+```python Python
 from fishaudio import FishAudio
-from fishaudio.types import TextEvent, FlushEvent
+from fishaudio.types import FlushEvent
 
 client = FishAudio()
 
-def script():
-    yield TextEvent(text="First sentence. ")
-    yield "Second sentence. "
-    yield FlushEvent()        # generate everything buffered so far, now
-    yield "Third sentence."
+def reply():
+    yield "Let me check that for you"
+    yield FlushEvent()        # spoken now, not after the tool call
+    flight = look_up_flight() # your tool call
+    yield f"Your flight leaves at {flight.time}."
 
-for chunk in client.tts.stream_websocket(script()):
+for chunk in client.tts.stream_websocket(reply()):
     ...  # play or forward each chunk
 ```
+
+```javascript JavaScript
+import { FishAudioClient, FlushEvent } from "fish-audio";
+
+const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
+
+async function* reply() {
+  yield "Let me check that for you";
+  yield new FlushEvent(); // spoken now, not after the tool call
+  const flight = await lookUpFlight(); // your tool call
+  yield `Your flight leaves at ${flight.time}.`;
+}
+
+const connection = await client.textToSpeech.convertRealtime({ text: "" }, reply(), "s3-pro");
+```
+
+```go Go
+textChan <- "Let me check that for you"
+textChan <- fishaudio.Flush // spoken now, not after the tool call
+flight := lookUpFlight()    // your tool call
+textChan <- "Your flight leaves at " + flight.Time + "."
+close(textChan)
+```
+</CodeGroup>
+
+`FlushEvent` in the Python text stream works in today's `fish-audio-sdk` too. In JavaScript, `FlushEvent` in the text stream and `fishaudio.Flush` in Go need the versions above. Without an SDK, send `{"event": "flush"}` on the socket (see the [live TTS protocol reference](/api-reference/endpoint/websocket/tts-live)).
 
 ## Tune latency vs. quality
 

@@ -4,6 +4,64 @@ description: "Complete release history and version updates for all Fish Audio pr
 icon: "clock-rotate-left"
 rss: true
 ---
+<Update label="SDKs: transcribe-stream-2 is the default realtime speech-to-text model" description="December 7, 2026" tags={["Fish Audio"]}>
+  ## SDKs: transcribe-stream-2 is the default realtime speech-to-text model
+
+  In `fish-audio-sdk` 1.12.0 (Python), `fish-audio` 0.9.0 (JavaScript) and `fish-audio-go` 1.6.0, realtime transcription without a `model` uses `transcribe-stream-2`, the recommended model, instead of `transcribe-stream-1`. It costs \$0.26 per session hour (\$0.12 through December 31, 2026) instead of \$0.36. Turns can be split differently, and `text_format` and `primary_speaker` work without naming the model. One call that worked before now fails: `language_hints` with more than one language, or with a code the API does not support, was ignored by `transcribe-stream-1` and ends a `transcribe-stream-2` session with `invalid_config`. To keep the earlier model, pass `transcribe-stream-1` as the model.
+
+  The API serves a realtime model name it does not know with `transcribe-stream-1` and reports no error, so a misspelled name went unnoticed. The SDKs now compare the name they asked for with the model in `session_started` and warn when they differ: a `UserWarning` in Python, a Node.js warning with code `FISH_AUDIO_OTHER_MODEL_SERVED` in JavaScript, and a `log/slog` warning in Go. The warning changes nothing else: the session is the one the API gave you, with `transcribe-stream-1` and its rules, so it still refuses `text_format` and `primary_speaker`.
+
+  The Go SDK also takes the `transcribe-stream-2` options `TextFormat`, `PrimarySpeaker` and `LanguageHints`.
+
+  [Realtime speech to text](/features/speech-to-text/realtime) | Release notes: [Python](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.12.0), [JavaScript](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.9.0), [Go](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.6.0)
+</Update>
+
+<Update label="Compatible APIs: provider.options keys and Realtime ignored-header lists" description="December 7, 2026" tags={["Fish Audio"]}>
+  ## Compatible APIs: provider.options keys and Realtime ignored-header lists
+
+  Until December 7, 2026, OpenAI-protocol speech and chat-synthesis requests sent every key of `provider.options.fish-audio` to Fish Audio. Now only the keys that name a native TTS parameter are sent. Any other key (`stream`, `diarize`, …) is left out, the synthesis runs as usual, and the key is listed in the `Fish-Ignored-Provider-Options` response header.
+
+  On an OpenAI Realtime session, the `Fish-Ignored-Headers` list on the handshake response now holds only the headers that no operation in the session uses or refuses. A session opened for synthesis no longer lists `X-Fish-Diarize`, which fails its audio commits, and a session opened for transcription no longer lists synthesis parameters such as `X-Fish-Reference-Id`, which fail `response.create`.
+
+  [`provider.options` in the request body](/developer-guide/compat/capabilities#provider-options-in-the-request-body) | [On transcription requests](/developer-guide/compat/capabilities#on-transcription-requests)
+</Update>
+
+<Update label="SDKs: realtime speech during pauses, and transcribe-stream-2 options" description="December 5, 2026" tags={["Fish Audio"]}>
+  ## SDKs: realtime speech during pauses, and transcribe-stream-2 options
+
+  `fish-audio-sdk` 1.11.0 (Python), `fish-audio` 0.8.0 (JavaScript) and `fish-audio-go` 1.5.0 send a `flush` for you in realtime text to speech. The server keeps the last sentence it has received until more text, a `flush` or the end of the stream arrives, so a line such as "One moment." was not spoken until your LLM's tool call had finished. Now, when the text sent so far ends a sentence and your text source then gives nothing for 300 ms, the SDK sends one `flush` and the sentence is spoken during the pause. It checks punctuation only, and does not flush after a number such as "3.", so a line that ends in a number ("Your gate is 2.") needs a flush of your own. This is on by default; turn it off with `auto_flush=False`, `{ autoFlush: false }` or `WebSocketOptions.AutoFlush`. To flush at a place you choose, put `FlushEvent` (Python, JavaScript) or `fishaudio.Flush` (Go) in the text stream.
+
+  The Python and JavaScript SDKs also take the `transcribe-stream-2` options for realtime transcription, `text_format`, `primary_speaker` and `language_hints`; the default model stays `transcribe-stream-1`. In both, a realtime transcription whose connection is closed before `session_done`, other than by your own `close()`, now raises an error (`ASRRealtimeError` with `close_code` 1000, `RealtimeSTTError` with `closeCode` 1000) instead of ending as if the transcript were complete. In Python, `close()` on a realtime stream works from another thread, and `tts.stream_websocket` returns a `TTSAudioStream`: check `isinstance(x, collections.abc.Generator)` instead of `inspect.isgenerator(x)`.
+
+  [Realtime text to speech](/features/text-to-speech/realtime) | [Realtime speech to text](/features/speech-to-text/realtime) | Release notes: [Python](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.11.0), [JavaScript](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.8.0), [Go](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.5.0)
+</Update>
+
+<Update label="Python SDK 1.10: one error family" description="December 5, 2026" tags={["Fish Audio"]}>
+  ## Python SDK 1.10: one error family
+
+  In `fish-audio-sdk` 1.10.0, every failure of the API or of the connection raises a `FishAudioError`, so one `except FishAudioError` catches them all. Connection failures and timeouts raise `APIConnectionError` and `APITimeoutError` instead of httpx's errors, a refused `tts.stream_websocket` handshake raises the class for its status (such as `AuthenticationError`) instead of `httpx_ws.WebSocketUpgradeError`, a lost realtime connection raises `WebSocketConnectionError`, and `400`, `402` and `422` get `BadRequestError`, `PaymentRequiredError` and `UnprocessableEntityError`. Every error has `trace_id` and `error_code`; include both when you contact support. Code that catches the httpx and httpx-ws classes keeps working, but those catches are deprecated.
+
+  [Errors & Retries](/developer-guide/sdk-guide/python/errors) | [Release notes](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.10.0)
+</Update>
+
+<Update label="JavaScript SDK 0.7.0: realtime text-to-speech errors" description="December 4, 2026" tags={["Fish Audio"]}>
+  ## JavaScript SDK 0.7.0: realtime text-to-speech errors
+
+  In `fish-audio` 0.7.0, a refused `textToSpeech.convertRealtime()` connection emits the SDK's error class for its status, the same as a refused realtime transcription: for a wrong API key, `UnauthorizedError` with the message `HTTP 401: Invalid Token`, `statusCode`, `body` and `rawResponse`, instead of a plain `Error` with the message `Unexpected server response: 401`. A stream that fails after the connection was made emits `RealtimeTTSError`, a new subclass of `FishAudioError`, with the same message as before, `closeCode` when the connection closed before the stream finished, and `rawResponse`, whose headers carry the trace id. A refusal is the stream's only `ERROR`, and `CLOSE` follows it. If your code matched the old message text or checked for a plain `Error`, use `instanceof` or `statusCode` instead.
+
+  [Realtime text to speech](/features/text-to-speech/realtime) | [Release notes](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.7.0)
+</Update>
+
+<Update label="Compatible APIs: /tts/live WebSocket handshakes and X-Fish-Model on synthesis" description="December 4, 2026" tags={["Fish Audio"]}>
+  ## Compatible APIs: /tts/live WebSocket handshakes and X-Fish-Model on synthesis
+
+  Until December 4, 2026, handshakes on the `/tts/live` WebSocket of the Compatible APIs (`wss://api.fish.audio/compat/v1/tts/live`, and the same path under `/compat/api/v1` and `/compat/openai/v1`) were refused with a 400 error, even when they carried no `X-Fish-*` headers. This is fixed.
+
+  Since December 4, 2026, `X-Fish-Model` (or `model` in `provider.options.fish-audio`) on a synthesis request selects the speech model. The value must be an exact Fish speech model name, such as `s3-pro` or `fish-audio/s3-pro`; any other value is refused with a 400 error.
+
+  [Compatibility](/developer-guide/compat/capabilities#x-fish-request-headers)
+</Update>
+
 <Update label="Fish Audio S3 Pro Free" description="December 2, 2026" tags={["Fish Audio"]}>
   ## Fish Audio S3 Pro Free
 
