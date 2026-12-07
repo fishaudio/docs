@@ -62,6 +62,30 @@ rss: true
   [Compatibility](/developer-guide/compat/capabilities#x-fish-request-headers)
 </Update>
 
+<Update label="JavaScript SDK 0.6.0: Pro transcription options and an error class per status" description="December 3, 2026" tags={["Fish Audio"]}>
+  ## JavaScript SDK 0.6.0: Pro transcription options and an error class per status
+
+  `fish-audio` 0.6.0 adds the Pro-model options to `speechToText.convert()`: `tag_audio_events`, `diarize` (`"auto"`, `true` or `false`), `num_speakers`, `min_speakers` and `max_speakers`, and for `transcribe-2-pro` also `text_format`, `verbatim` and `keyterms`. The result has `speaker_turns`. For a plain transcript on `transcribe-2-pro`, send `diarize: false` and `tag_audio_events: false`. A `speechToText.convert()` request that sends no model, and so runs on `transcribe-1` until it retires on December 31, 2026, now emits a Node.js `DeprecationWarning` (code `FISH_AUDIO_DEPRECATED_MODEL`); pass any model to silence it.
+
+  An HTTP error is now thrown as the class for its status, each a subclass of `FishAudioError`: `BadRequestError`, `UnauthorizedError`, the new `PaymentRequiredError`, `ForbiddenError`, `NotFoundError`, `UnprocessableEntityError`, `TooEarlyError`, the new `TooManyRequestsError` and the new `ServerError` (500 to 599). The message is one line with the API's reason, such as `HTTP 404: Model not found`, instead of `Status code: 404` and the body as indented JSON; the whole body stays in `error.body`. A timeout throws `FishAudioTimeoutError` instead of a `FishAudioError` with the message `"timeout"`. Voice `tags` and `texts` are sent as lists, so `tags: ["narration", "calm"]` is no longer stored as the single tag `"narration,calm"`. Realtime text to speech works with a `baseUrl` that ends in `/`, which the API refused with 403 before.
+
+  Upgrade notes: if your code matched `error.message`, use `instanceof` and `statusCode`, or read `error.body`. `voices.delete()` and `voices.update()` are typed as returning nothing and `voice.samples` as `ModelSample[]`, so code that read `.status` or a field directly on `samples` no longer compiles; both were wrong at run time. A process run with `--throw-deprecation` stops on its first transcription without a model.
+
+  [Status error classes](/api-reference/sdk/javascript/api-reference#status-error-classes) | [JavaScript SDK upgrade notes](/api-reference/sdk/javascript/api-reference#upgrade-notes) | [Release notes](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.6.0)
+</Update>
+
+<Update label="JavaScript SDK 0.5.0: retiring-model warnings and realtime text-to-speech failures" description="December 3, 2026" tags={["Fish Audio"]}>
+  ## JavaScript SDK 0.5.0: retiring-model warnings and realtime text-to-speech failures
+
+  In `fish-audio` 0.5.0, a request that sends `s1` to text to speech or `transcribe-1` to speech to text emits a Node.js `DeprecationWarning` (code `FISH_AUDIO_DEPRECATED_MODEL`) with the retirement date and the replacement, once per model. Listeners of a realtime text-to-speech connection are typed per event, so `connection.on(RealtimeEvents.AUDIO_CHUNK, (chunk: Uint8Array) => …)` compiles under `strict`. `APICreditResponse.has_free_credit` is typed `boolean | null`, as the API can return `null`.
+
+  In `textToSpeech.convertRealtime()`, an error thrown by your `textStream` is emitted as `RealtimeEvents.ERROR`, then `CLOSE`. Before, it was swallowed and the partial text was spoken as if the stream had succeeded.
+
+  Upgrade notes: a realtime text-to-speech stream that fails now closes its connection, and `send()` then throws `WebSocket is not connected`; call `convertRealtime()` again for the next stream. A connection whose stream the server finished stays open, as before. Nothing of a stream is emitted after its `CLOSE` or after `connection.close()`, a message that cannot be decoded ends the stream, and an exception thrown by an `AUDIO_CHUNK` listener is thrown from the listener instead of being emitted as `ERROR`.
+
+  [Realtime text to speech](/features/text-to-speech/realtime) | [JavaScript SDK upgrade notes](/api-reference/sdk/javascript/api-reference#upgrade-notes) | [Release notes](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.5.0)
+</Update>
+
 <Update label="Fish Audio S3 Pro Free" description="December 2, 2026" tags={["Fish Audio"]}>
   ## Fish Audio S3 Pro Free
 
@@ -116,6 +140,20 @@ rss: true
   [Models overview](/developer-guide/models-pricing/models-overview) | [S3 Pro model card](/developer-guide/models-pricing/models/s3-pro) | [Quick Start](/developer-guide/getting-started/quickstart)
 </Update>
 
+<Update label="JavaScript SDK 0.4.0: S3 Pro by default" description="December 2, 2026" tags={["Fish Audio"]}>
+  ## JavaScript SDK 0.4.0: S3 Pro by default
+
+  `fish-audio` 0.4.0 changes the default text-to-speech model from `s2.1-pro` to `s3-pro`, for `textToSpeech.convert()` and `textToSpeech.convertRealtime()`. On `s3-pro` the service manages `chunk_length`, `temperature` and `top_p` itself. To keep `s2.1-pro`, pass it as the model: `convert(request, "s2.1-pro")` or `convertRealtime(request, textStream, "s2.1-pro")`. The `Backends` type names `s3-pro` and `s3-pro-free`, and the `STTModel` type names `transcribe-2-pro`, the recommended speech-to-text model. `s1` and `transcribe-1` retire on December 31, 2026.
+
+  `TTSRequest.language` takes a BCP-47 tag such as `es-MX`, which changes how numbers, dates, units and symbols are spelled out, not the voice. Both realtime connections take per-call `headers`, and the client's `headers` are now sent on the realtime text-to-speech handshake too, except `Authorization` and `model`. The stream of `speechToText.convertRealtime()` has `rawResponse`, so `stream.rawResponse?.headers.get("x-fish-trace-id")` gives a session's trace ID, and the error of a refused realtime transcription carries `rawResponse` too. `STTResponse` has `request_id`.
+
+  Fixes: a header such as `authorization` written in another spelling than the SDK's replaces the SDK's instead of being joined to it, which the API answered with 401. A text-to-speech field set to `undefined` is left out instead of being sent as nil, which got 400. `textToSpeech.convertRealtime()` emits a request the server rejects, such as `Reference not found`, as `RealtimeEvents.ERROR` followed by `CLOSE`; before, nothing was emitted. Its open connection no longer keeps a Node.js script running.
+
+  Upgrade notes: attach a `RealtimeEvents.ERROR` listener to a realtime text-to-speech connection. A rejected request or a connection that closes during a stream now emits `ERROR` before `CLOSE`, and without a listener the connection throws it. `CLOSE` is emitted once per stream, and `convertRealtime()` stops reading `textStream` when the stream is over.
+
+  [JavaScript SDK upgrade notes](/api-reference/sdk/javascript/api-reference#upgrade-notes) | [Release notes](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.4.0)
+</Update>
+
 <Update label="Python SDK 1.8: S3 Pro by default" description="December 2, 2026" tags={["Fish Audio"]}>
   ## Python SDK 1.8: S3 Pro by default
 
@@ -144,6 +182,16 @@ rss: true
   Five updates apply to existing API clients. A test run's `status` can now be `cancelled`, so clients validating status values must accept it. A batch can now have cancelled runs, counted in `cancelled` and not in `errors`, so a pipeline gating on `failed == 0` and `errors == 0` must also require `cancelled == 0` (or check `passed == run_count`), and a gate on `pass_rate` should require `cancelled == 0` as well, otherwise a cancelled batch passes. [List Test Batches](/api-reference/endpoint/agent/list-test-batches) now orders batches by their newest run rather than their first run, so overlapping batches may return in a different order. Every test object also includes `folder_id`, set to `null` outside any folder. Calling [Run Tests](/api-reference/endpoint/agent/run-tests) without a scope (no body or `{}`) is deprecated in favor of `{"all": true}`, though existing calls keep working.
 
   [Agent Tests](/agents/test/agent-tests#run-every-test-for-an-agent) | [Cancel Test Batch](/api-reference/endpoint/agent/cancel-test-batch) | [Test Folders API](/api-reference/endpoint/agent/list-test-folders)
+</Update>
+
+<Update label="JavaScript SDK 0.3.0: User-Agent and Apache-2.0 license" description="November 30, 2026" tags={["Fish Audio"]}>
+  ## JavaScript SDK 0.3.0: User-Agent and Apache-2.0 license
+
+  `fish-audio` 0.3.0 sends `User-Agent: fish-audio-typescript/<version> (<runtime> <runtime-version>; <os>)` on every HTTP request and on both realtime WebSocket handshakes, such as `fish-audio-typescript/0.3.0 (node 24.1.0; darwin)`. Before, HTTP requests sent `fish-audio` and the realtime text-to-speech handshake sent none. A `User-Agent` you set in the client's or a request's `headers` is appended after it instead of replacing it, so a proxy rule or log query that matches your exact value must match it as a suffix. In a browser the SDK sets no `User-Agent`.
+
+  The package is licensed under Apache-2.0 and ships a `LICENSE` file; 0.1.0 and 0.2.0 said MIT in their metadata. A request that fails, such as a refused connection or one aborted through `abortSignal`, no longer keeps Node.js running until the request timeout (240 seconds by default) ends.
+
+  [JavaScript SDK upgrade notes](/api-reference/sdk/javascript/api-reference#upgrade-notes) | [Release notes](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.3.0)
 </Update>
 
 <Update label="n8n node 0.5.0" description="November 27, 2026" tags={["Fish Audio"]}>
