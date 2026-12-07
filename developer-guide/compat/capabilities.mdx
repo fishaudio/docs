@@ -13,11 +13,13 @@ page.
 **Unsupported options return an explicit error, never a silent no-op.** Every
 parameter is either **mapped** to the native equivalent (`stability` →
 temperature, `speed` → speech rate, bitrates snap to a tier), **ignored** when
-it doesn't affect synthesis (`similarity_boost`, `style`, `seed`), or
-**refused** with a 4xx in the protocol's own error format when honoring it would
-change the response content or structure
-([full list](#what-is-explicitly-refused)). Unknown JSON fields are ignored,
-matching OpenAI behavior.
+it doesn't affect synthesis (`similarity_boost`, `style`, `seed`), **ignored
+and listed in a response header** when it is an `X-Fish-*` header or
+`provider.options.fish-audio` key that the request has no use for
+([details](#reaching-fish-native-parameters)), or **refused** with a 4xx in the
+protocol's own error format when honoring it would change the response content
+or structure ([full list](#what-is-explicitly-refused)). Unknown JSON fields
+are ignored, matching OpenAI behavior.
 
 ## What each protocol supports
 
@@ -184,7 +186,7 @@ curl https://api.fish.audio/compat/v1/audio/speech \
 Inline `references` (base64 audio plus its transcript) enable zero-shot
 voice cloning through any OpenAI SDK.
 
-Only keys that name a native TTS parameter (a field of the
+Only keys that name a native TTS parameter (a parameter of the
 [Text to Speech API](/api-reference/endpoint/openapi-v1/text-to-speech)
 request) are sent to Fish Audio. Any other key (`stream`, `diarize`, …) is not
 sent: the synthesis runs as usual, and the key is listed in the
@@ -241,6 +243,21 @@ Values parse as JSON when possible, and headers win over mapped values. On
 the native `/v1/tts/live` WebSocket, put native fields in each
 `start.request` payload rather than in handshake headers.
 
+`X-Fish-Model` (or `model` in `provider.options.fish-audio`) selects the speech
+model, and wins over the request's own model field. Its value must be an exact
+Fish speech model name, bare or with `fish-audio/` (`s3-pro`). Any other value,
+such as a typo, a different case, or a transcription model, is a 400; on the
+ElevenLabs `stream-input` WebSocket it comes as an error frame when the text is
+synthesized, not at the handshake.
+
+As with `provider.options`, only headers that name a native TTS parameter are
+sent to Fish Audio. Any other `X-Fish-*` header (`X-Fish-Trace-Id`, …) is not
+sent: the synthesis runs as usual, and the header is listed in the
+`Fish-Ignored-Headers` response header (names only, never values). On a
+WebSocket, the list is on the handshake response; an OpenAI Realtime session
+lists fewer headers there, as described under
+[On transcription requests](#on-transcription-requests).
+
 Header names starting with `X-Fish-Edge-` are reserved for Fish Audio's
 infrastructure. If you send one, it is dropped without an error and is not
 listed in `Fish-Ignored-Headers`.
@@ -274,9 +291,10 @@ the same rules.
 language fields, as on synthesis. Ignored headers are listed in the
 `Fish-Ignored-Headers` response header (names only, never values), and ignored
 `provider.options.fish-audio` keys in `Fish-Ignored-Provider-Options`. On a
-WebSocket, these headers are on the handshake response. A Realtime session
-opened for synthesis can still commit audio for transcription: a header the
-table refuses fails the commit with an
+WebSocket, these headers are on the handshake response; on OpenAI Realtime,
+that list is shorter, as the last paragraph of this section describes. A
+Realtime session opened for synthesis can still commit audio for
+transcription: a header the table refuses fails the commit with an
 `unsupported_native_options` error event, and ignored headers are not listed
 there, because no Realtime event carries them.
 
