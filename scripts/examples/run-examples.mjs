@@ -15,7 +15,8 @@
 //
 // or, for a block that uses what the block before it in the same language
 // made, `example: continues`: it then runs with that block in front. A block
-// that shows how to handle an API error says `example: expects-api-error`.
+// that shows how to handle an API error says `example: expects-api-error 400`
+// with the HTTP status it expects; any other error status still fails it.
 //
 // A skipped example is listed with its reason in every run; a marker without
 // a reason is an error. See scripts/examples/README.md.
@@ -92,7 +93,7 @@ export function extractExamples(file, text) {
     const indent = quoted ? "" : " ".repeat(lead.length);
     const unquote = l => (quoted ? l.replace(/^\s*(>\s?)+/, "") : l);
     const close = new RegExp(
-      `^[\\s>]*${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`
+      `^${quoted ? "[\\s>]*" : "\\s*"}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`
     );
     let j = i + 1;
     while (j < lines.length && !close.test(lines[j])) j++;
@@ -116,11 +117,16 @@ export function extractExamples(file, text) {
     let skip = null;
     let markerError = null;
     let continues = null;
-    let expectsApiError = false;
+    let expectsApiError = null;
     if (marker) {
       const m = /^skip\b\s*(.*)$/.exec(marker[1]);
-      if (marker[1] === "expects-api-error") expectsApiError = true;
-      else if (/^continues$/.test(marker[1])) {
+      const e = /^expects-api-error\b\s*(.*)$/.exec(marker[1]);
+      if (e) {
+        if (/^[45]\d\d$/.test(e[1])) expectsApiError = e[1];
+        else
+          markerError =
+            "example: expects-api-error needs the HTTP status it expects, such as 400";
+      } else if (/^continues$/.test(marker[1])) {
         continues = [...out].reverse().find(e => e.lang === lang);
         if (!continues)
           markerError =
@@ -288,6 +294,9 @@ function redact(text) {
 
 function run(cmd, args, opts = {}) {
   return new Promise(resolve => {
+    // A cancelled run starts nothing new: the kill pass has already run.
+    if (stopping)
+      return resolve({ code: "stopped", out: "Stopped before it ran." });
     const child = spawn(cmd, args, {
       ...opts,
       stdio: ["ignore", "pipe", "pipe"],
@@ -297,7 +306,8 @@ function run(cmd, args, opts = {}) {
     let out = "";
     const add = d => {
       out += d;
-      if (out.length > 200_000) out = out.slice(-100_000);
+      // Redact before cutting, so the cut cannot leave part of the key.
+      if (out.length > 200_000) out = redact(out).slice(-100_000);
     };
     child.stdout.on("data", add);
     child.stderr.on("data", add);
@@ -571,12 +581,12 @@ async function runOne(ex, workRoot, fixtures, idx) {
   const r = await runIn(ex, dir, env, workRoot, fixtures);
   // An example that exits 0 after the API answered it with an error (it
   // caught and printed the error, or read the error body as data) fails.
-  if (
-    r.code === 0 &&
-    !ex.expectsApiError &&
-    existsSync(env.EXAMPLES_HTTP_LOG)
-  ) {
-    const errors = (await readFile(env.EXAMPLES_HTTP_LOG, "utf8")).trim();
+  // A block marked expects-api-error may get only the status it names.
+  if (r.code === 0 && existsSync(env.EXAMPLES_HTTP_LOG)) {
+    const errors = (await readFile(env.EXAMPLES_HTTP_LOG, "utf8"))
+      .split("\n")
+      .filter(l => l.trim() && l.split(" ")[0] !== ex.expectsApiError)
+      .join("\n");
     if (errors)
       return {
         code: "api-error",
@@ -807,7 +817,12 @@ async function main() {
     const dir = (await stat(t)).isDirectory();
     if (!dir && !requireAll) continue;
     let n = 0;
-    for (const f of files.filter(f => (dir ? f.startsWith(t) : f === t)))
+    const at = path.resolve(t);
+    for (const f of files.filter(f =>
+      dir
+        ? path.resolve(f).startsWith(at + path.sep)
+        : path.resolve(f) === at
+    ))
       n += extractExamples(f, await readFile(f, "utf8")).filter(
         e => !e.skip && !e.markerError
       ).length;
@@ -839,6 +854,10 @@ async function main() {
 
   if (!process.env.FISH_API_KEY) {
     console.error("FISH_API_KEY is not set.");
+    process.exit(2);
+  }
+  if (!Number.isInteger(CONCURRENCY) || CONCURRENCY < 1) {
+    console.error("EXAMPLES_CONCURRENCY must be a positive whole number.");
     process.exit(2);
   }
 
