@@ -105,10 +105,27 @@ skip this one too: a `continues` marker on it is an error.
 ## Trying a README change
 
 A README runs daily from its SDK's `main`. To run it from another branch,
-start the Examples workflow by hand with `sdk_ref` set to that branch. A pull
+start the Examples workflow by hand with `sdk_ref` set to that branch; the jobs
+of an SDK that does not have the branch fail. A pull
 request here that changes the runner runs each README from the SDK branch of
 the same name as the PR's branch when one exists, so a runner change and the
 README changes it needs can be tried together.
+
+## SDK developer docs
+
+The three SDK repositories carry the same `docs/dev/` folder: the rules all
+three SDKs follow. Each daily run, and each run started by hand, compares the
+three folders with `compare-dev-docs.sh` and fails with a diff when they are
+not identical. To fix it, copy the right version to all three repositories.
+
+It does not run on pull requests. A change to `docs/dev/` needs one pull
+request per repository, so the folders differ until the last one is merged;
+merge them together. To compare a branch that exists in all three before that,
+start the workflow by hand with `sdk_ref` set to it. Locally:
+
+```bash
+scripts/examples/compare-dev-docs.sh ../fish-audio-python ../fish-audio-typescript ../fish-audio-go
+```
 
 ## Cost
 

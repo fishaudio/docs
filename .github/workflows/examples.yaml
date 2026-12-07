@@ -14,6 +14,9 @@ name: Examples
 # - By hand: everything; `sdk_ref` runs the READMEs of an SDK branch instead
 #   of main, to try a README change before it is merged.
 #
+# Daily and by hand, it also checks that the SDKs' shared developer docs
+# (docs/dev) are identical.
+#
 # A failed scheduled run is mailed by GitHub to whoever last changed the cron
 # line below, and shows in the Actions tab.
 
@@ -29,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       sdk_ref:
-        description: "Branch of the SDK repositories whose READMEs to run (default: main)"
+        description: "Branch of the SDK repositories whose READMEs to run and whose docs/dev to compare (default: main)"
         type: string
         default: main
 
@@ -206,3 +209,39 @@ jobs:
           EXAMPLES_PYTHON: ${{ env.EXAMPLES_WORKDIR }}/.venv/bin/python
           EXAMPLES_GOIMPORTS: ${{ env.EXAMPLES_WORKDIR }}/bin/goimports
         run: exec node scripts/examples/run-examples.mjs --require-examples sdk/README.md
+
+  dev-docs:
+    name: SDK developer docs are identical
+    # Not on pull requests: a change to docs/dev lands in three repositories,
+    # so their main branches differ until the last one is merged.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: fishaudio/fish-audio-python
+          ref: ${{ inputs.sdk_ref || 'main' }}
+          path: fish-audio-python
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: fishaudio/fish-audio-typescript
+          ref: ${{ inputs.sdk_ref || 'main' }}
+          path: fish-audio-typescript
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: fishaudio/fish-audio-go
+          ref: ${{ inputs.sdk_ref || 'main' }}
+          path: fish-audio-go
+          persist-credentials: false
+
+      - name: Compare docs/dev
+        run: scripts/examples/compare-dev-docs.sh fish-audio-python fish-audio-typescript fish-audio-go
