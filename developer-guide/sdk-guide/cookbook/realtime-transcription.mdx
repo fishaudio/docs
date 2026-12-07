@@ -1,6 +1,6 @@
 ---
 title: "Transcribe a live audio stream in realtime"
-description: "Stream audio to transcribe-stream-1 over a WebSocket and print drafts, turn events and final transcripts as they arrive"
+description: "Stream audio to transcribe-stream-2 over a WebSocket and print drafts, turn events and final transcripts as they arrive"
 icon: "tower-broadcast"
 ---
 
@@ -95,7 +95,11 @@ def main(path):
 
     client = FishAudio()  # reads FISH_API_KEY
     for event in client.asr.stream_websocket(
-        microphone(wav, rate), sample_rate=rate, eager=True, drafts=True
+        microphone(wav, rate),
+        model="transcribe-stream-2",
+        sample_rate=rate,
+        eager=True,
+        drafts=True,
     ):
         show(event)
 
@@ -134,7 +138,11 @@ async def main(path):
 
     client = AsyncFishAudio()  # reads FISH_API_KEY
     async for event in client.asr.stream_websocket(
-        microphone(wav, rate), sample_rate=rate, eager=True, drafts=True
+        microphone(wav, rate),
+        model="transcribe-stream-2",
+        sample_rate=rate,
+        eager=True,
+        drafts=True,
     ):
         if event.type == "draft":
             print(f"  draft     #{event.turn_index}: {event.text}")
@@ -236,7 +244,12 @@ function show(event: RealtimeSTTEvent) {
 const { rate, data } = readWav(process.argv[2]);
 const client = new FishAudioClient(); // reads FISH_API_KEY
 const stream = client.speechToText.convertRealtime(
-  { sample_rate: rate as RealtimeSTTSampleRate, eager: true, drafts: true },
+  {
+    model: "transcribe-stream-2",
+    sample_rate: rate as RealtimeSTTSampleRate,
+    eager: true,
+    drafts: true,
+  },
   microphone(data, rate)
 );
 for await (const event of stream) show(event);
@@ -260,34 +273,34 @@ node transcribe_file.ts speech.wav
 
 Node.js 22.18 or later runs TypeScript files directly; on an earlier version, compile the script with `tsc` first. The script uses `import`: inside a project whose `package.json` sets `"type": "commonjs"`, name it `transcribe_file.mts`.
 
-For a 15-second customer-support clip, the output looks like this (`...` marks drafts left out):
+For a 13-second customer-support clip, the output looks like this (`...` marks drafts left out):
 
 ```text
 session s_ab12cd34 (request 0b6f4c1e-7d2a-4e8b-9f3c-5a1d2e3f4b6c)
   speech_start #0
-  draft     #0: <|speaker:0|>Can you...
-  draft     #0: <|speaker:0|>Can you tell
   user_turn_taken #0
-  draft     #0: <|speaker:0|>Can you tell me what...
+  draft     #0: <|speaker:0|>Can you tell
+  draft     #0: <|speaker:0|>Can you tell me
   ...
   draft     #0: <|speaker:0|>Can you tell me what time the pharmacy on Main Street closes tonight?
   eager     #0: <|speaker:0|>Can you tell me what time the pharmacy on Main Street closes tonight?
-committed   #0 [user ] 2768-8000 ms (eot, en): <|speaker:0|>Can you tell me what time the pharmacy on Main Street closes tonight?
+committed   #0 [user ] 2352-7040 ms (eot, en): <|speaker:0|>Can you tell me what time the pharmacy on Main Street closes tonight?
   speech_start #1
-  draft     #1: <|speaker:0|>Uh-huh.
-  user_turn_taken #1
-  eager     #1: <|speaker:0|>Uh-huh.
-committed   #1 [user ] 9840-11840 ms (eot, ?): <|speaker:0|>Uh-huh.
+  draft     #1: <|speaker:1|>Uh-huh.
+  draft     #1: <|speaker:1|>Uh-huh.
+committed   #1 [other] 8256-9920 ms (eot, ?): <|speaker:0|>Uh-huh.
   speech_start #2
-  draft     #2: <|speaker:0|>I'd like
   user_turn_taken #2
+  draft     #2: <|speaker:0|>I'd like...
   ...
-  draft     #2: <|speaker:0|>I'd like to change my deli-
-committed   #2 [user ] 13168-14992 ms (audio_done, en): <|speaker:0|>I'd like to change my delivery
-done: 15000 ms of audio, 3 turns
+  draft     #2: <|speaker:0|>I'd like to change my del-
+  draft     #2: <|speaker:0|>I'd like to change my delivery
+  draft     #2: <|speaker:0|>I'd like to change my delivery address
+committed   #2 [user ] 10320-12688 ms (audio_done, en): <|speaker:0|>I'd like to change my delivery address to my
+done: 12700 ms of audio, 3 turns
 ```
 
-The clip ends mid-sentence, so the last turn is committed by `audio_done`. Drafts can hold partial words, such as `deli-`; the committed text is final.
+The clip ends mid-sentence, so the last turn is committed by `audio_done`. Drafts can hold partial words, such as `del-`, and a draft's speaker tag can differ from the committed one; the committed text is final. Turn 1, a short "Uh-huh.", is committed as a non-user turn (`other`).
 
 ## Read the events
 
@@ -313,15 +326,16 @@ The SDKs skip message types they do not know; if you read the protocol yourself,
 
 The keyword arguments of `stream_websocket()`, and the fields of the first argument of `convertRealtime()`, set the session's options:
 
-| Argument         | Default  | What it does                                                                                                                                                                        |
-| ---------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sample_rate`    | `16000`  | The sample rate of your audio, in Hz. The server converts it, so do not resample.                                                                                                   |
-| `drafts`         | off      | Turn on to receive live `draft` events while a turn is open.                                                                                                                        |
-| `eager`          | off      | Turn on to receive `eager_end_of_turn` as soon as a turn has probably ended.                                                                                                        |
-| `diarize`        | on       | Turn off to remove speaker tags from the text.                                                                                                                                      |
-| `turn_detection` | `"auto"` | `"vad"` ends a turn after a fixed silence; `"manual"` ends it when you call `finalize()`.                                                                                           |
-| `terms`          | none     | Names, products and jargon to recognize, for example `["Main Street"]`.                                                                                                             |
-| `config`         |          | Python only: an `ASRRealtimeConfig` with every other option, such as word timestamps, sound tags and history. In TypeScript, pass `results` and `context` next to the fields above. |
+| Argument         | Default  | What it does                                                                                                                                                                              |
+| ---------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`          |          | `"transcribe-stream-2"` (recommended) or `"transcribe-stream-1"`. Name it: SDK versions up to `fish-audio-sdk` 1.11 and `fish-audio` 0.8 use `transcribe-stream-1` when you leave it out. |
+| `sample_rate`    | `16000`  | The sample rate of your audio, in Hz. The server converts it, so do not resample.                                                                                                         |
+| `drafts`         | off      | Turn on to receive live `draft` events while a turn is open.                                                                                                                              |
+| `eager`          | off      | Turn on to receive `eager_end_of_turn` as soon as a turn has probably ended.                                                                                                              |
+| `diarize`        | on       | Turn off to remove speaker tags from the text.                                                                                                                                            |
+| `turn_detection` | `"auto"` | `"vad"` ends a turn after a fixed silence; `"manual"` ends it when you call `finalize()`.                                                                                                 |
+| `terms`          | none     | Names, products and jargon to recognize, for example `["Main Street"]`.                                                                                                                   |
+| `config`         |          | Python only: an `ASRRealtimeConfig` with every other option, such as word timestamps, sound tags and history. In TypeScript, pass `results` and `context` next to the fields above.       |
 
 By default, each transcript starts with a speaker tag, as in the output above. For plain text, turn `diarize` off:
 
@@ -329,7 +343,9 @@ By default, each transcript starts with a speaker tag, as in the output above. F
 
 {/* example: skip uses the audio_chunks iterator of the script above, which runs */}
 ```python Python
-for event in client.asr.stream_websocket(audio_chunks, sample_rate=16000, diarize=False):
+for event in client.asr.stream_websocket(
+    audio_chunks, model="transcribe-stream-2", sample_rate=16000, diarize=False
+):
     if event.type == "committed":
         print(event.text)  # Can you tell me what time the pharmacy on Main Street closes tonight?
 ```
@@ -337,7 +353,7 @@ for event in client.asr.stream_websocket(audio_chunks, sample_rate=16000, diariz
 {/* example: skip uses the audioChunks iterator of the script above, which runs */}
 ```typescript TypeScript
 const stream = client.speechToText.convertRealtime(
-  { sample_rate: 16000, diarize: false },
+  { model: "transcribe-stream-2", sample_rate: 16000, diarize: false },
   audioChunks
 );
 for await (const event of stream) {
@@ -415,7 +431,10 @@ async def main(path):
     if wav.getsampwidth() != 2 or wav.getnchannels() != 1:
         sys.exit("need a 16-bit mono WAV")
     rate = wav.getframerate()
-    headers = {"Authorization": f"Bearer {os.environ['FISH_API_KEY']}"}
+    headers = {
+        "Authorization": f"Bearer {os.environ['FISH_API_KEY']}",
+        "model": "transcribe-stream-2",
+    }
 
     try:
         ws = await websockets.connect(URL, additional_headers=headers)
@@ -497,7 +516,10 @@ function readWav(path) {
 
 const { rate, data } = readWav(process.argv[2]);
 const ws = new WebSocket(URL, {
-  headers: { Authorization: `Bearer ${process.env.FISH_API_KEY}` },
+  headers: {
+    Authorization: `Bearer ${process.env.FISH_API_KEY}`,
+    model: "transcribe-stream-2",
+  },
 });
 const send = message => ws.send(encode(message)); // Buffers are sent as MessagePack bin
 
@@ -601,7 +623,7 @@ Never put your long-lived `sk-fish-` API key in a web page. For browser micropho
     python relay.py          # then open http://localhost:8080
 
 The page speaks the realtime protocol itself (MessagePack binary frames); the relay adds the
-Authorization header and pipes binary frames both ways, unchanged.
+Authorization and model headers and pipes binary frames both ways, unchanged.
 """
 import asyncio
 import os
@@ -624,7 +646,12 @@ async def relay(request):
         try:
             # autoclose=False keeps the API's close code (1000, 4400, ...) readable below
             upstream = await http.ws_connect(
-                URL, headers={"Authorization": f"Bearer {API_KEY}"}, autoclose=False
+                URL,
+                headers={
+                    "Authorization": f"Bearer {API_KEY}",
+                    "model": "transcribe-stream-2",
+                },
+                autoclose=False,
             )
         except WSServerHandshakeError as e:  # 401 / 402 / 403 / 429 / 503 ...
             await browser.close(code=1013 if e.status in (429, 503) else 1011, message=f"HTTP {e.status}".encode())

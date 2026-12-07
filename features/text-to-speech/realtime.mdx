@@ -191,23 +191,59 @@ The samples on this page use the default voice. To speak in another voice, pass 
 
 ## Control where audio generates
 
-The WebSocket buffers incoming text and generates audio once it has enough context for natural-sounding speech, so you don't need to batch tokens yourself. When you *do* want a clean break (end of a sentence, a deliberate pause, or the end of a turn), yield a `FlushEvent` to force generation immediately. Wrap text in a `TextEvent` if you prefer explicit events over bare strings.
+The WebSocket buffers incoming text and generates audio once it has enough context for natural-sounding speech, so you don't need to batch tokens yourself. Two things to know when your text arrives with pauses:
 
-```python
+- The server starts generating once it has about 50 characters.
+- It keeps the last sentence it has received until more text, a `flush` event, or the end of the stream arrives.
+
+So when your text source stays open but quiet, for example while your LLM runs a tool after "One moment." or between two turns on one connection, that sentence is not spoken until the pause ends. A `flush` makes the server generate everything buffered so far, now.
+
+Flush at the end of a sentence or right before a pause. A flush after a complete sentence keeps the words; at most it makes that sentence break a little longer. A flush inside a sentence adds pauses and can change the words: "The fee is 3." followed by a flush and "5 dollars" is read "three, five dollars".
+
+The SDKs send this flush for you: when the text sent so far ends a sentence and your text source then gives nothing for 300 ms, they send one `flush`. They flush only at the end of a sentence, never after a number such as "3."; an abbreviation such as "Dr." just before a pause counts as an end. This needs `fish-audio-sdk` 1.11.0 (Python), `fish-audio` 0.8.0 (JavaScript) or `fish-audio-go` 1.5.0; turn it off with `auto_flush=False`, `{ autoFlush: false }` or `WebSocketOptions.AutoFlush`. When a line before a pause ends without punctuation, or you want every flush under your own control, put a flush in the text stream yourself, at the place where the server should speak what it has:
+
+<CodeGroup>
+```python Python
 from fishaudio import FishAudio
-from fishaudio.types import TextEvent, FlushEvent
+from fishaudio.types import FlushEvent
 
 client = FishAudio()
 
-def script():
-    yield TextEvent(text="First sentence. ")
-    yield "Second sentence. "
-    yield FlushEvent()        # generate everything buffered so far, now
-    yield "Third sentence."
+def reply():
+    yield "Let me check that for you"
+    yield FlushEvent()        # spoken now, not after the tool call
+    flight = look_up_flight() # your tool call
+    yield f"Your flight leaves at {flight.time}."
 
-for chunk in client.tts.stream_websocket(script()):
+for chunk in client.tts.stream_websocket(reply()):
     ...  # play or forward each chunk
 ```
+
+```javascript JavaScript
+import { FishAudioClient, FlushEvent } from "fish-audio";
+
+const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
+
+async function* reply() {
+  yield "Let me check that for you";
+  yield new FlushEvent(); // spoken now, not after the tool call
+  const flight = await lookUpFlight(); // your tool call
+  yield `Your flight leaves at ${flight.time}.`;
+}
+
+const connection = await client.textToSpeech.convertRealtime({ text: "" }, reply(), "s3-pro");
+```
+
+```go Go
+textChan <- "Let me check that for you"
+textChan <- fishaudio.Flush // spoken now, not after the tool call
+flight := lookUpFlight()    // your tool call
+textChan <- "Your flight leaves at " + flight.Time + "."
+close(textChan)
+```
+</CodeGroup>
+
+`FlushEvent` in the Python text stream works in today's `fish-audio-sdk` too. In JavaScript, `FlushEvent` in the text stream and `fishaudio.Flush` in Go need the versions above. Without an SDK, send `{"event": "flush"}` on the socket (see the [live TTS protocol reference](/api-reference/endpoint/websocket/tts-live)).
 
 ## Tune latency vs. quality
 
