@@ -1,0 +1,241 @@
+---
+title: "Create a Voice Agent from a Template"
+sidebarTitle: "Create from Template"
+description: "List the agent templates Fish Audio publishes, read one, and create an agent from it over the API, including the settings the console adds that you write yourself"
+icon: "copy"
+---
+
+A template is a ready-made starting point for an agent: a prompt, an opening line, analysis settings, and simulation tests for one kind of call, such as customer support or appointment booking. The console's **New agent** dialog offers the same templates. Over the API you list them, read what one contains, and send its key when you [create an agent](/api-reference/endpoint/agent/create-agent). The server lays the template's configuration under the `config` you send, so you only write what you want to change.
+
+Templates are the same for every team and are maintained by Fish Audio. You cannot create or edit them through the API.
+
+**Prerequisites**
+
+- An [API key](/developer-guide/getting-started/api-key) that can read and create agents.
+
+<Note>
+  The examples below use `$FISH_API_KEY` for your key and `retail_support`, one of the platform's templates. Templates change over time: read the current set and versions from [List Templates](/api-reference/endpoint/agent/list-agent-templates).
+</Note>
+
+## List templates
+
+[`GET /v1/agent/templates`](/api-reference/endpoint/agent/list-agent-templates) returns every published template, ordered by their position in the console's gallery and then by key. Unlike other list endpoints, it is not paginated: the response has no cursor and `templates` holds the whole set.
+
+```bash List templates
+curl --request GET https://api.fish.audio/v1/agent/templates \
+  --header "Authorization: Bearer $FISH_API_KEY"
+```
+
+Each item carries what you need to show a picker:
+
+```json Response (shape)
+{
+  "templates": [
+    {
+      "key": "retail_support",
+      "version": 6,
+      "direction": "inbound",
+      "industry": "retail",
+      "icon": "package-search",
+      "languages": ["en"],
+      "i18n": {
+        "en": {
+          "name": "Retail order support",
+          "description": "Verifies the caller, changes or cancels orders that haven't shipped, and answers shipping and returns questions.",
+          "tags": ["Retail", "Customer support", "Tools optional"]
+        },
+        "zh-CN": { "name": "零售订单客服", "description": "...", "tags": ["..."] }
+      }
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `key` | The template's identifier. It never changes. |
+| `version` | Starts at 1 and goes up whenever the template's fields, text, or content change. Only the latest version can be used for now: older versions cannot be read or created from yet, and support is planned. |
+| `direction` | `inbound` or `outbound`: the kind of call the template is written for. |
+| `industry` | The industry the template is listed under, or `null`. |
+| `icon` | A [Lucide](https://lucide.dev/icons) icon name. |
+| `languages` | The conversation languages the template has content in, sorted. |
+| `i18n` | The `name`, `description`, and `tags` in each UI language the template has. `en` is always there. |
+
+## Read one template
+
+[`GET /v1/agent/templates/{key}`](/api-reference/endpoint/agent/get-agent-template) returns everything the template has. Nothing is picked for you: there is no language parameter, and the response holds every UI language and every conversation language.
+
+```bash Get a template
+curl --request GET https://api.fish.audio/v1/agent/templates/retail_support \
+  --header "Authorization: Bearer $FISH_API_KEY"
+```
+
+The response has the list item's fields plus:
+
+| Field | Meaning |
+|---|---|
+| `fields` | The values you give when creating an agent from the template: each has a `key` and whether it is `required`. |
+| `i18n.<locale>` | Everything the list shows, plus `agent_name` (the name the console suggests for the new agent), `setup_items` and `notes` (text the console shows next to the form), and `fields`: a `label` and `placeholder` for each field key. A UI language may leave a field's label out. Read the `en` label for it. |
+| `content.<language>.config` | The agent configuration for that conversation language, in the shape of the body of [`PATCH /v1/agent/agents/{agent_id}/config`](/api-reference/endpoint/agent/update-draft-config). It holds only the settings the template sets. Settings the public API does not take, such as the console-only voice and recognition options, are not in it, so everything you read here can be written back through the API. |
+| `content.<language>.tests` | The simulation tests that suit an agent made from the template: `name`, `scenario`, and `success_conditions`. See [Create the template's tests](#create-the-templates-tests). |
+
+A key that is not a template, or a template that is not published, returns `404`.
+
+## Create an agent from a template
+
+Add `template` to the body of [`POST /v1/agent/agents`](/api-reference/endpoint/agent/create-agent):
+
+| Field | Required | Meaning |
+|---|---|---|
+| `key` | Yes | The key of a published template. |
+| `version` | No | The version you read. Only the current version is supported for now: a `version` that is not the template's current version fails with `409`, and support for older versions is planned. Leave it out to use whatever is current. |
+| `language` | No | The conversation language whose content is used. Defaults to `en`. |
+| `fields` | No | Values for the fields the template declares, by field key, as strings. Leave it out for a template whose `fields` is empty. |
+
+`config` stays optional and is applied over the template. Unknown keys inside `template` are rejected.
+
+```bash Create an agent from a template
+curl --request POST https://api.fish.audio/v1/agent/agents \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "name": "Retail order support",
+    "template": {
+      "key": "retail_support",
+      "language": "en"
+    },
+    "config": {
+      "conversation": { "max_duration_seconds": 600 }
+    }
+  }'
+```
+
+The agent starts as a draft, as any new agent does: [publish it](/agents/deploy/versions-publishing) before creating sessions. The response is the agent, with the template it came from:
+
+```json Response (excerpt)
+{
+  "agent_id": "...",
+  "name": "Retail order support",
+  "template": { "key": "retail_support", "version": 6 }
+}
+```
+
+Every response that returns an agent carries `template`, and it is `null` for an agent that was not made from a template. Read the draft back with [Get Draft Config](/api-reference/endpoint/agent/get-draft-config) to see what was laid.
+
+### How the configuration is laid
+
+The new agent's configuration is built in three layers, each laid over the one before it:
+
+1. The platform defaults every new agent starts with.
+2. The template's `config` for the `language` you chose.
+3. The `config` in your request.
+
+A later layer overrides an earlier one exactly the way a [config PATCH](/api-reference/endpoint/agent/update-draft-config) does: the same request body gives the same configuration whether you send it to PATCH or as the `config` of a create from a template. A setting you send replaces the template's setting of the same name, and settings you leave out keep the template's value. Beyond that:
+
+- A list you send replaces the whole list. It is not appended to the template's.
+- Some settings are one value and are replaced whole, as PATCH replaces them: `variables.defaults` (your map replaces the template's whole map), `voice.background_sound`, `conversation.keypad_menu`, `conversation.keypad_input`, `conversation.outbound.voicemail`, `conversation.reengage.schedule`, `llm.custom`, `llm.fallback`, and `webhooks.conversation_init`. You never get half the template's setting and half yours.
+- `null` means what it means to PATCH: for most settings it leaves the template's value as it is, and where PATCH reads `null` as clearing a setting (such as `voice.background_sound` or `llm.fallback`), it clears the template's value.
+
+Last, your `fields` are written into `variables.defaults`, one key at a time, over any default of the same name, including one your own `config` sent. A field you give gets your value. An optional field you leave out is written as an empty string, so its `{{placeholder}}` renders as empty text instead of being spoken as written. A required field must be given.
+
+For example, a template whose content has the default `customer_name: "there"` and the fields `company_name` (required) and `website` (optional), created with `fields: { "company_name": "Acme" }` and no `variables` in `config`, gets:
+
+```json variables.defaults
+{ "customer_name": "there", "company_name": "Acme", "website": "" }
+```
+
+If your `config` also sends `"variables": { "defaults": { "x": "1" } }`, your map replaces the template's, and the fields are still written in:
+
+```json variables.defaults
+{ "x": "1", "company_name": "Acme", "website": "" }
+```
+
+The result then goes through the same checks as any `config` sent to create an agent (referenced ids, prompt length, opening line combinations, voice and engine). The checks run before anything is created, so a request that fails leaves no agent behind.
+
+### Rules the console adds that you write yourself
+
+When the console creates an agent from a template, it adds a few settings on top of the template. The API does not. Whatever the template does not say, and you do not say in `config`, stays at the platform default. Write these into `config` yourself:
+
+| Rule | What to put in `config` |
+|---|---|
+| Speak the conversation language | `voice.speaking_language`: the `language` you chose. |
+| Use a speech model that speaks it | New agents start on [Live 3](/agents/build/voice-language#live-3-full-duplex), which the console treats as speaking `en`, `ja`, `zh`, `ko`, `es`, `fr`, `de`, and `pt`. For any other language, and when the template does not set `voice.engine` itself, set `voice.engine` to `fish_tts`. |
+| Pick a voice for the language | When the template's config names no `voice.voice_id` and the language is not `en`, choose a voice that speaks the language and set `voice.voice_id`. [List Models](/api-reference/endpoint/model/list-models) filters the Voice Library by `language`. The voices that come with Live 3 are English voices. |
+| Fill `company_name`-like fields | The console fills `company_name` with the team's name and leaves every other field empty. Give the values your agent should use, such as your business name, in `template.fields`. |
+| Set the opening mode | When the template sets `prompt.first_message` and no `prompt.first_message_mode`, set `prompt.first_message_mode` to `fixed`. See [First message](/agents/build/configuration#first-message). |
+| Write summaries in the conversation language | When the template turns on `analysis.summary`, set `analysis.summary.language` to the conversation language. See [Post-call analysis](/agents/monitor/post-call-analysis#configure-analysis). |
+| Set up the tests | `max_turns` and `channel` on each of the template's tests. See [Create the template's tests](#create-the-templates-tests). |
+
+Skipping them has real consequences. Create from a Chinese template without setting `voice.speaking_language`, and the agent keeps the default `en`: it recognizes and speaks English, even though its prompt and opening line are Chinese.
+
+Here is a request that covers the rules for a template with Chinese (`zh`) content whose config sets no voice, no engine, no `first_message_mode`, a `first_message`, and `analysis.summary`. Use a template whose `languages` has `zh`, and replace `<template-key>` with its key:
+
+```bash Create from a Chinese template
+curl --request POST https://api.fish.audio/v1/agent/agents \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "name": "零售客服",
+    "template": {
+      "key": "<template-key>",
+      "language": "zh"
+    },
+    "config": {
+      "voice": {
+        "speaking_language": "zh",
+        "voice_id": "<voice-id-for-chinese>"
+      },
+      "prompt": { "first_message_mode": "fixed" },
+      "analysis": { "summary": { "enabled": true, "language": "zh" } }
+    }
+  }'
+```
+
+`zh` is one of the Live 3 languages and the template names no engine, so the request leaves `voice.engine` alone. For a language such as `it`, add `"engine": "fish_tts"` to `voice`.
+
+## Create the template's tests
+
+Creating an agent from a template does not create its tests. Take them from the template's `content.<language>.tests`, create each with [Create Test](/api-reference/endpoint/agent/create-test), and attach them to the agent by passing its id in `agent_ids`. The console runs the same steps. See [Create a Simulation test](/agents/test/agent-tests#create-a-simulation-test) for the full test fields and [Attach tests to agents](/agents/test/agent-tests#attach-tests-to-agents) for attaching.
+
+A template's test has only a `name`, a `scenario`, and `success_conditions`. Add the two settings the template leaves to you:
+
+- `simulation.max_turns`: the console uses `12`.
+- `simulation.channel`: `phone_inbound` for a template whose `direction` is `inbound`, `phone_outbound` for `outbound`.
+
+```bash Create one of the template's tests
+curl --request POST https://api.fish.audio/v1/agent/tests \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "name": "<name from the template test>",
+    "test_type": "simulation",
+    "agent_ids": ["<agent-id>"],
+    "simulation": {
+      "scenario": "<scenario from the template test>",
+      "max_turns": 12,
+      "channel": "phone_inbound",
+      "success_conditions": [
+        { "name": "<name>", "description": "<description>" }
+      ]
+    }
+  }'
+```
+
+Tests run against the agent's draft, so you can run them before you publish. See [Run every test for an agent](/agents/test/agent-tests#run-every-test-for-an-agent).
+
+## Errors
+
+| Status | When |
+|---|---|
+| `401` | The request has no API key, or an invalid one. |
+| `404` | `GET /v1/agent/templates/{key}` for a key that is not a template or is not published. |
+| `409` | `template.version` is sent and is not the template's current version. The message has the current version. Only the current version is supported for now, so any other `version` is rejected until reading and creating from older versions is supported: read the template again and send the current version, or leave `version` out. |
+| `422` | The template does not exist or is not published. It has no content in `template.language`: the message lists the languages it has. `fields` has a key the template does not declare, or leaves a required field out or blank. The laid configuration is not valid: for example, the prompt is too long for the model, or the voice does not suit the engine. The request body has an unknown key. |
+
+A create that fails with any of these leaves no agent behind.
+
+## How this differs from the console
+
+- **The agent records its source and does not follow it.** `template` holds the key and the version the agent was created from. It is a record only: when the template is updated later, your agent is not. It is set when the agent is created and cannot be changed afterwards. An agent cloned from a templated agent keeps the same `template`.
+- **The server lays the configuration.** The console builds the full configuration in the browser and submits it with the template's key and version, and the server only records them. The public API lays the template, your `config`, and your fields on the server, and checks the result before it creates anything. That is also why it does not add the console's rules above.
+- **Only published templates.** The console may still accept a template that was withdrawn while the form was open. The public API rejects any template that is not published, because it uses the template's content to build the agent and that content must be something you could read.
