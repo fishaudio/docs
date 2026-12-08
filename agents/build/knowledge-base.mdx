@@ -12,7 +12,7 @@ The knowledge base is a workspace-wide document library. Add a source once (an u
 Sources come in two scopes:
 
 - **Workspace sources** live in the shared library. Add them from the workspace-level **Knowledge base** page with **Add file**: choose a `.md` or `.txt` file (UTF-8 text, up to 1 MB) and give the source a name and an optional description. Workspace sources can be attached to any number of agents.
-- **Agent-private sources** belong to a single agent. On your agent's **Knowledge base** tab, **New private file** creates a source that is attached to that agent immediately. It doesn't appear in the shared library, can't be attached to other agents, and is not listed by the [knowledge-sources API](#manage-sources-over-the-api).
+- **Agent-private sources** belong to a single agent. On your agent's **Knowledge base** tab, **New private file** creates a source that is attached to that agent immediately. It doesn't appear in the shared library and can't be attached to other agents. The [knowledge-sources API](#manage-sources-over-the-api) lists and manages it like any other source, and can create one with `agent_id`.
 
 To attach a shared source to an agent, open the agent's **Knowledge base** tab and click **Import from global knowledge base**.
 
@@ -30,7 +30,7 @@ Files are validated, parsed, and indexed as part of the upload itself. When the 
 
 Group sources into folders with **New folder**, and rename sources from the row menu. Deleting a folder never deletes its sources. Anything inside moves back to **All sources**.
 
-The API manages folders too: [create, rename, and delete them](#organize-sources-in-folders) with `/v1/agent/knowledge-folders`, and put a source in a folder with `folder_id`. On upload and update, `folder_id=root` keeps a source out of any folder, the same as **Root** in the console's folder picker. The source list is flat: it returns files only, each with its `folder_id`, while folders come from their own endpoint. To rebuild the console's **All sources** view, list the folders and the sources whose `folder_id` is `null`.
+The API manages folders too: [create, rename, and delete them](#organize-sources-in-folders) with `/v1/agent/knowledge-folders`, and put a source in a folder with `folder_id`. On upload and update, `folder_id=root` keeps a source out of any folder, the same as **Root** in the console's folder picker. The source list is flat: it returns files only, each with its `folder_id`, while folders come from their own endpoint. To rebuild the folder tree, list the folders and the sources whose `folder_id` is `null` for its root. The source list also includes agent-private sources, which the console's library doesn't show, and no field marks them.
 
 ## Share sources across agents
 
@@ -42,7 +42,7 @@ Workspace sources belong to the workspace, not to a single agent (agent-private 
 Editing a source propagates to every agent that attaches it. Each attached agent shows the edit as an unpublished draft change.
 
 <Warning>
-**Delete** removes a source from *all* agents that reference it, not just the one you're editing. To remove a source from a single agent, detach it with **Manage access** instead.
+**Delete** removes a source from the drafts of *all* agents that reference it, not just the one you're editing. To remove a source from a single agent, detach it with **Manage access** instead. An agent that is already published keeps using the deleted source until you [publish](/agents/deploy/versions-publishing) it again.
 </Warning>
 
 ## How your agent uses knowledge
@@ -61,7 +61,7 @@ Above 8 KB, the agent searches attached sources on every turn, using the user's 
 
 ### Publishing pins revisions
 
-When you [publish](/agents/deploy/versions-publishing) an agent, the published version pins the then-current revision of every attached source. Sessions read the pinned revisions, so edits you make mid-call never leak into an in-progress conversation. Publish again to roll updated content out.
+When you [publish](/agents/deploy/versions-publishing) an agent, the published version pins the then-current revision of every attached source. Sessions read the pinned revisions, so edits you make mid-call never leak into an in-progress conversation. Publish again to roll updated content out. Over the API, [`knowledge_sources[]`](#see-which-revision-is-live) shows which revision a version pins.
 
 ## Limits
 
@@ -76,15 +76,15 @@ Attaching more than 100 sources to one agent is rejected with `422`.
 
 ## Manage sources over the API
 
-Knowledge sources are exposed at `/v1/agent/knowledge-sources`. Only workspace sources appear on this surface. Agent-private files are a console-only convenience:
+Knowledge sources are exposed at `/v1/agent/knowledge-sources`. The endpoints cover both kinds of source, [workspace and agent-private](#add-sources), and an API key reaches every source of its team. Nothing in a source's fields says which kind it is.
 
 | Endpoint | Description |
 |---|---|
-| `GET /v1/agent/knowledge-sources` | List sources in your workspace |
-| `POST /v1/agent/knowledge-sources` | Create a source: multipart upload with the `.md`/`.txt` file in the `source` field |
+| `GET /v1/agent/knowledge-sources` | List your team's sources, workspace and agent-private alike |
+| `POST /v1/agent/knowledge-sources` | Create a source: multipart upload with the `.md`/`.txt` file in the `source` field. Send `agent_id` to create it as that agent's private source |
 | `GET /v1/agent/knowledge-sources/{source_id}` | Retrieve a source |
 | `PATCH /v1/agent/knowledge-sources/{source_id}` | Rename a source or replace its content. Multipart like create; omitted fields keep their values, and a new `source` file bumps `revision_number` |
-| `DELETE /v1/agent/knowledge-sources/{source_id}` | Delete a source |
+| `DELETE /v1/agent/knowledge-sources/{source_id}` | [Delete a source](#delete-a-source): it leaves every draft, and published versions keep using it until the agent is published again |
 | `GET /v1/agent/knowledge-sources/{source_id}/agents` | List agents that attach the source |
 
 ```bash Create a source
@@ -107,6 +107,69 @@ curl https://api.fish.audio/v1/agent/knowledge-sources/{source_id}/agents \
 ```
 
 Only the `source` file part is required on create: `name` falls back to the uploaded file's name.
+
+### Workspace and private sources
+
+Without `agent_id`, a create call makes a workspace source in your default workspace, and you attach it to agents through their configuration. With `agent_id`, it makes a private source of that agent instead:
+
+```bash Create a private source for an agent
+curl --request POST https://api.fish.audio/v1/agent/knowledge-sources \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --form "source=@clinic-hours.md;type=text/markdown" \
+  --form "name=Clinic hours" \
+  --form "agent_id=YOUR_AGENT_ID"
+```
+
+- **It is attached for you.** The source is added to the end of the agent's draft `knowledge_source_ids`, and the draft's `knowledge_base.enabled` is turned on. Like any draft change, it reaches live sessions only after you [publish](/agents/deploy/versions-publishing).
+- **It lives in the agent's workspace**, not your default one, and the agent must belong to your team: any other `agent_id` returns `404`.
+- **The draft must have room.** If the draft already has 100 sources attached, the call returns `400` and creates nothing.
+- **It can't go in a folder.** Sending `agent_id` together with a `folder_id` other than `root` returns `400`, and so does moving a private source into a folder with an update.
+- **It reads and updates like any other source.** `GET`, `PATCH`, and the dependents endpoint accept its id, and so does `DELETE`. Replacing its content bumps `revision_number`, and uploading the bytes the current revision already holds doesn't. Any id you find in an agent's configuration can be read here.
+
+A list without a filter includes private sources, and there is no filter for the kind of source. A private source is never in a folder, so listing with `folder_id=YOUR_FOLDER_ID` returns workspace sources only.
+
+### Delete a source
+
+`DELETE /v1/agent/knowledge-sources/{source_id}` works for workspace and private sources and returns `204`. It doesn't return `409` when an agent still uses the source. Instead:
+
+- The source is archived: reading it returns `404`, and sending its id in `knowledge_source_ids` is rejected with `422`.
+- It is removed from the draft of every agent that had it. A private source is removed from the draft of its own agent.
+- **Published versions keep using it.** A live agent still searches the revision its version pinned, until the agent is published again. Rolling back to a version that used the deleted source is allowed too.
+
+To take a deleted source off a live agent right away, publish that agent again. Every other unpublished change in its draft goes live with it, so read the [draft](/api-reference/endpoint/agent/get-draft-config) first. To see which agents use a source before you delete it, call the dependents endpoint.
+
+### See which revision is live
+
+An agent's configuration (the draft config and the config inside every version) lists its knowledge sources under `knowledge_base.knowledge_sources[]`. Each entry has the source's `knowledge_source_id`, `name`, `file_name`, `revision_number`, `chunk_count`, and `size_bytes`, in the same order as `knowledge_source_ids`.
+
+`revision_number` is the revision that config pins. In the draft it is the source's current revision. In a published version it is the revision frozen at publish time, which is the one live calls search. Compare the two to find out whether a change to a source has been published:
+
+```bash Read a version's knowledge sources
+curl "https://api.fish.audio/v1/agent/agents/$AGENT_ID/versions/3" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  | jq '.config.knowledge_base'
+```
+
+```json Pricing FAQ was replaced after publishing
+{
+  "enabled": true,
+  "knowledge_source_ids": ["SOURCE_ID_1"],
+  "knowledge_sources": [
+    {
+      "knowledge_source_id": "SOURCE_ID_1",
+      "name": "Pricing FAQ",
+      "file_name": "pricing-faq.md",
+      "revision_number": 2,
+      "chunk_count": 14,
+      "size_bytes": 5120
+    }
+  ]
+}
+```
+
+If version 3 is the live version, live calls search revision 2 of `pricing-faq.md`. When the source is at revision 3 now, `GET /v1/agent/agents/$AGENT_ID/config` shows `revision_number: 3` for it, and you publish to put revision 3 live.
+
+`knowledge_sources[]` is read-only. Update requests don't accept it: if you send a `knowledge_base` you read back with `GET`, remove `knowledge_sources` first, or the request is rejected with `422`. A version that used a source you later deleted still lists it.
 
 ### Organize sources in folders
 
@@ -141,7 +204,7 @@ curl --request PATCH https://api.fish.audio/v1/agent/knowledge-sources/{source_i
   --form "folder_id=YOUR_FOLDER_ID"
 ```
 
-To filter the list, pass `folder_id` as a query parameter. A folder ID returns only that folder's sources. `folder_id=root`, or leaving it out, returns every source across all workspaces, whether or not it's in a folder. There's no filter for sources outside any folder: list everything, following `next_cursor` while `has_more` is true, and keep the ones whose `folder_id` is `null`.
+To filter the list, pass `folder_id` as a query parameter. A folder ID returns only that folder's sources. `folder_id=root`, or leaving it out, returns every source across all workspaces, whether or not it's in a folder. There's no filter for sources outside any folder: list everything, following `next_cursor` while `has_more` is true, and keep the ones whose `folder_id` is `null`. Agent-private sources are among them.
 
 ```bash List the sources in a folder
 curl "https://api.fish.audio/v1/agent/knowledge-sources?folder_id=YOUR_FOLDER_ID" \
@@ -175,11 +238,11 @@ curl --request PATCH https://api.fish.audio/v1/agent/agents/YOUR_AGENT_ID/config
 
 | Field                  | Rules                                                                                                                                                             |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `knowledge_source_ids` | Workspace source ids, up to 100. Replaces the whole attached list; an unknown id is rejected with `422`. Send `[]` to detach everything                       |
+| `knowledge_source_ids` | Source ids, up to 100: workspace sources, or this agent's own private sources. Replaces the whole attached list; an unknown id, or another agent's private source, is rejected with `422`. Send `[]` to detach everything |
 | `enabled`              | Whether the agent uses the attached sources. Defaults to `true` when omitted together with a non-empty `knowledge_source_ids`; send `false` to attach sources without using them yet |
 
 <Note>
-`DELETE` returns `409` while the source is still attached to any agent, in its draft or its published version. Call the dependents endpoint to see which agents use it, then detach it from each (remove its id from `knowledge_base.knowledge_source_ids` in an agent update) and republish any agent whose published version still references it. Deleting from the console instead removes the source from all agents at once, after a confirmation.
+Leaving a private source's id out of `knowledge_source_ids` only detaches it from the draft. The source isn't deleted and stays in your team's source list, so call [`DELETE`](#delete-a-source) when you want it gone.
 </Note>
 
 ## Going further
