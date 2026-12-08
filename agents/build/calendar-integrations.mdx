@@ -1,0 +1,263 @@
+---
+title: "Calendar Integrations for Voice Agents"
+sidebarTitle: "Calendar Integrations"
+description: "Let an agent check availability and book meetings on Google Calendar, Cal.com, or Calendly, connected in the console or through the API"
+icon: "calendar"
+---
+
+A calendar integration lets the agent check availability and book, look up, and cancel meetings during a call, on a calendar you own. You connect the calendar account once, then attach that connection to every agent that should use it.
+
+| Provider | Connect with | What the agent can do |
+|---|---|---|
+| Google Calendar | Google sign-in in the console | Check availability, list, create, update, and cancel events. |
+| Cal.com | An API key you paste | Offer available slots, book, reschedule, and cancel bookings. |
+| Calendly | A personal access token you paste | Offer available times, book, look up, and cancel meetings. |
+
+## Connections and attachments
+
+Two things are stored, and they live in different places.
+
+- A **connection** is the signed-in account at the provider. It belongs to a workspace, holds the credential (encrypted, and never returned by the API), and can be attached to any number of agents in that workspace.
+- An **attachment** is one agent's use of a connection: which of the provider's tools the agent gets, whether it asks the caller for a yes before it books or changes anything, and whether it says a short line when a tool starts.
+
+Attaching writes the agent's **draft**. Calls use the attachment only after you [publish](/agents/deploy/versions-publishing). Preview calls and tests use the draft.
+
+## Connect and attach in the console
+
+<Steps>
+  <Step title="Connect the account">
+    Open **Integrations** in the Voice Agents dashboard and choose **Connect** on the provider. For Cal.com or Calendly, paste the token (the dialog links to where you create it and lists the scopes to tick for Calendly). Fish Audio checks the token with the provider before it stores it, and the connection is named after the account email unless you type a **Connection name**. Google Calendar sends you to Google to grant access.
+  </Step>
+  <Step title="Attach it to an agent">
+    Open the agent's **Tools** page, find the **Integrations** section, choose **Add integration**, pick the connected account, and choose **Attach**.
+  </Step>
+  <Step title="Choose what the agent may do">
+    Switch the provider's tools on or off. Keep **Confirm before booking or changing events** on if the agent should read the details back and wait for a yes before it writes to the calendar. **Copy recommended prompt** gives you scheduling instructions to paste into the system prompt.
+  </Step>
+  <Step title="Publish">
+    [Publish](/agents/deploy/versions-publishing) the agent so live calls use the integration.
+  </Step>
+</Steps>
+
+<Note>
+Google Calendar connects through OAuth in the console only. Creating a new Google Calendar connection is currently limited to Fish Audio staff. A Google Calendar connection that already exists works with the API like any other: you can read it, rename it, attach and detach it, and delete it. Creating one through the API returns `422`.
+</Note>
+
+## Connect and attach with the API
+
+Every endpoint requires your API key. See the [API introduction](/api-reference/introduction). This walkthrough connects Cal.com and attaches it to an agent. Calendly works the same way with `"provider_key": "calendly"`.
+
+**Before you start**, have an API key, the `agent_id` of an agent, and a Cal.com API key (**Settings → Developer → API keys** in Cal.com).
+
+### 1. List the providers
+
+Ask which providers exist and which of them take a token.
+
+```bash Request
+curl "https://api.fish.audio/v1/agent/integration-providers" \
+  --header "Authorization: Bearer $FISH_API_KEY"
+```
+
+A provider that takes a pasted token has a `credential` object. `google_calendar` has `"credential": null`: it connects in the console. The `tools` list gives the names you can pass as `enabled_tools`, with `default_enabled` marking the ones a new attachment starts with, and `recommended_prompt` holds scheduling instructions for the system prompt.
+
+```json Response (trimmed)
+{
+  "providers": [
+    {
+      "provider_key": "calcom",
+      "display_name": "Cal.com",
+      "auth_kind": "api_key",
+      "credential": {
+        "label": "API key",
+        "help_url": "https://app.cal.com/settings/developer/api-keys",
+        "placeholder": "cal_live_…",
+        "required_scopes": []
+      },
+      "tools": [
+        {
+          "name": "get_available_slots",
+          "display_name": "Get available slots",
+          "risk": "read",
+          "default_enabled": true
+        },
+        {
+          "name": "create_booking",
+          "display_name": "Create booking",
+          "risk": "write",
+          "default_enabled": true
+        }
+      ]
+    }
+  ],
+  "has_more": false,
+  "total": 3
+}
+```
+
+The response has more fields than shown here. The list always comes back in one page.
+
+### 2. Create the connection
+
+Send the token. Fish Audio checks it with Cal.com first, read-only, and stores it only if the check passes.
+
+```bash Request
+curl --request POST "https://api.fish.audio/v1/agent/integration-connections" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "provider_key": "calcom",
+    "credential": "<calcom-api-key>",
+    "name": "Downtown Cal.com"
+  }'
+```
+
+The connection is created in the default workspace of the API key's owner. The response never contains the token.
+
+```json Response (201)
+{
+  "connection_id": "<connection-id>",
+  "workspace_id": "<workspace-id>",
+  "provider_key": "calcom",
+  "name": "Downtown Cal.com",
+  "auth_kind": "api_key",
+  "status": "active",
+  "account_email": "desk@example.com",
+  "granted_scopes": [],
+  "settings": {},
+  "used_by": [],
+  "created_at": "2026-12-04T09:30:00Z",
+  "updated_at": "2026-12-04T09:30:00Z"
+}
+```
+
+The response has more fields than shown here. Keep `connection_id`: every later call uses it.
+
+### 3. Attach it to the agent
+
+Attach the connection to the agent and choose its tools. Fields you leave out take defaults: the provider's default tools, `confirm_before_write` on, and `pre_tool_speech` set to `auto`. Send `{}` to take every default.
+
+```bash Request
+curl --request PUT "https://api.fish.audio/v1/agent/integration-connections/$CONNECTION_ID/agents/$AGENT_ID" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{ "enabled_tools": ["get_available_slots", "create_booking"] }'
+```
+
+```json Response
+{
+  "agent_id": "<agent-id>",
+  "connection_id": "<connection-id>",
+  "provider_key": "calcom",
+  "connection_name": "Downtown Cal.com",
+  "account_email": "desk@example.com",
+  "status": "active",
+  "enabled_tools": ["get_available_slots", "create_booking"],
+  "confirm_before_write": true,
+  "pre_tool_speech": { "mode": "auto" },
+  "settings": {}
+}
+```
+
+The connection and the agent must be in the same workspace. If the agent is in another one, the call returns `404` `Agent not found`.
+
+Calling the same URL again changes only the fields you send. For example, `{ "confirm_before_write": false }` leaves `enabled_tools` as it was. `settings` is merged into the stored settings. A field set to `null` is rejected with `422`: leave it out to keep its value. Unknown tool names and `"pre_tool_speech": { "mode": "static" }` are also rejected with `422`.
+
+### 4. Check the agent's config
+
+Attaching writes the draft. Read the draft config to confirm what the agent has.
+
+```bash Request
+curl "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
+  --header "Authorization: Bearer $FISH_API_KEY"
+```
+
+`tools.integrations` lists the attachments. It is an empty list when the agent has none.
+
+```json Response (trimmed)
+{
+  "tools": {
+    "integrations": [
+      {
+        "connection_id": "<connection-id>",
+        "provider_key": "calcom",
+        "connection_name": "Downtown Cal.com",
+        "account_email": "desk@example.com",
+        "enabled_tools": ["get_available_slots", "create_booking"],
+        "confirm_before_write": true,
+        "pre_tool_speech": { "mode": "auto" },
+        "settings": {}
+      }
+    ]
+  }
+}
+```
+
+The list is read-only: [config updates](/api-reference/endpoint/agent/update-draft-config) cannot change it, and only the integration endpoints and the console attach or detach a connection. Each item is a snapshot taken when the connection was attached, with no credential and no live status. To see whether a connection still works, [get the connection](/api-reference/endpoint/agent/get-integration-connection) and read its `status`.
+
+### 5. Publish
+
+Calls use the attachment once you publish. The draft's `config_hash` changed when you attached, so a publish that still sends an earlier `expected_config_hash` returns `409`. Read the config again for the new hash.
+
+```bash Request
+curl --request POST "https://api.fish.audio/v1/agent/agents/$AGENT_ID/publish" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{}'
+```
+
+A published version keeps the integrations it was published with: read them from `tools.integrations` of [the version](/api-reference/endpoint/agent/get-agent-version).
+
+## Manage connections
+
+| To | Call | Notes |
+|---|---|---|
+| List your team's connections | [`GET /v1/agent/integration-connections`](/api-reference/endpoint/agent/list-integration-connections) | Covers every workspace, newest first, and each connection says which workspace it is in. Filter with `provider_key`. Each connection's `used_by` lists the agents that have it attached. |
+| Read one connection | [`GET /v1/agent/integration-connections/{connection_id}`](/api-reference/endpoint/agent/get-integration-connection) | Shows `status`, the account, and `settings`. |
+| Rename or change settings | [`PATCH /v1/agent/integration-connections/{connection_id}`](/api-reference/endpoint/agent/update-integration-connection) | Send `name`, `settings`, or both. `settings` is merged into the stored ones. A known setting with a value the provider cannot use returns `422`. A key the provider does not define is stored as you sent it and has no effect, as in the console. A rename also updates the name in the draft of every agent that has the connection attached. |
+| Replace the token | [`PUT /v1/agent/integration-connections/{connection_id}/credentials`](/api-reference/endpoint/agent/replace-integration-connection-token) | The connection keeps its id and its attachments. The new token must belong to the same provider account, otherwise the call returns `422` with reason `account_mismatch` and the old token stays. |
+| Detach from an agent | [`DELETE /v1/agent/integration-connections/{connection_id}/agents/{agent_id}`](/api-reference/endpoint/agent/detach-integration-connection) | Writes the draft, so [publish](/agents/deploy/versions-publishing) to stop live calls from using it. Returns `404` when the agent does not have the connection. |
+| Delete a connection | [`DELETE /v1/agent/integration-connections/{connection_id}`](/api-reference/endpoint/agent/delete-integration-connection) | Returns `409` while an agent's draft still has it attached: detach it first. Deleting a pasted token does not revoke it at the provider, so revoke it there too. |
+
+A connection that no draft uses but a published version still does can be deleted. Calls on that version then can no longer use its tools, and [rolling back](/agents/deploy/versions-publishing#roll-back-the-live-version) to it returns `409`.
+
+## Errors and limits
+
+A `422` from the connection endpoints carries a machine-readable `reason` next to `message` when the cause is one of these:
+
+| `reason` | Returned by | Meaning |
+|---|---|---|
+| `oauth_provider` | Create | `google_calendar` connects through OAuth. Connect it in the console. |
+| `unknown_provider` | Create | `provider_key` is not a provider Fish Audio offers. |
+| `not_connected` | Create, replace token | The provider rejected the token. Check that it is complete and still valid. |
+| `missing_scope` | Create, replace token | The token lacks a scope the integration needs. Create a new one with every scope in the provider's `credential.required_scopes`. |
+| `invalid_characters` | Create, replace token | The token contains characters a token cannot have, often from a copy and paste. |
+| `credential_required` | Create, replace token | The token is empty once surrounding spaces are removed. |
+| `account_mismatch` | Replace token | The new token belongs to a different provider account. The old token stays. |
+| `oauth_connection` | Replace token | A Google Calendar connection has no token to replace. Reconnect it in the console. |
+
+```json Response (422)
+{
+  "status": 422,
+  "reason": "not_connected",
+  "message": "not_connected: Calendly rejected the token"
+}
+```
+
+Creating a connection and replacing a token each check the token with the provider, so each is limited to **30 calls per team per minute**. The 31st call in the same minute returns `429` `Rate limit exceeded, try again shortly`, and the count starts again the next minute. The other endpoints are not limited. See [Agents API errors](/api-reference/agent-errors) for the shared error shapes.
+
+## Going further
+
+<CardGroup cols={2}>
+  <Card title="Versions & publishing" icon="code-branch" href="/agents/deploy/versions-publishing">
+    Drafts, published versions, and when a change reaches live calls.
+  </Card>
+  <Card title="Tools overview" icon="wrench" href="/agents/build/tools">
+    Webhook, client, and system tools next to integrations.
+  </Card>
+  <Card title="Integrations API reference" icon="plug" href="/api-reference/endpoint/agent/list-integration-providers">
+    Every endpoint, field, and status code.
+  </Card>
+  <Card title="Agent tests" icon="flask" href="/agents/test/agent-tests">
+    Check booking behavior in a Simulation test.
+  </Card>
+</CardGroup>
