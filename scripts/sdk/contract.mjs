@@ -49,6 +49,20 @@ function merge(into, from) {
   }
 }
 
+// What a schema may say. Anything else could change what an SDK must send, so it
+// is an error until the generator knows it, and never skipped.
+const NOTES =
+  "title description default examples example deprecated discriminator readOnly writeOnly".split(
+    " "
+  );
+const LIMITS =
+  "minLength maxLength pattern minimum maximum exclusiveMinimum exclusiveMaximum multipleOf minItems maxItems uniqueItems minProperties maxProperties propertyNames format contentMediaType".split(
+    " "
+  );
+const SHAPE =
+  "type properties required additionalProperties items enum const anyOf oneOf".split(
+    " "
+  );
 const isObject = v => typeof v === "object" && v !== null && !Array.isArray(v);
 const isList = name => /^list(_|$)/.test(name.split(".").at(-1));
 
@@ -167,6 +181,8 @@ function operation({ name, method, path, op, row, types, problems }) {
   const names = [...pathParams, ...query, ...(body?.fields ?? [])].map(
     f => f?.name
   );
+  const odd = names.find(n => n && !/^[a-z_]\w*$/i.test(n));
+  if (odd) fail(`${odd} cannot be the name of an argument`);
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice) fail(`two arguments named ${twice}`);
 
@@ -264,6 +280,9 @@ function response({ name, op, items, types, fail }) {
       extra: fields.filter(f => f.name !== items && !paging.includes(f.name)),
     };
   }
+  if (schema.$ref && schema.title) {
+    fail("the response is a component now: name that in overlay.yaml");
+  }
   if (!schema.$ref && !schema.title) {
     fail("the response has no type name (title) in overlay.yaml");
     return { kind: "object" };
@@ -302,8 +321,12 @@ class TypeTable {
   resolve(schema) {
     let node = schema;
     while (node?.$ref || node?.allOf) {
-      if (node.allOf && (node.allOf.length > 1 || node.properties)) {
-        this.problems.push("allOf that adds fields is not supported");
+      const { $ref, allOf, ...beside } = node;
+      const adds = Object.keys(beside).filter(k => !NOTES.includes(k));
+      if (adds.length || allOf?.length > 1) {
+        this.problems.push(
+          `${$ref ?? "allOf"}: what is added to it would be lost (${adds})`
+        );
         return {};
       }
       node = node.$ref ? this.pointer(node.$ref) : node.allOf[0];
@@ -352,6 +375,7 @@ class TypeTable {
   }
 
   fields(object, direction, where) {
+    this.known(object, where);
     if (!object.properties) {
       this.problems.push(`${where}: expected an object with properties`);
     }
@@ -362,6 +386,15 @@ class TypeTable {
       description: schema.description ?? "",
       deprecated: Boolean(schema.deprecated),
     }));
+  }
+
+  known(schema, where) {
+    const unknown = Object.keys(schema).filter(
+      k => ![...NOTES, ...LIMITS, ...SHAPE].includes(k)
+    );
+    if (unknown.length) {
+      this.problems.push(`${where}: the generator does not know ${unknown}`);
+    }
   }
 
   type(schema, direction, where) {
@@ -377,6 +410,7 @@ class TypeTable {
       this.resolve(schema);
       return this.type(schema.allOf[0], direction, where);
     }
+    this.known(schema, where);
     const options = schema.anyOf ?? schema.oneOf;
     if (options) {
       return union(options.map(s => this.type(s, direction, where)));
@@ -390,6 +424,10 @@ class TypeTable {
     }
     if (schema.const !== undefined)
       return { kind: "enum", values: [schema.const] };
+    if (schema.enum?.includes(null)) {
+      const values = schema.enum.filter(v => v !== null);
+      return union([{ kind: "enum", values }, { kind: "null" }]);
+    }
     if (schema.enum) return { kind: "enum", values: schema.enum };
     switch (schema.type) {
       case "string":
@@ -429,7 +467,8 @@ class TypeTable {
 // The shape of a schema: what it says about the data, not how it describes it.
 function canonical(schema) {
   return JSON.stringify(schema, (key, value) => {
-    if (key === "required" && Array.isArray(value)) return value.toSorted();
+    if (["required", "enum"].includes(key) && Array.isArray(value))
+      return value.toSorted();
     if (!isObject(value)) return value;
     const { title, description, ...shape } = value;
     const keys = key === "properties" ? Object.keys(value) : Object.keys(shape);

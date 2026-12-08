@@ -81,7 +81,15 @@ const CASES = {
         properties: { note: { type: "string" } },
       };
     },
-    /allOf that adds fields/,
+    /allOf: what is added to it would be lost \(properties\)/,
+  ],
+  "a part of a schema the generator does not know": [
+    ({ spec }) =>
+      (spec.components.schemas.PhoneCallCreatePayload.properties.pair = {
+        type: "array",
+        prefixItems: [{ type: "integer" }, { type: "string" }],
+      }),
+    /pair: the generator does not know prefixItems/,
   ],
   "a list without its items": [
     ({ rows }) => delete rows["agents.sessions.list"].items,

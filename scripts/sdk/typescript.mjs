@@ -87,6 +87,7 @@ function request(operation) {
   const own =
     className(name.slice(0, at)) + pascal(name.slice(at + 1)) + "Params";
   if (body?.variants) {
+    if (query.length) throw new Error(`${name}: a query and body variants`);
     return {
       type: own,
       declare: `export type ${own} = ${body.variants.map(v => v.type).join(" | ")};\n`,
@@ -169,10 +170,15 @@ function method(operation) {
     parameters.push(`request: types.${own.type}${optional ? " = {}" : ""}`);
   parameters.push(`options?: ${OPTIONS[retry]}`);
 
+  // types.ts is imported as a whole here.
   const local = t =>
-    type(t).replace(/\b[A-Z]\w*/g, n => (n === "Record" ? n : `types.${n}`));
+    type(
+      JSON.parse(JSON.stringify(t), (_, v) =>
+        v?.kind === "ref" ? { ...v, name: `types.${v.name}` } : v
+      )
+    );
   const extra = response.extra?.length
-    ? `, { ${response.extra.map(f => `${f.name}: ${local(f.type)}`).join("; ")} }`
+    ? `, { ${response.extra.map(f => `${f.name}${f.required ? "" : "?"}: ${local(f.type)}`).join("; ")} }`
     : "";
   const result = {
     none: () => "ResponsePromise<void>",

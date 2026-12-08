@@ -243,6 +243,9 @@ function method(op, mode, types) {
       : page
         ? (response.item.name ?? "APIModel")
         : undefined;
+  if (page && !["ref", "map"].includes(response.item.kind)) {
+    throw new Error(`${op.name}: the items of a list are objects`);
+  }
   const returns = page ? `${mode.page}[${result}]` : (result ?? "None");
 
   const keywords = [...fields, ...op.query].sort(

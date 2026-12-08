@@ -30,8 +30,11 @@ export function namespaces(operations) {
       operation
     );
   }
-  // agents.tests.tools and agents.tests_tools would be one file.
-  unique([...all.keys()].map(path => path.replaceAll(".", "_")));
+  // agents.tests.tools and agents.tests_tools would be one file, and so would
+  // agents and agents.agents.
+  unique(
+    [...all.keys()].map(p => p.replace(/^agents\./, "").replaceAll(".", "_"))
+  );
   return [...all.values()];
 }
 
