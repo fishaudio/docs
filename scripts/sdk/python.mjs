@@ -225,7 +225,7 @@ function client({ path, operations, children }, mode, types) {
   const members = [...operations.map(op => op.name), ...children].map(n =>
     n.split(".").at(-1)
   );
-  unique(["_client", ...members], path);
+  unique(["_client", ...(BASE[path] ? ["wait"] : []), ...members], path);
   const keyword = members.find(n => KEYWORDS.has(n));
   if (keyword) throw new Error(`${path}.${keyword} is a keyword`);
   const inits = children.map(
@@ -265,7 +265,7 @@ function method(op, mode, types) {
   );
   unique(
     [
-      "self",
+      ...["self", "parse", "no_content"],
       "idempotency_key",
       "request_options",
       ...[...op.pathParams, ...keywords].map(f => attribute(f.name)),

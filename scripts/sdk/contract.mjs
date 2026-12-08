@@ -210,6 +210,13 @@ function operation({ name, method, path, op, row, types, problems }) {
       p.in === "query" &&
       (p.explode === false || (p.style ?? "form") !== "form")
   );
+  for (const { name, type } of query) {
+    const of = type.kind === "array" ? type.items : type;
+    if (
+      [of, ...(of.of ?? [])].some(t => ["map", "ref", "any"].includes(t.kind))
+    )
+      fail(`${name}: an object cannot be sent in a query`);
+  }
   if (joined) fail(`the SDKs repeat ${joined.name} for each value of a list`);
   const body = requestBody(op.requestBody, name, types, fail);
 
@@ -387,6 +394,9 @@ class TypeTable {
   use(schema, direction, where) {
     const object = this.resolve(schema);
     const name = schema.$ref ? this.nameOf(schema.$ref) : object.title;
+    if (!/^[A-Za-z]\w*$/.test(name)) {
+      this.problems.push(`${where}: ${name} cannot be the name of a type`);
+    }
     const shape = canonical(object);
     if (!this.shapes.has(name)) this.shapes.set(name, shape);
     else if (this.shapes.get(name) !== shape) {
@@ -415,9 +425,13 @@ class TypeTable {
     if (!object.properties) {
       this.problems.push(`${where}: expected an object with properties`);
     }
-    if (direction === "request" && isObject(object.additionalProperties)) {
+    if (direction === "request" && object.additionalProperties) {
       this.problems.push(`${where}: fields without a name cannot be sent`);
     }
+    const odd = Object.keys(object.properties ?? {}).find(
+      name => !/^[A-Za-z_]\w*$/.test(name)
+    );
+    if (odd) this.problems.push(`${where}: ${odd} cannot be a field`);
     return Object.entries(object.properties ?? {}).map(([name, schema]) => ({
       name,
       type: this.type(schema, direction, `${where}.${name}`),
@@ -483,7 +497,7 @@ class TypeTable {
         return { kind: schema.type };
       case "array": {
         const items = this.type(schema.items ?? {}, direction, where);
-        if (items.kind === "file") {
+        if ([items, ...(items.of ?? [])].some(t => t.kind === "file")) {
           this.problems.push(`${where}: the SDKs send one file per field`);
         }
         return { kind: "array", items };

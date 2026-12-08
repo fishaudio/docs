@@ -49,11 +49,7 @@ const part = only ? slice(model, only.split(",")) : model;
 if (only && existsSync(at(fixtures.PATH))) {
   const lost = JSON.parse(readFileSync(at(fixtures.PATH), "utf8"))
     .map(call => call.name)
-    .filter(
-      name =>
-        model.operations.some(o => o.name === name) &&
-        !part.operations.some(o => o.name === name)
-    );
+    .filter(name => !part.operations.some(o => o.name === name));
   if (lost.length) {
     console.error(
       `--only would remove ${lost.length} operations from this checkout, such as ` +

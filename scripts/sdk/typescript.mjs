@@ -34,7 +34,8 @@ const RESERVED = new Set(
 export function typescript(model) {
   const files = new Map([["src/agents/types.ts", typesFile(model)]]);
   const spaces = namespaces(model.operations);
-  unique(spaces.map(s => className(s.path)));
+  // Types.ts and types.ts are one file on a Mac.
+  unique(["types", ...spaces.map(s => className(s.path).toLowerCase())]);
   for (const space of spaces) {
     files.set(`src/agents/${className(space.path)}.ts`, classFile(space));
   }
@@ -72,9 +73,9 @@ function type(t) {
     }
     case "array": {
       const items = type(t.items);
-      return ["union", "enum"].includes(t.items.kind) &&
-        items.includes(" | ") &&
-        !items.startsWith("OpenEnum<")
+      return items.includes(" | ") &&
+        (t.items.kind === "union" ||
+          (t.items.kind === "enum" && !items.startsWith("OpenEnum<")))
         ? `(${items})[]`
         : `${items}[]`;
     }
