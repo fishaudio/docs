@@ -78,7 +78,7 @@ function merge(into, from) {
 // What a schema may say. Anything else could change what an SDK must send, so it
 // is an error until the generator knows it, and never skipped.
 const NOTES =
-  "title description default examples example deprecated discriminator readOnly writeOnly".split(
+  "title description default examples example deprecated discriminator".split(
     " "
   );
 const LIMITS =
@@ -202,6 +202,12 @@ function operation({ name, method, path, op, row, types, problems }) {
     return p && field(p);
   });
   const query = parameters.filter(p => p.in === "query").map(field);
+  const joined = parameters.find(
+    p =>
+      p.in === "query" &&
+      (p.explode === false || (p.style ?? "form") !== "form")
+  );
+  if (joined) fail(`the SDKs repeat ${joined.name} for each value of a list`);
   const body = requestBody(op.requestBody, name, types, fail);
 
   const names = [...pathParams, ...query, ...(body?.fields ?? [])].map(
@@ -241,6 +247,7 @@ function requestBody(node, name, types, fail) {
   if (!encoding || others.length)
     fail("the body has no single known media type");
 
+  if (!schema.$ref) types.known(schema, name);
   const options = schema.anyOf ?? schema.oneOf ?? [schema];
   const variants = options.map(s => ({
     ...(s.$ref ? { type: types.use(s, "request", name).name } : {}),
@@ -349,7 +356,7 @@ class TypeTable {
     while (node?.$ref || node?.allOf) {
       const { $ref, allOf, ...beside } = node;
       const adds = Object.keys(beside).filter(k => !NOTES.includes(k));
-      if (adds.length || allOf?.length > 1) {
+      if (adds.length || allOf?.length > 1 || ($ref && allOf)) {
         this.problems.push(
           `${$ref ?? "allOf"}: what is added to it would be lost (${adds})`
         );
@@ -405,6 +412,9 @@ class TypeTable {
     if (!object.properties) {
       this.problems.push(`${where}: expected an object with properties`);
     }
+    if (direction === "request" && isObject(object.additionalProperties)) {
+      this.problems.push(`${where}: fields without a name cannot be sent`);
+    }
     return Object.entries(object.properties ?? {}).map(([name, schema]) => ({
       name,
       type: this.type(schema, direction, `${where}.${name}`),
@@ -420,6 +430,10 @@ class TypeTable {
     );
     if (unknown.length) {
       this.problems.push(`${where}: the generator does not know ${unknown}`);
+    }
+    const beside = Object.keys(schema).filter(k => SHAPE.includes(k));
+    if ((schema.anyOf || schema.oneOf) && beside.length > 1) {
+      this.problems.push(`${where}: only one of ${beside} would be used`);
     }
   }
 
@@ -448,13 +462,14 @@ class TypeTable {
         )
       );
     }
-    if (schema.const !== undefined)
-      return { kind: "enum", values: [schema.const] };
-    if (schema.enum?.includes(null)) {
-      const values = schema.enum.filter(v => v !== null);
-      return union([{ kind: "enum", values }, { kind: "null" }]);
+    const listed = schema.const === undefined ? schema.enum : [schema.const];
+    if (listed) {
+      const values = listed.filter(v => v !== null);
+      return union([
+        ...(values.length ? [{ kind: "enum", values }] : []),
+        ...(values.length < listed.length ? [{ kind: "null" }] : []),
+      ]);
     }
-    if (schema.enum) return { kind: "enum", values: schema.enum };
     switch (schema.type) {
       case "string":
         return { kind: schema.format === "binary" ? "file" : "string" };
@@ -463,11 +478,13 @@ class TypeTable {
       case "boolean":
       case "null":
         return { kind: schema.type };
-      case "array":
-        return {
-          kind: "array",
-          items: this.type(schema.items ?? {}, direction, where),
-        };
+      case "array": {
+        const items = this.type(schema.items ?? {}, direction, where);
+        if (items.kind === "file") {
+          this.problems.push(`${where}: the SDKs send one file per field`);
+        }
+        return { kind: "array", items };
+      }
       case "object":
         if (schema.properties) {
           this.problems.push(`${where}: an inline object needs a name`);

@@ -3,12 +3,16 @@
 
 import { execFileSync } from "node:child_process";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadContract, sha256 } from "./contract.mjs";
 import { slice } from "./emit.mjs";
@@ -85,18 +89,32 @@ writeFileSync(
 );
 console.log(`${files.size} files, ${part.operations.length} operations`);
 
-// With the ruff and the configuration of the Python checkout.
+// With the ruff and the configuration of the Python checkout. Its input is a file,
+// because a pipe from execFileSync sometimes never ends on macOS.
 function layOut(files) {
-  const uv = (args, input) =>
-    execFileSync("uv", ["run", "--quiet", "ruff", ...args], {
-      cwd: checkout,
-      encoding: "utf8",
-      input,
-    });
-  for (const [path, text] of files) {
-    if (!path.endsWith(".py")) continue;
-    const name = ["--stdin-filename", path, "-"];
-    const fixed = uv(["check", "--fix", "--quiet", ...name], text);
-    files.set(path, uv(["format", "--quiet", ...name], fixed));
+  const dir = mkdtempSync(join(tmpdir(), "sdk-"));
+  const input = join(dir, "input.py");
+  const ruff = (args, text) => {
+    writeFileSync(input, text);
+    const stdin = openSync(input);
+    try {
+      return execFileSync("uv", ["run", "--quiet", "ruff", ...args], {
+        cwd: checkout,
+        encoding: "utf8",
+        stdio: [stdin, "pipe", "inherit"],
+      });
+    } finally {
+      closeSync(stdin);
+    }
+  };
+  try {
+    for (const [path, text] of files) {
+      if (!path.endsWith(".py")) continue;
+      const name = ["--quiet", "--stdin-filename", path, "-"];
+      const fixed = ruff(["check", "--fix", ...name], text);
+      files.set(path, ruff(["format", ...name], fixed));
+    }
+  } finally {
+    rmSync(dir, { recursive: true });
   }
 }

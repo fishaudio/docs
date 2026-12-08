@@ -21,7 +21,8 @@ and a row in sdk.yaml, then generate both SDKs. A name is public once released.
 What is generated: one thin method per operation, the types (WebhookPayload is
 any webhook, told apart by `event`; not with --only), and
 tests/fixtures/agents.json, which is the same file in both SDKs. Requests,
-retries, errors and pages are hand-written in each SDK. generated.sha256 in the
+retries, errors and pages are hand-written in each SDK, and so is
+agents.tests.batches.wait (CUSTOM in typescript.mjs, BASE in python.mjs). generated.sha256 in the
 SDK lists the generated files; the generator does not overwrite one that was
 edited by hand, and `shasum -a 256 -c generated.sha256` finds it.
 

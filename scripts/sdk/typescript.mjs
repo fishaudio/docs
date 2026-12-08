@@ -13,6 +13,8 @@ import {
 const HEADER =
   "// Generated from the Fish Audio API specification. Do not edit.\n";
 const WIDTH = 100;
+// Extended by hand: src/agents/custom/ has a class of the same name.
+const CUSTOM = ["agents.tests.batches"];
 const OPTIONS = {
   never: "RequestOptions",
   read: "RetryableRequestOptions",
@@ -58,7 +60,9 @@ function type(t) {
     }
     case "array": {
       const items = type(t.items);
-      return items.includes(" ") && !/^\w+<.*>$/.test(items)
+      return ["union", "enum"].includes(t.items.kind) &&
+        items.includes(" | ") &&
+        !items.startsWith("OpenEnum<")
         ? `(${items})[]`
         : `${items}[]`;
     }
@@ -134,7 +138,9 @@ function classFile({ path, children, operations: methods }) {
   const name = className(path);
   const text = methods.map(method).join("\n");
   const imports = [`import type { HttpClient } from "../http/HttpClient.js";`];
-  const kinds = [...new Set(methods.map(m => OPTIONS[m.retry]))].sort();
+  const kinds = [...new Set(methods.map(m => OPTIONS[m.retry]))];
+  if (text.includes("OpenEnum<")) kinds.push("OpenEnum");
+  kinds.sort();
   if (text.includes("PagePromise<")) {
     imports.push(`import type { PagePromise } from "../http/page.js";`);
   }
@@ -145,8 +151,9 @@ function classFile({ path, children, operations: methods }) {
     imports.push(
       `import type { ${kinds.join(", ")} } from "../http/types.js";`
     );
-  for (const child of children.map(className).sort()) {
-    imports.push(`import { ${child} } from "./${child}.js";`);
+  for (const child of children.toSorted()) {
+    const file = `${CUSTOM.includes(child) ? "custom/" : ""}${className(child)}`;
+    imports.push(`import { ${className(child)} } from "./${file}.js";`);
   }
   if (text.includes("types."))
     imports.push(`import type * as types from "./types.js";`);

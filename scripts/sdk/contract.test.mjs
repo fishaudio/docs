@@ -19,7 +19,23 @@ function problems(change) {
     JSON.parse(FILES[0]),
     ...FILES.slice(1).map(f => YAML.parse(f)),
   ];
-  const names = overlay.actions[0].update;
+  // The cases change names in the overlay, also once the spec has its own.
+  let action = overlay.actions.find(a => a.target === "$.paths");
+  if (!action) {
+    action = { target: "$.paths", update: {} };
+    overlay.actions.unshift(action);
+  }
+  const names = action.update;
+  for (const [path, methods] of Object.entries(spec.paths)) {
+    for (const [method, op] of Object.entries(methods)) {
+      if (!path.startsWith("/v1/agent/") || !op.operationId) continue;
+      names[path] = {
+        ...names[path],
+        [method]: { operationId: op.operationId },
+      };
+      delete op.operationId;
+    }
+  }
   change({ spec, names, rows });
   const found = [];
   applyOverlay(spec, overlay, found);
@@ -102,6 +118,21 @@ const CASES = {
         prefixItems: [{ type: "integer" }, { type: "string" }],
       }),
     /pair: the generator does not know prefixItems/,
+  ],
+  "a field that only the whole of several bodies requires": [
+    ({ spec }) => {
+      const { post } = spec.paths["/v1/agent/phone-numbers"];
+      post.requestBody.content["application/json"].schema.required = ["label"];
+    },
+    /agents\.phone_numbers\.create: only one of (anyOf|oneOf),required/,
+  ],
+  "several files in one field": [
+    ({ spec }) =>
+      (spec.components.schemas.PhoneCallCreatePayload.properties.files = {
+        type: "array",
+        items: { type: "string", format: "binary" },
+      }),
+    /files: the SDKs send one file per field/,
   ],
   "a list without its items": [
     ({ rows }) => delete rows["agents.sessions.list"].items,

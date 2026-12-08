@@ -39,6 +39,8 @@ const attribute = name => {
 const KEEP = ["AgentLLMFallbackPayload", "AgentLLMFallbackModelPayload"];
 const paramName = name =>
   `${KEEP.includes(name) ? name : name.replace(/Payload$/, "")}Param`;
+// Extended by hand: the base classes are in fishaudio.core.batches.
+const BASE = { "agents.tests.batches": "BatchWait" };
 const className = path => `${pascal(path)}Client`;
 const moduleName = path => path.replace(/^agents\./, "").replaceAll(".", "_");
 
@@ -221,7 +223,7 @@ function client({ path, operations, children }, mode, types) {
       `        self.${c.split(".").at(-1)} = ${mode.prefix}${className(c)}(client_wrapper)`
   );
   return `
-class ${mode.prefix}${className(path)}:
+class ${mode.prefix}${className(path)}${BASE[path] ? `(${mode.prefix}${BASE[path]})` : ""}:
     """${mode.kind} operations of \`\`client.${path}\`\`."""
 
     def __init__(self, client_wrapper: ${mode.prefix}ClientWrapper):
@@ -397,6 +399,10 @@ export function python(model) {
             "RequestOptions",
             "parse",
           ])
+        ) +
+        from(
+          "fishaudio.core.batches",
+          uses(text, ["AsyncBatchWait", "BatchWait"])
         ) +
         from("fishaudio.types.agents", uses(text, names)) +
         "\n" +
