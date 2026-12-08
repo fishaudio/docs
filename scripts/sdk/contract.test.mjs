@@ -166,6 +166,19 @@ for (const [name, [change, expected]] of Object.entries(CASES)) {
   });
 }
 
+// A new operation is named in the overlay first, and in the API later.
+test("some names can be in the spec and the others in the overlay", () => {
+  const found = problems(({ spec, names }) => {
+    for (const path of Object.keys(names).filter((_, i) => i % 2)) {
+      for (const [method, { operationId }] of Object.entries(names[path])) {
+        spec.paths[path][method].operationId = operationId;
+      }
+      delete names[path];
+    }
+  });
+  assert.deepEqual(found, []);
+});
+
 // A released Python name must not move to another type because the API grew.
 test("a new type cannot take the name of an existing one", () => {
   const spec = JSON.parse(FILES[0]);

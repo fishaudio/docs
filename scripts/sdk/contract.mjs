@@ -105,7 +105,9 @@ export function buildModel(spec, rows, problems) {
       if (!op.responses) {
         problems.push(`overlay: ${where} is named, but is not in the spec`);
       } else if (!name) {
-        problems.push(`${where}: no operationId in the spec or overlay.yaml`);
+        problems.push(
+          `${where}: no operationId. Name it in overlay.yaml, under $.paths`
+        );
       } else if (seen.has(name)) {
         problems.push(`${name}: names both ${seen.get(name)} and ${where}`);
       } else if (!rows[name]) {
