@@ -38,9 +38,10 @@ export function namespaces(operations) {
   return [...all.values()];
 }
 
-export function unique(names) {
+export function unique(names, where = "") {
   const twice = names.find((name, i) => names.indexOf(name) !== i);
-  if (twice) throw new Error(`two things named ${twice}`);
+  if (twice)
+    throw new Error(`${where && `${where}: `}two things named ${twice}`);
 }
 
 // The names of the types a type refers to itself.

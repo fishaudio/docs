@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { applyOverlay, buildModel } from "./contract.mjs";
+import { applyOverlay, buildModel, sha256 } from "./contract.mjs";
 import { python } from "./python.mjs";
+import { typescript } from "./typescript.mjs";
 
 const read = name =>
   readFileSync(new URL(`../../api-reference/${name}`, import.meta.url), "utf8");
@@ -134,6 +141,25 @@ const CASES = {
       }),
     /files: the SDKs send one file per field/,
   ],
+  "a timeout on a list": [
+    ({ rows }) => (rows["agents.sessions.list"].timeout = 60),
+    /agents\.sessions\.list: a list has no timeout/,
+  ],
+  "a path parameter that cannot be an argument": [
+    ({ spec, names }) => {
+      const [old, path] = ["{tool_id}", "{tool-id}"].map(
+        id => `/v1/agent/tools/${id}`
+      );
+      spec.paths[path] = spec.paths[old];
+      names[path] = names[old];
+      delete spec.paths[old];
+      delete names[old];
+      for (const { parameters } of Object.values(spec.paths[path])) {
+        parameters.find(p => p.name === "tool_id").name = "tool-id";
+      }
+    },
+    /agents\.tools\.get: tool-id cannot be the name of an argument/,
+  ],
   "a list without its items": [
     ({ rows }) => delete rows["agents.sessions.list"].items,
     /agents\.sessions\.list: a list needs `items`/,
@@ -179,11 +205,15 @@ test("some names can be in the spec and the others in the overlay", () => {
   assert.deepEqual(found, []);
 });
 
-// A released Python name must not move to another type because the API grew.
-test("a new type cannot take the name of an existing one", () => {
+function today() {
   const spec = JSON.parse(FILES[0]);
   applyOverlay(spec, YAML.parse(FILES[1]), []);
-  const model = buildModel(spec, YAML.parse(FILES[2]), []);
+  return buildModel(spec, YAML.parse(FILES[2]), []);
+}
+
+// A released Python name must not move to another type because the API grew.
+test("a new type cannot take the name of an existing one", () => {
+  const model = today();
   const type = { name: "AgentSessionOverrides", in: ["request"], fields: [] };
   model.types.push(type);
   model.operations[0].query.push({
@@ -196,6 +226,15 @@ test("a new type cannot take the name of an existing one", () => {
   );
 });
 
+test("two names cannot become one method", () => {
+  const model = today();
+  const get = model.operations.find(o => o.name === "agents.get");
+  for (const name of ["agents.get_v2", "agents.get_v_2"]) {
+    model.operations.push({ ...get, name });
+  }
+  assert.throws(() => typescript(model), /agents: two things named getV2/);
+});
+
 test("the generator leaves a file alone that it did not write", () => {
   const checkout = mkdtempSync(join(tmpdir(), "sdk-"));
   const file = join(checkout, "src/agents/Calls.ts");
@@ -206,8 +245,17 @@ test("the generator leaves a file alone that it did not write", () => {
     ]).status;
 
   assert.equal(generate("agents.get,agents.calls.create"), 0);
-  assert.equal(generate("agents.get"), 0);
-  assert(!existsSync(file), "no longer generated, so deleted");
+  assert.equal(generate("agents.get"), 1, "agents.calls.create would be lost");
+  assert(existsSync(file));
+
+  const old = join(checkout, "src/agents/Old.ts");
+  writeFileSync(old, "");
+  appendFileSync(
+    join(checkout, "generated.sha256"),
+    `${sha256("")}  src/agents/Old.ts\n`
+  );
+  assert.equal(generate("agents.get,agents.calls.create"), 0);
+  assert(!existsSync(old), "no longer generated, so deleted");
 
   writeFileSync(file, "by hand");
   assert.equal(generate("agents.get,agents.calls.create"), 1);

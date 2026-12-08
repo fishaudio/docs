@@ -163,6 +163,10 @@ const entry = (name, text) => {
 const describe = f => (f.description ? `\n${docstring(f.description, 4)}` : "");
 
 function responseModel(type, types) {
+  unique(
+    type.fields.map(f => attribute(f.name)),
+    type.name
+  );
   const fields = type.fields.map(f => {
     const name = attribute(f.name);
     let text = typeText(f.type, "response", types);
@@ -218,6 +222,12 @@ const ASYNC = {
 
 // One class, for both clients: `mode` is all that differs.
 function client({ path, operations, children }, mode, types) {
+  const members = [...operations.map(op => op.name), ...children].map(n =>
+    n.split(".").at(-1)
+  );
+  unique(["_client", ...members], path);
+  const keyword = members.find(n => KEYWORDS.has(n));
+  if (keyword) throw new Error(`${path}.${keyword} is a keyword`);
   const inits = children.map(
     c =>
       `        self.${c.split(".").at(-1)} = ${mode.prefix}${className(c)}(client_wrapper)`
@@ -252,6 +262,15 @@ function method(op, mode, types) {
 
   const keywords = [...fields, ...op.query].sort(
     (a, b) => b.required - a.required
+  );
+  unique(
+    [
+      "self",
+      "idempotency_key",
+      "request_options",
+      ...[...op.pathParams, ...keywords].map(f => attribute(f.name)),
+    ],
+    op.name
   );
   const argument = f => {
     const text = typeText(f.type, "request", types);
@@ -410,6 +429,7 @@ export function python(model) {
         `\n${text}`
     );
   }
+  unique(clients.flatMap(([, names]) => names));
   files.set(
     "src/fishaudio/resources/agents/__init__.py",
     `${HEADER}"""\`\`client.agents\`\`."""\n\n` +

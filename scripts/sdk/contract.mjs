@@ -168,6 +168,7 @@ function operation({ name, method, path, op, row, types, problems }) {
     fail("a list is a GET with retry: read");
   }
   if (timeout !== undefined && !(timeout > 0)) fail("timeout is in seconds");
+  if (timeout && isList(name)) fail("a list has no timeout of its own");
 
   const levels = name.split(".").slice(0, -1);
   if (levels[0] !== "agents" || levels.length > MAX_LEVELS) {
@@ -197,7 +198,7 @@ function operation({ name, method, path, op, row, types, problems }) {
     description: p.description || p.schema.description || "",
     deprecated: Boolean(p.deprecated),
   });
-  const inPath = [...path.matchAll(/{(\w+)}/g)].map(m => m[1]);
+  const inPath = [...path.matchAll(/{([^}]+)}/g)].map(m => m[1]);
   const pathParams = inPath.map(id => {
     const p = parameters.find(p => p.in === "path" && p.name === id);
     if (!p) fail(`path parameter ${id} is not declared`);

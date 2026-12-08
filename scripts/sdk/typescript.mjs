@@ -21,9 +21,21 @@ const OPTIONS = {
   idempotency: "IdempotentRequestOptions",
 };
 
+// Method names may be any of these, but a parameter may not.
+const RESERVED = new Set(
+  (
+    "arguments await break case catch class const continue debugger default delete do else enum " +
+    "eval export extends false finally for function if implements import in instanceof interface " +
+    "let new null package private protected public return static super switch this throw true " +
+    "try typeof var void while with yield"
+  ).split(" ")
+);
+
 export function typescript(model) {
   const files = new Map([["src/agents/types.ts", typesFile(model)]]);
-  for (const space of namespaces(model.operations)) {
+  const spaces = namespaces(model.operations);
+  unique(spaces.map(s => className(s.path)));
+  for (const space of spaces) {
     files.set(`src/agents/${className(space.path)}.ts`, classFile(space));
   }
   return files;
@@ -136,6 +148,8 @@ function typesFile(model) {
 
 function classFile({ path, children, operations: methods }) {
   const name = className(path);
+  const members = [...methods.map(m => m.name), ...children].map(last);
+  unique(["constructor", "_client", ...members.map(camel)], path);
   const text = methods.map(method).join("\n");
   const imports = [`import type { HttpClient } from "../http/HttpClient.js";`];
   const kinds = [...new Set(methods.map(m => OPTIONS[m.retry]))];
@@ -176,10 +190,10 @@ function method(operation) {
   const { pathParams, query, body, response, retry, timeout, path } = operation;
   const name = camel(last(operation.name));
   const own = request(operation);
-  const optional =
-    own &&
-    !query.some(f => f.required) &&
-    !(body && (body.required || body.fields.some(f => f.required)));
+  const bodies = body?.variants ?? [{ fields: body?.fields ?? [] }];
+  const optional = bodies.some(
+    b => ![...query, ...b.fields].some(f => f.required)
+  );
   const parameters = pathParams.map(p => `${camel(p.name)}: ${type(p.type)}`);
   if (own)
     parameters.push(`request: types.${own.type}${optional ? " = {}" : ""}`);
@@ -209,6 +223,13 @@ function method(operation) {
 
   // Both a query and a body: the request object is split again.
   const split = query.length > 0 && body;
+  const locals = [
+    ...pathParams.map(p => camel(p.name)),
+    ...(split ? [...query.map(f => f.name), "body", "form"] : []),
+  ];
+  unique(["request", "options", ...locals], operation.name);
+  const reserved = locals.find(n => RESERVED.has(n));
+  if (reserved) throw new Error(`${operation.name}: ${reserved} is reserved`);
   const call = [
     `method: "${operation.method}",`,
     `path: "${path}",`,
@@ -222,6 +243,7 @@ function method(operation) {
       `${body.encoding === "json" ? "body" : "form"}${split ? "," : ": request,"}`,
     `retry: "${retry}",`,
     timeout && `timeoutInSeconds: ${timeout},`,
+    response.kind === "none" && "noContent: true,",
   ].filter(Boolean);
   const inner = [
     `{\n${indent(call.join("\n"))}\n},`,

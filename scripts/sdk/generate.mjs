@@ -44,6 +44,24 @@ if (problems.length) {
 
 const at = path => join(checkout, path);
 const part = only ? slice(model, only.split(",")) : model;
+// --only is for a checkout that has no more than that: the types and the list of
+// files are written as a whole, so every other operation would be lost.
+if (only && existsSync(at(fixtures.PATH))) {
+  const lost = JSON.parse(readFileSync(at(fixtures.PATH), "utf8"))
+    .map(call => call.name)
+    .filter(
+      name =>
+        model.operations.some(o => o.name === name) &&
+        !part.operations.some(o => o.name === name)
+    );
+  if (lost.length) {
+    console.error(
+      `--only would remove ${lost.length} operations from this checkout, such as ` +
+        `${lost[0]}. Nothing was changed. Run it without --only, or name them too.`
+    );
+    process.exit(1);
+  }
+}
 const files = EMITTERS[language](part).set(
   fixtures.PATH,
   fixtures.fixtures(part)
