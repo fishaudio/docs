@@ -5,6 +5,7 @@ import {
   pascal,
   received,
   refs,
+  unique,
   withDependencies,
 } from "./emit.mjs";
 
@@ -111,6 +112,7 @@ function typesFile(model) {
     const own = request(operation);
     if (own?.declare) declared.push([own.type, own.declare]);
   }
+  unique(declared.map(([name]) => name));
   declared.sort(([a], [b]) => (a < b ? -1 : 1));
   return [
     HEADER,

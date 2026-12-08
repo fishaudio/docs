@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { applyOverlay, buildModel } from "./contract.mjs";
-import { slice } from "./emit.mjs";
 import { python } from "./python.mjs";
 
 const read = name =>
@@ -57,6 +60,29 @@ const CASES = {
     ({ rows }) => (rows["agents.sessions.create"].retry = "idempotency"),
     /agents\.sessions\.create: retry: idempotency goes with/,
   ],
+  "a list that is no GET": [
+    ({ spec, names }) => {
+      const path = spec.paths["/v1/agent/templates"];
+      path.post = path.get;
+      delete path.get;
+      names["/v1/agent/templates"] = {
+        post: { operationId: "agents.templates.list" },
+      };
+    },
+    /agents\.templates\.list: a list is a GET/,
+  ],
+  "fields that only an allOf adds": [
+    ({ spec }) => {
+      const { schemas } = spec.components;
+      const { properties, ...rest } = schemas.PhoneCallCreatePayload;
+      schemas.Base = { ...rest, properties };
+      schemas.PhoneCallCreatePayload = {
+        allOf: [{ $ref: "#/components/schemas/Base" }],
+        properties: { note: { type: "string" } },
+      };
+    },
+    /allOf that adds fields/,
+  ],
   "a list without its items": [
     ({ rows }) => delete rows["agents.sessions.list"].items,
     /agents\.sessions\.list: a list needs `items`/,
@@ -83,31 +109,43 @@ const CASES = {
   ],
 };
 
-test("today's contract has no problem", () => {
-  assert.deepEqual(
-    problems(() => {}),
-    []
-  );
-});
-
 for (const [name, [change, expected]] of Object.entries(CASES)) {
   test(`the check fails on ${name}`, () => {
     assert.match(problems(change).join("\n"), expected);
   });
 }
 
-// A public type must not change its name because more operations are generated.
-test("a slice names its types as the whole does", () => {
+// A released Python name must not move to another type because the API grew.
+test("a new type cannot take the name of an existing one", () => {
   const spec = JSON.parse(FILES[0]);
   applyOverlay(spec, YAML.parse(FILES[1]), []);
   const model = buildModel(spec, YAML.parse(FILES[2]), []);
-  const exported = m =>
-    python(m)
-      .get("src/fishaudio/types/agents/__init__.py")
-      .match(/(?<=")\w+(?=")/g);
-  const all = new Set(exported(model));
-  for (const { name } of model.operations) {
-    for (const type of exported(slice(model, [name])) ?? [])
-      assert(all.has(type), type);
-  }
+  const type = { name: "AgentSessionOverrides", in: ["request"], fields: [] };
+  model.types.push(type);
+  model.operations[0].query.push({
+    name: "new",
+    type: { kind: "ref", name: type.name },
+  });
+  assert.throws(
+    () => python(model),
+    /two things named AgentSessionOverridesParam/
+  );
+});
+
+test("the generator leaves a file alone that it did not write", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "sdk-"));
+  const file = join(checkout, "src/agents/Calls.ts");
+  const generate = only =>
+    spawnSync(process.execPath, [
+      fileURLToPath(new URL("generate.mjs", import.meta.url)),
+      ...["typescript", checkout, "--only", only],
+    ]).status;
+
+  assert.equal(generate("agents.get,agents.calls.create"), 0);
+  assert.equal(generate("agents.get"), 0);
+  assert(!existsSync(file), "no longer generated, so deleted");
+
+  writeFileSync(file, "by hand");
+  assert.equal(generate("agents.get,agents.calls.create"), 1);
+  assert.equal(readFileSync(file, "utf8"), "by hand");
 });

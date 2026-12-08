@@ -122,6 +122,9 @@ function operation({ name, method, path, op, row, types, problems }) {
   if (retry === "read" && method !== "get") {
     fail(`retry: read on a ${method.toUpperCase()}`);
   }
+  if (isList(name) && (method !== "get" || retry !== "read")) {
+    fail("a list is a GET with retry: read");
+  }
   if (timeout !== undefined && !(timeout > 0)) fail("timeout is in seconds");
 
   const levels = name.split(".").slice(0, -1);
@@ -250,15 +253,15 @@ function response({ name, op, items, types, fail }) {
       fail(`items: ${items} is no array in the response`);
       return { kind: "page", items };
     }
-    const known = [items, "has_more", "next_cursor", "total"];
+    const paging = ["has_more", "next_cursor", "total"];
+    const fields = types.fields(object, "response", name);
     return {
       kind: "page",
       status: Number(ok[0]),
       items,
       item: types.type(array.items, "response", `${name} items`),
-      extra: types
-        .fields(object, "response", name)
-        .filter(f => !known.includes(f.name)),
+      paging: paging.filter(p => p in object.properties),
+      extra: fields.filter(f => f.name !== items && !paging.includes(f.name)),
     };
   }
   if (!schema.$ref && !schema.title) {
@@ -298,7 +301,11 @@ class TypeTable {
 
   resolve(schema) {
     let node = schema;
-    while (node?.$ref || node?.allOf?.length === 1) {
+    while (node?.$ref || node?.allOf) {
+      if (node.allOf && (node.allOf.length > 1 || node.properties)) {
+        this.problems.push("allOf that adds fields is not supported");
+        return {};
+      }
       node = node.$ref ? this.pointer(node.$ref) : node.allOf[0];
     }
     return node;
@@ -366,7 +373,8 @@ class TypeTable {
       }
       return this.type(target, direction, where);
     }
-    if (schema.allOf?.length === 1) {
+    if (schema.allOf) {
+      this.resolve(schema);
       return this.type(schema.allOf[0], direction, where);
     }
     const options = schema.anyOf ?? schema.oneOf;
@@ -421,6 +429,7 @@ class TypeTable {
 // The shape of a schema: what it says about the data, not how it describes it.
 function canonical(schema) {
   return JSON.stringify(schema, (key, value) => {
+    if (key === "required" && Array.isArray(value)) return value.toSorted();
     if (!isObject(value)) return value;
     const { title, description, ...shape } = value;
     const keys = key === "properties" ? Object.keys(value) : Object.keys(shape);

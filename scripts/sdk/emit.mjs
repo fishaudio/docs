@@ -30,7 +30,14 @@ export function namespaces(operations) {
       operation
     );
   }
+  // agents.tests.tools and agents.tests_tools would be one file.
+  unique([...all.keys()].map(path => path.replaceAll(".", "_")));
   return [...all.values()];
+}
+
+export function unique(names) {
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+  if (twice) throw new Error(`two things named ${twice}`);
 }
 
 // The names of the types a type refers to itself.

@@ -1,23 +1,31 @@
-// The docs' JSON examples against the webhook payloads in overlay.yaml: every
-// field an example shows must be in the contract with that type. Only the
+// The docs' JSON examples against the webhooks in overlay.yaml: every event with
+// an example is there, and every field an example shows, with that type. Only the
 // phone_call.dial_finished example shows `session` in full (the page says so),
 // so the others may leave session fields out.
 
 export function checkWebhookExamples(page, model, problems) {
   const types = new Map(model.types.map(t => [t.name, t]));
-
-  for (const { event, payload } of model.webhooks) {
-    const fence = new RegExp(
-      "```json " + event.replace(".", "\\.") + "\\n(.*?)```",
-      "s"
-    );
-    const example = page.match(fence)?.[1];
-    if (!example) {
-      problems.push(`${event}: no example in webhooks.mdx`);
-      continue;
-    }
-    const reason = mismatch(JSON.parse(example), payload, event);
+  const examples = new Map(
+    [...page.matchAll(/^```json (\S+)\n(.*?)^```/gms)].map(m => [m[1], m[2]])
+  );
+  const compare = (title, type) => {
+    const example = examples.get(title);
+    const reason = example
+      ? mismatch(JSON.parse(example), type, title)
+      : `has no example of ${title}`;
     if (reason) problems.push(`webhooks.mdx ${reason}`);
+  };
+
+  for (const { event, payload, response } of model.webhooks) {
+    compare(event, payload);
+    // Only the inbound call has an answer, and the page has one "Response".
+    if (response) compare("Response", response);
+  }
+  for (const example of examples.values()) {
+    const { event } = JSON.parse(example);
+    if (event && !model.webhooks.some(w => w.event === event)) {
+      problems.push(`webhooks.mdx ${event}: no such webhook in overlay.yaml`);
+    }
   }
 
   function mismatch(value, type, path) {
@@ -38,8 +46,7 @@ export function checkWebhookExamples(page, model, problems) {
           value.map((v, i) => mismatch(v, type.items, `${path}[${i}]`))
         );
       case "map":
-        if (typeof value !== "object" || !value)
-          return `${path}: not an object`;
+        if (!isObject(value)) return `${path}: not an object`;
         return first(
           Object.entries(value).map(([k, v]) =>
             mismatch(v, type.values, `${path}.${k}`)
@@ -53,8 +60,7 @@ export function checkWebhookExamples(page, model, problems) {
           : reasons.sort((a, b) => a.length - b.length).at(-1);
       }
       case "ref": {
-        if (typeof value !== "object" || !value)
-          return `${path}: not an object`;
+        if (!isObject(value)) return `${path}: not an object`;
         const { fields } = types.get(type.name);
         const shortened =
           type.name === "WebhookSession" && !path.startsWith("phone_call.");
@@ -80,3 +86,4 @@ export function checkWebhookExamples(page, model, problems) {
 }
 
 const first = reasons => reasons.find(Boolean) ?? null;
+const isObject = v => typeof v === "object" && v !== null && !Array.isArray(v);

@@ -39,48 +39,64 @@ if (problems.length) {
 }
 
 const at = path => join(checkout, path);
-const hash = path => sha256(readFileSync(at(path)));
-const before = existsSync(at(MANIFEST))
-  ? readFileSync(at(MANIFEST), "utf8")
-      .trim()
-      .split("\n")
-      .map(line => line.split("  "))
-  : [];
-const edited = before.filter(
-  ([sum, path]) => existsSync(at(path)) && hash(path) !== sum
-);
-if (edited.length) {
-  console.error(
-    `edited by hand, so not overwritten: ${edited.map(([, path]) => path).join(", ")}`
-  );
-  process.exit(1);
-}
-
 const part = only ? slice(model, only.split(",")) : model;
 const files = EMITTERS[language](part).set(
   fixtures.PATH,
   fixtures.fixtures(part)
 );
-for (const [, path] of before)
+if (language === "python") layOut(files);
+
+// Nothing is written before all of it is known to be fine: a file that is there
+// must be one this generator wrote, or already be what it would write.
+const before = new Map(
+  existsSync(at(MANIFEST))
+    ? readFileSync(at(MANIFEST), "utf8")
+        .trim()
+        .split("\n")
+        .map(line => line.split("  ").reverse())
+    : []
+);
+const foreign = [...new Set([...before.keys(), ...files.keys()])].filter(
+  path => {
+    if (!existsSync(at(path))) return false;
+    const text = readFileSync(at(path), "utf8");
+    return sha256(text) !== before.get(path) && text !== files.get(path);
+  }
+);
+if (foreign.length) {
+  console.error(
+    `not written by the generator, or edited since:\n${foreign.join("\n")}\n` +
+      "Nothing was changed. Delete them if the generated version should replace them."
+  );
+  process.exit(1);
+}
+
+for (const path of before.keys()) {
   if (!files.has(path)) rmSync(at(path), { force: true });
+}
 for (const [path, text] of files) {
   mkdirSync(dirname(at(path)), { recursive: true });
   writeFileSync(at(path), text);
 }
-if (language === "python") {
-  const sources = [...files.keys()].filter(path => path.endsWith(".py"));
-  for (const args of [
-    ["check", "--fix", "--quiet"],
-    ["format", "--quiet"],
-  ]) {
-    execFileSync("uv", ["run", "ruff", ...args, ...sources], {
+const manifest = [...files].sort(([a], [b]) => (a < b ? -1 : 1));
+writeFileSync(
+  at(MANIFEST),
+  manifest.map(([path, text]) => `${sha256(text)}  ${path}\n`).join("")
+);
+console.log(`${files.size} files, ${part.operations.length} operations`);
+
+// With the ruff and the configuration of the Python checkout.
+function layOut(files) {
+  const uv = (args, input) =>
+    execFileSync("uv", ["run", "--quiet", "ruff", ...args], {
       cwd: checkout,
-      stdio: "inherit",
+      encoding: "utf8",
+      input,
     });
+  for (const [path, text] of files) {
+    if (!path.endsWith(".py")) continue;
+    const name = ["--stdin-filename", path, "-"];
+    const fixed = uv(["check", "--fix", "--quiet", ...name], text);
+    files.set(path, uv(["format", "--quiet", ...name], fixed));
   }
 }
-const manifest = [...files.keys()]
-  .sort()
-  .map(path => `${hash(path)}  ${path}\n`);
-writeFileSync(at(MANIFEST), manifest.join(""));
-console.log(`${files.size} files, ${part.operations.length} operations`);

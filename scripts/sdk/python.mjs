@@ -8,6 +8,7 @@ import {
   pascal,
   received,
   refs,
+  unique,
   withDependencies,
 } from "./emit.mjs";
 
@@ -30,13 +31,13 @@ const attribute = name => {
   const plain = name.replace(/^_+/, "");
   return KEYWORDS.has(plain) ? `${plain}_` : plain;
 };
-// AgentSessionOverridesPayload is AgentSessionOverridesParam, unless the API
-// takes an AgentSessionOverrides too.
-const paramName = (name, types) => {
-  const short = name.replace(/Payload$/, "");
-  const taken = short !== name && types.get(short)?.in.includes("request");
-  return `${taken ? name : short}Param`;
-};
+// AgentSessionOverridesPayload is AgentSessionOverridesParam. These two keep
+// "Payload", because the API takes an AgentLLMFallback too. The list is fixed, so
+// that a new type in the API never moves a released name: if one clashes, the
+// check fails, and the new type gets another title in overlay.yaml.
+const KEEP = ["AgentLLMFallbackPayload", "AgentLLMFallbackModelPayload"];
+const paramName = name =>
+  `${KEEP.includes(name) ? name : name.replace(/Payload$/, "")}Param`;
 const className = path => `${pascal(path)}Client`;
 const moduleName = path => path.replace(/^agents\./, "").replaceAll(".", "_");
 
@@ -63,7 +64,7 @@ function typeText(type, direction, types) {
     case "any":
       return "Any";
     case "ref":
-      return sent ? paramName(type.name, types) : type.name;
+      return sent ? paramName(type.name) : type.name;
     case "array":
       return sent ? `Sequence[${go(type.items)}]` : `list[${go(type.items)}]`;
     case "map":
@@ -185,7 +186,7 @@ function paramDict(type, types) {
     return `    ${f.name}: ${f.required ? `Required[${text}]` : text}${describe(f)}`;
   });
   const doc = type.description ? `${docstring(type.description, 4)}\n\n` : "";
-  return `class ${paramName(type.name, types)}(TypedDict, total=False):\n${doc}${fields.join("\n") || "    pass"}\n`;
+  return `class ${paramName(type.name)}(TypedDict, total=False):\n${doc}${fields.join("\n") || "    pass"}\n`;
 }
 
 // Only what the text uses: ruff would remove the rest, but not from __init__.
@@ -325,11 +326,10 @@ export function python(model) {
   const params = withDependencies(sent, types);
   const models = withDependencies(received(model), types);
   const names = [
-    ...params.map(t => paramName(t.name, types)),
+    ...params.map(t => paramName(t.name)),
     ...models.map(t => t.name),
   ];
-  const twice = names.find((n, i) => names.indexOf(n) !== i);
-  if (twice) throw new Error(`two types named ${twice}`);
+  unique(names);
 
   const paramText = params.map(t => paramDict(t, types)).join("\n\n");
   files.set(
@@ -354,7 +354,7 @@ export function python(model) {
     `${HEADER}"""Types of \`\`client.agents\`\`."""\n\n` +
       from(
         ".params",
-        params.map(t => paramName(t.name, types))
+        params.map(t => paramName(t.name))
       ) +
       from(
         ".responses",

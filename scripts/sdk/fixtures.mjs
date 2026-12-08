@@ -35,7 +35,9 @@ export function fixtures(model) {
   return `${JSON.stringify(calls, null, 2)}\n`;
 }
 
-function answer({ kind, status, type, items, item, extra }, types) {
+const PAGING = { has_more: false, next_cursor: null, total: 1 };
+
+function answer({ kind, status, type, items, item, paging, extra }, types) {
   if (kind === "none") return { status };
   if (kind === "object")
     return { status, body: values(types.get(type).fields, types) };
@@ -44,8 +46,7 @@ function answer({ kind, status, type, items, item, extra }, types) {
     items,
     body: {
       [items]: [value("item", item, types)],
-      has_more: false,
-      next_cursor: null,
+      ...Object.fromEntries(paging.map(p => [p, PAGING[p]])),
       ...values(extra, types),
     },
   };
