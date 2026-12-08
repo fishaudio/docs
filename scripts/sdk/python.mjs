@@ -328,9 +328,8 @@ function method(op, mode, types) {
 
   const body = page
     ? `return self._client.send_list(${call})`
-    : result
-      ? `response = ${mode.wait}self._client.send(${call})\n        return parse(response, ${result})`
-      : `${mode.wait}self._client.send(${call})`;
+    : `response = ${mode.wait}self._client.send(${call})\n        ` +
+      (result ? `return parse(response, ${result})` : "no_content(response)");
 
   // An async list is no coroutine: it is awaited for a page or looped over.
   return `    ${page ? "def" : mode.def} ${op.name.split(".").at(-1)}(${args.join(", ")},) -> ${returns}:
@@ -416,6 +415,7 @@ export function python(model) {
             "FileInput",
             "Page",
             "RequestOptions",
+            "no_content",
             "parse",
           ])
         ) +
