@@ -73,6 +73,18 @@ export function withDependencies(roots, types) {
   return [...done].map(name => types.get(name));
 }
 
+// The payloads of all webhooks as one type, which `event` tells apart.
+// WebhookEvent is taken: it is what the hand-written `unwrap` returns.
+export const WEBHOOK = {
+  name: "WebhookPayload",
+  description:
+    "The payload of a webhook. Compare `event` to find out which one it is.",
+  type: ({ webhooks }) => ({
+    kind: "union",
+    of: webhooks.map(w => w.payload),
+  }),
+};
+
 // The types named in what the operations return and the webhooks send.
 export const received = ({ operations, webhooks }) => [
   ...operations.flatMap(({ response: { type, item, extra = [] } }) => [

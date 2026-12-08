@@ -52,6 +52,18 @@ const CASES = {
       (names["/v1/agent/sessions"].post.operationId = "agents.sessions.list"),
     /agents\.sessions\.list: names both/,
   ],
+  "a name the spec has now as well": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/sessions"].post.operationId =
+        "agents.sessions.create"),
+    /same operationId for 1 operations.*delete these/,
+  ],
+  "another name in the spec": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/sessions"].post.operationId =
+        "create_session_v1_agent_sessions_post"),
+    /POST \/v1\/agent\/sessions: operationId is create_session\w+ in the spec and agents\.sessions\.create/,
+  ],
   "a write that would be sent twice": [
     ({ rows }) => (rows["agents.sessions.create"].retry = "read"),
     /agents\.sessions\.create: retry: read on a POST/,

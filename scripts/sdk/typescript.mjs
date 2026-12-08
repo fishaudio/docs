@@ -1,6 +1,7 @@
 // The TypeScript SDK: src/agents/, one class per namespace, and types.ts.
 
 import {
+  WEBHOOK,
   namespaces,
   pascal,
   received,
@@ -112,6 +113,13 @@ function typesFile(model) {
   for (const operation of model.operations) {
     const own = request(operation);
     if (own?.declare) declared.push([own.type, own.declare]);
+  }
+  if (model.webhooks.length) {
+    const members = WEBHOOK.type(model).of.map(t => `\n    | ${type(t)}`);
+    declared.push([
+      WEBHOOK.name,
+      `${doc(WEBHOOK.description)}export type ${WEBHOOK.name} =${members.join("")};\n`,
+    ]);
   }
   unique(declared.map(([name]) => name));
   declared.sort(([a], [b]) => (a < b ? -1 : 1));

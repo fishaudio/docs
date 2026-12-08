@@ -36,7 +36,33 @@ export function applyOverlay(spec, overlay, problems) {
     }
     const nodes = [...jsonpath.query(target, spec)];
     if (!nodes.length) problems.push(`overlay: nothing matches ${target}`);
+    if (target === "$.paths") ownNames(spec.paths, update, problems);
     for (const { value } of nodes) merge(value, structuredClone(update));
+  }
+}
+
+// Once the API names its operations itself, the overlay must not name them too:
+// it would hide a later change of the name in the API.
+function ownNames(paths, update, problems) {
+  let same = 0;
+  for (const [path, methods] of Object.entries(update)) {
+    for (const [method, { operationId: ours }] of Object.entries(methods)) {
+      const theirs = paths[path]?.[method]?.operationId;
+      if (!theirs || !ours) continue;
+      if (theirs === ours) same += 1;
+      else {
+        problems.push(
+          `${method.toUpperCase()} ${path}: operationId is ${theirs} in the spec and ` +
+            `${ours} in overlay.yaml. The SDK name is public: correct it in the API`
+        );
+      }
+    }
+  }
+  if (same) {
+    problems.push(
+      `overlay: the spec now has the same operationId for ${same} operations. ` +
+        "Nothing is wrong with the spec: delete these operationId lines from overlay.yaml"
+    );
   }
 }
 
@@ -79,7 +105,7 @@ export function buildModel(spec, rows, problems) {
       if (!op.responses) {
         problems.push(`overlay: ${where} is named, but is not in the spec`);
       } else if (!name) {
-        problems.push(`${where}: no operationId in overlay.yaml`);
+        problems.push(`${where}: no operationId in the spec or overlay.yaml`);
       } else if (seen.has(name)) {
         problems.push(`${name}: names both ${seen.get(name)} and ${where}`);
       } else if (!rows[name]) {

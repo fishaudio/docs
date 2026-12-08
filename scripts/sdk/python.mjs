@@ -4,6 +4,7 @@
 // repository (see generate.mjs).
 
 import {
+  WEBHOOK,
   namespaces,
   pascal,
   received,
@@ -72,11 +73,10 @@ function typeText(type, direction, types) {
         ? `Mapping[str, ${go(type.values)}]`
         : `dict[str, ${go(type.values)}]`;
     case "enum":
-      // A received value may be newer than the SDK. One with a single value is
-      // the tag of a union, which must stay exact for a type checker to narrow.
-      return sent ||
-        type.values.length === 1 ||
-        typeof type.values[0] !== "string"
+      // The API may know a newer value than the SDK, and one that was received
+      // can be sent back. One with a single value is the tag of a union, which
+      // must stay exact for a type checker to narrow.
+      return type.values.length === 1 || typeof type.values[0] !== "string"
         ? literal(type.values)
         : `Union[${literal(type.values)}, str]`;
     case "union": {
@@ -331,6 +331,7 @@ export function python(model) {
   const names = [
     ...params.map(t => paramName(t.name)),
     ...models.map(t => t.name),
+    ...(model.webhooks.length ? [WEBHOOK.name] : []),
   ];
   unique(names);
 
@@ -342,7 +343,15 @@ export function python(model) {
       from("typing", uses(paramText, TYPING)) +
       `\nfrom typing_extensions import Required, TypedDict\n\n\n${paramText}`
   );
-  const modelText = models.map(t => responseModel(t, types)).join("\n\n");
+  const modelText = [
+    ...models.map(t => responseModel(t, types)),
+    ...(model.webhooks.length
+      ? [
+          `${WEBHOOK.name} = ${typeText(WEBHOOK.type(model), "response", types)}\n` +
+            `${docstring(WEBHOOK.description, 0)}\n`,
+        ]
+      : []),
+  ].join("\n\n");
   files.set(
     "src/fishaudio/types/agents/responses.py",
     `${HEADER}"""What the methods of \`\`client.agents\`\` return."""\n\n` +
@@ -359,10 +368,7 @@ export function python(model) {
         ".params",
         params.map(t => paramName(t.name))
       ) +
-      from(
-        ".responses",
-        models.map(t => t.name)
-      ) +
+      from(".responses", names.slice(params.length)) +
       `\n${all(names)}`
   );
 

@@ -18,7 +18,8 @@ None of it is a page of the docs: .mintignore keeps these files out of the site.
 The API has a new operation: the check names it. Give it a name in overlay.yaml
 and a row in sdk.yaml, then generate both SDKs. A name is public once released.
 
-What is generated: one thin method per operation, the types, and
+What is generated: one thin method per operation, the types (WebhookPayload is
+any webhook, told apart by `event`; not with --only), and
 tests/fixtures/agents.json, which is the same file in both SDKs. Requests,
 retries, errors and pages are hand-written in each SDK. generated.sha256 in the
 SDK lists the generated files; the generator does not overwrite one that was
