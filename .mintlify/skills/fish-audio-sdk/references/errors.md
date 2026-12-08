@@ -110,7 +110,8 @@ What the JS client actually throws for ordinary HTTP requests (`convert`, `voice
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `BadRequestError` / `UnauthorizedError` / `PaymentRequiredError` / `ForbiddenError` / `NotFoundError` | 400 / 401 / 402 / 403 / 404 (0.6.0+)                                    |
 | `UnprocessableEntityError`                            | 422; for a JSON response `.body` is `{ status, message, errors?: [{ field, in, code, message }] }`, and `errors` is not always present; a response that is not JSON leaves `.body` a string. Read it with the guarded fallback in the example above |
-| `TooEarlyError` / `TooManyRequestsError` / `ServerError` | 425 / 429 / 500–599, after the SDK's own retries (0.6.0+)                                   |
+| `TooEarlyError`                                       | 425, not retried (0.6.0+)                                                                    |
+| `TooManyRequestsError` / `ServerError`                | 429 / 500–599, after the SDK's own retries (0.6.0+)                                         |
 | `FishAudioError`                                      | any other non-2xx status; base of every class here; read `.statusCode`, `.body`, `.rawResponse` |
 | `FishAudioTimeoutError` (extends `FishAudioError`)    | no response headers within `timeoutInSeconds`; no `statusCode` (0.6.0+)                     |
 | `FishAudioError` with no `statusCode`                 | no usable response: the network failed, or your `abortSignal` aborted the request           |
