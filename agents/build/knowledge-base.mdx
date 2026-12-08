@@ -124,7 +124,7 @@ curl --request POST https://api.fish.audio/v1/agent/knowledge-sources \
 - **It lives in the agent's workspace**, not your default one, and the agent must belong to your team: any other `agent_id` returns `404`.
 - **The draft must have room.** If the draft already has 100 sources attached, the call returns `400` and creates nothing.
 - **It can't go in a folder.** Sending `agent_id` together with a `folder_id` other than `root` returns `400`, and so does moving a private source into a folder with an update.
-- **It reads and updates like any other source.** `GET`, `PATCH`, and the dependents endpoint accept its id, and so does `DELETE`. Replacing its content bumps `revision_number`, and uploading the bytes the current revision already holds doesn't. Any id you find in an agent's configuration can be read here.
+- **It reads and updates like any other source.** `GET`, `PATCH`, and the dependents endpoint accept its id, and so does `DELETE`. Replacing its content bumps `revision_number`, and uploading the bytes the current revision already holds doesn't. Any id in an agent's draft configuration can be read here. A source you deleted is gone from this endpoint and returns `404`, even if a published version still lists it: read that version's [`knowledge_sources[]`](#see-which-revision-is-live) instead.
 
 A list without a filter includes private sources, and there is no filter for the kind of source. A private source is never in a folder, so listing with `folder_id=YOUR_FOLDER_ID` returns workspace sources only.
 
@@ -134,15 +134,15 @@ A list without a filter includes private sources, and there is no filter for the
 
 - The source is archived: reading it returns `404`, and sending its id in `knowledge_source_ids` is rejected with `422`.
 - It is removed from the draft of every agent that had it. A private source is removed from the draft of its own agent.
-- **Published versions keep using it.** A live agent still searches the revision its version pinned, until the agent is published again. Rolling back to a version that used the deleted source is allowed too.
+- **Published versions keep using it.** A live agent still searches the revision its version pinned, until the agent is published again. Rolling back to a version that used the deleted source is allowed too: the deleted source doesn't block it. A rollback returns `409` only when the revision that version pinned no longer exists (see [`missing_references`](/agents/deploy/versions-publishing#when-the-target-version-needs-something-that-is-gone)).
 
-To take a deleted source off a live agent right away, publish that agent again. Every other unpublished change in its draft goes live with it, so read the [draft](/api-reference/endpoint/agent/get-draft-config) first. To see which agents use a source before you delete it, call the dependents endpoint.
+To take a deleted source off a live agent, publish that agent again. This applies to new sessions only: a session already in progress keeps using the version it started with. Every other unpublished change in its draft goes live with it, so read the [draft](/api-reference/endpoint/agent/get-draft-config) first. To see which agents use a source before you delete it, call the dependents endpoint.
 
 ### See which revision is live
 
 An agent's configuration (the draft config and the config inside every version) lists its knowledge sources under `knowledge_base.knowledge_sources[]`. Each entry has the source's `knowledge_source_id`, `name`, `file_name`, `revision_number`, `chunk_count`, and `size_bytes`, in the same order as `knowledge_source_ids`.
 
-`revision_number` is the revision that config pins. In the draft it is the source's current revision. In a published version it is the revision frozen at publish time, which is the one live calls search. Compare the two to find out whether a change to a source has been published:
+`revision_number` is the revision that config pins. In the draft it is the source's current revision. In a published version it is the revision frozen at publish time. When that version is the live one, it is the revision live calls search. Compare the two to find out whether a change to a source has been published:
 
 ```bash Read a version's knowledge sources
 curl "https://api.fish.audio/v1/agent/agents/$AGENT_ID/versions/3" \
