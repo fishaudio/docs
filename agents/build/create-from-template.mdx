@@ -14,12 +14,12 @@ Templates are the same for every team and are maintained by Fish Audio. You cann
 - An [API key](/developer-guide/getting-started/api-key) that can read and create agents.
 
 <Note>
-  The examples below use `$FISH_API_KEY` for your key. Template keys, text, and field names in the sample responses are illustrative: read the real ones from the responses you get.
+  The examples below use `$FISH_API_KEY` for your key and `retail_support`, one of the platform's templates. Templates change over time: read the current set and versions from [List Templates](/api-reference/endpoint/agent/list-agent-templates).
 </Note>
 
 ## List templates
 
-`GET /v1/agent/templates` returns every published template, ordered by their position in the console's gallery and then by key. Unlike other list endpoints, it is not paginated: the response has no cursor and `templates` holds the whole set.
+[`GET /v1/agent/templates`](/api-reference/endpoint/agent/list-agent-templates) returns every published template, ordered by their position in the console's gallery and then by key. Unlike other list endpoints, it is not paginated: the response has no cursor and `templates` holds the whole set.
 
 ```bash List templates
 curl --request GET https://api.fish.audio/v1/agent/templates \
@@ -32,18 +32,19 @@ Each item carries what you need to show a picker:
 {
   "templates": [
     {
-      "key": "appointment_booking",
-      "version": 3,
+      "key": "retail_support",
+      "version": 6,
       "direction": "inbound",
-      "industry": "healthcare",
-      "icon": "calendar-check",
-      "languages": ["en", "zh"],
+      "industry": "retail",
+      "icon": "package-search",
+      "languages": ["en"],
       "i18n": {
         "en": {
-          "name": "Appointment booking",
-          "description": "Answers calls and books appointments.",
-          "tags": ["scheduling"]
-        }
+          "name": "Retail order support",
+          "description": "Verifies the caller, changes or cancels orders that haven't shipped, and answers shipping and returns questions.",
+          "tags": ["Retail", "Customer support", "Tools optional"]
+        },
+        "zh-CN": { "name": "零售订单客服", "description": "...", "tags": ["..."] }
       }
     }
   ]
@@ -62,10 +63,10 @@ Each item carries what you need to show a picker:
 
 ## Read one template
 
-`GET /v1/agent/templates/{key}` returns everything the template has. Nothing is picked for you: there is no language parameter, and the response holds every UI language and every conversation language.
+[`GET /v1/agent/templates/{key}`](/api-reference/endpoint/agent/get-agent-template) returns everything the template has. Nothing is picked for you: there is no language parameter, and the response holds every UI language and every conversation language.
 
 ```bash Get a template
-curl --request GET https://api.fish.audio/v1/agent/templates/appointment_booking \
+curl --request GET https://api.fish.audio/v1/agent/templates/retail_support \
   --header "Authorization: Bearer $FISH_API_KEY"
 ```
 
@@ -89,7 +90,7 @@ Add `template` to the body of [`POST /v1/agent/agents`](/api-reference/endpoint/
 | `key` | Yes | The key of a published template. |
 | `version` | No | The version you read. Only the current version is supported for now: a `version` that is not the template's current version fails with `409`, and support for older versions is planned. Leave it out to use whatever is current. |
 | `language` | No | The conversation language whose content is used. Defaults to `en`. |
-| `fields` | No | Values for the fields the template declares, by field key, as strings. |
+| `fields` | No | Values for the fields the template declares, by field key, as strings. Leave it out for a template whose `fields` is empty. |
 
 `config` stays optional and is applied over the template. Unknown keys inside `template` are rejected.
 
@@ -98,11 +99,10 @@ curl --request POST https://api.fish.audio/v1/agent/agents \
   --header "Authorization: Bearer $FISH_API_KEY" \
   --header "Content-Type: application/json" \
   --data '{
-    "name": "Dental clinic receptionist",
+    "name": "Retail order support",
     "template": {
-      "key": "appointment_booking",
-      "language": "en",
-      "fields": { "company_name": "Acme Dental" }
+      "key": "retail_support",
+      "language": "en"
     },
     "config": {
       "conversation": { "max_duration_seconds": 600 }
@@ -115,8 +115,8 @@ The agent starts as a draft, as any new agent does: [publish it](/agents/deploy/
 ```json Response (excerpt)
 {
   "agent_id": "...",
-  "name": "Dental clinic receptionist",
-  "template": { "key": "appointment_booking", "version": 3 }
+  "name": "Retail order support",
+  "template": { "key": "retail_support", "version": 6 }
 }
 ```
 
@@ -130,15 +130,15 @@ The new agent's configuration is built in three layers, each laid over the one b
 2. The template's `config` for the `language` you chose.
 3. The `config` in your request.
 
-A later layer overrides an earlier one the way a [config PATCH](/api-reference/endpoint/agent/update-draft-config) does: a setting you send replaces the template's setting of the same name, and settings you leave out keep the template's value. Objects are merged key by key. Beyond that:
+A later layer overrides an earlier one exactly the way a [config PATCH](/api-reference/endpoint/agent/update-draft-config) does: the same request body gives the same configuration whether you send it to PATCH or as the `config` of a create from a template. A setting you send replaces the template's setting of the same name, and settings you leave out keep the template's value. Beyond that:
 
 - A list you send replaces the whole list. It is not appended to the template's.
-- `variables.defaults` is one value: if your `config` sends it, your map replaces the template's whole map.
-- `llm.custom`, `llm.fallback`, and `webhooks.conversation_init` are also replaced whole. You never get half the template's endpoint and half yours.
+- Some settings are one value and are replaced whole, as PATCH replaces them: `variables.defaults` (your map replaces the template's whole map), `voice.background_sound`, `conversation.keypad_menu`, `conversation.keypad_input`, `conversation.outbound.voicemail`, `conversation.reengage.schedule`, `llm.custom`, `llm.fallback`, and `webhooks.conversation_init`. You never get half the template's setting and half yours.
+- `null` means what it means to PATCH: for most settings it leaves the template's value as it is, and where PATCH reads `null` as clearing a setting (such as `voice.background_sound` or `llm.fallback`), it clears the template's value.
 
 Last, your `fields` are written into `variables.defaults`, one key at a time, over any default of the same name, including one your own `config` sent. A field you give gets your value. An optional field you leave out is written as an empty string, so its `{{placeholder}}` renders as empty text instead of being spoken as written. A required field must be given.
 
-For example, a template whose `zh` content has the default `customer_name: "there"` and the fields `company_name` (required) and `website` (optional), created with `fields: { "company_name": "Acme" }` and no `variables` in `config`, gets:
+For example, a template whose content has the default `customer_name: "there"` and the fields `company_name` (required) and `website` (optional), created with `fields: { "company_name": "Acme" }` and no `variables` in `config`, gets:
 
 ```json variables.defaults
 { "customer_name": "there", "company_name": "Acme", "website": "" }
@@ -168,18 +168,17 @@ When the console creates an agent from a template, it adds a few settings on top
 
 Skipping them has real consequences. Create from a Chinese template without setting `voice.speaking_language`, and the agent keeps the default `en`: it recognizes and speaks English, even though its prompt and opening line are Chinese.
 
-Here is a request that covers the rules for a Chinese template named `appointment_booking`, whose config sets no voice, no engine, no `first_message_mode`, a `first_message`, and `analysis.summary`:
+Here is a request that covers the rules for a template with Chinese (`zh`) content whose config sets no voice, no engine, no `first_message_mode`, a `first_message`, and `analysis.summary`. Use a template whose `languages` has `zh`, and replace `<template-key>` with its key:
 
 ```bash Create from a Chinese template
 curl --request POST https://api.fish.audio/v1/agent/agents \
   --header "Authorization: Bearer $FISH_API_KEY" \
   --header "Content-Type: application/json" \
   --data '{
-    "name": "牙科诊所前台",
+    "name": "零售客服",
     "template": {
-      "key": "appointment_booking",
-      "language": "zh",
-      "fields": { "company_name": "示例牙科" }
+      "key": "<template-key>",
+      "language": "zh"
     },
     "config": {
       "voice": {
