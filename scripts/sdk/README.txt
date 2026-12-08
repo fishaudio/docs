@@ -1,0 +1,29 @@
+The Agent part of the Python and TypeScript SDKs is generated from here.
+
+  api-reference/openapi.json   the API, synced from production; never edited
+  api-reference/overlay.yaml   what the SDKs need and the spec does not say: a
+                               name for each operation and response, and the
+                               webhook payloads (OpenAPI Overlay 1.2)
+  api-reference/sdk.yaml       how each operation is called: retries, the list's
+                               items, a longer timeout
+
+None of it is a page of the docs: .mintignore keeps these files out of the site.
+
+  npm ci --prefix scripts/sdk
+  npm run check --prefix scripts/sdk      every operation is covered
+  npm test --prefix scripts/sdk           the check catches what it must
+  npm run generate --prefix scripts/sdk -- python <fish-audio-python checkout>
+  npm run generate --prefix scripts/sdk -- typescript <fish-audio-typescript checkout>
+
+The API has a new operation: the check names it. Give it a name in overlay.yaml
+and a row in sdk.yaml, then generate both SDKs. A name is public once released.
+
+What is generated: one thin method per operation, the types, and
+tests/fixtures/agents.json, which is the same file in both SDKs. Requests,
+retries, errors and pages are hand-written in each SDK. generated.sha256 in the
+SDK lists the generated files; the generator does not overwrite one that was
+edited by hand, and `shasum -a 256 -c generated.sha256` finds it.
+
+contract.mjs reads the three files into a model with nothing language-specific;
+typescript.mjs and python.mjs write it out. Python is laid out by the ruff of
+the Python checkout.

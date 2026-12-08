@@ -1,0 +1,214 @@
+// The TypeScript SDK: src/agents/, one class per namespace, and types.ts.
+
+import {
+  namespaces,
+  pascal,
+  received,
+  refs,
+  withDependencies,
+} from "./emit.mjs";
+
+const HEADER =
+  "// Generated from the Fish Audio API specification. Do not edit.\n";
+const WIDTH = 100;
+const OPTIONS = {
+  never: "RequestOptions",
+  read: "RetryableRequestOptions",
+  idempotency: "IdempotentRequestOptions",
+};
+
+export function typescript(model) {
+  const files = new Map([["src/agents/types.ts", typesFile(model)]]);
+  for (const space of namespaces(model.operations)) {
+    files.set(`src/agents/${className(space.path)}.ts`, classFile(space));
+  }
+  return files;
+}
+
+// agents.knowledge.sources -> KnowledgeSources; agents -> Agents
+const className = path => pascal(path.replace(/^agents\./, ""));
+const last = path => path.split(".").at(-1);
+const camel = name => pascal(name).replace(/^./, c => c.toLowerCase());
+const indent = (text, by = "    ") => text.replace(/^(?=.)/gm, by);
+
+function doc(text, deprecated) {
+  const parts = [text.trim(), deprecated && "@deprecated"].filter(Boolean);
+  if (!parts.length) return "";
+  const lines = parts.join("\n\n").replaceAll("*/", "*\\/").split("\n");
+  if (lines.length === 1) return `/** ${lines[0]} */\n`;
+  return `/**\n${lines.map(l => ` * ${l}`.trimEnd()).join("\n")}\n */\n`;
+}
+
+function type(t) {
+  switch (t.kind) {
+    case "integer":
+      return "number";
+    case "any":
+      return "unknown";
+    case "file":
+      return "File";
+    case "enum": {
+      const values = t.values.map(v => JSON.stringify(v)).join(" | ");
+      // One value is a tag that tells the members of a union apart.
+      return t.values.length > 1 && t.values.every(v => typeof v === "string")
+        ? `OpenEnum<${values}>`
+        : values;
+    }
+    case "array": {
+      const items = type(t.items);
+      return items.includes(" ") && !/^\w+<.*>$/.test(items)
+        ? `(${items})[]`
+        : `${items}[]`;
+    }
+    case "map":
+      return `Record<string, ${type(t.values)}>`;
+    case "union":
+      return [...new Set(t.of.map(type))].join(" | ");
+    case "ref":
+      return t.name;
+  }
+  return t.kind;
+}
+
+const field = f =>
+  `${doc(f.description, f.deprecated)}${f.name}${f.required ? "" : "?"}: ${type(f.type)}${f.required ? "" : " | undefined"};\n`;
+
+const object = (name, description, fields) =>
+  `${doc(description)}export interface ${name} {\n${indent(fields.map(field).join(""))}}\n`;
+
+// The request object of a method: a named type of the API, or one made here
+// from the query, the form or an unnamed body.
+function request(operation) {
+  const { name, query, body } = operation;
+  if (!query.length && !body) return null;
+  if (body?.type && !query.length) return { type: body.type };
+  const at = name.lastIndexOf(".");
+  const own =
+    className(name.slice(0, at)) + pascal(name.slice(at + 1)) + "Params";
+  if (body?.variants) {
+    return {
+      type: own,
+      declare: `export type ${own} = ${body.variants.map(v => v.type).join(" | ")};\n`,
+    };
+  }
+  return {
+    type: own,
+    declare: object(own, "", [...query, ...(body?.fields ?? [])]),
+  };
+}
+
+function typesFile(model) {
+  const sent = model.operations.flatMap(({ query, body }) => [
+    ...[...query, ...(body?.fields ?? [])].flatMap(f => refs(f.type)),
+    ...(body?.type ? [body.type] : []),
+    ...(body?.variants?.map(v => v.type) ?? []),
+  ]);
+  const types = new Map(model.types.map(t => [t.name, t]));
+  const declared = withDependencies([...sent, ...received(model)], types).map(
+    t => [t.name, object(t.name, t.description, t.fields)]
+  );
+  for (const operation of model.operations) {
+    const own = request(operation);
+    if (own?.declare) declared.push([own.type, own.declare]);
+  }
+  declared.sort(([a], [b]) => (a < b ? -1 : 1));
+  return [
+    HEADER,
+    `import type { OpenEnum } from "../http/types.js";\n`,
+    ...declared.map(([, text]) => text),
+  ].join("\n");
+}
+
+function classFile({ path, children, operations: methods }) {
+  const name = className(path);
+  const text = methods.map(method).join("\n");
+  const imports = [`import type { HttpClient } from "../http/HttpClient.js";`];
+  const kinds = [...new Set(methods.map(m => OPTIONS[m.retry]))].sort();
+  if (text.includes("PagePromise<")) {
+    imports.push(`import type { PagePromise } from "../http/page.js";`);
+  }
+  if (text.includes("ResponsePromise<")) {
+    imports.push(`import type { ResponsePromise } from "../http/response.js";`);
+  }
+  if (kinds.length)
+    imports.push(
+      `import type { ${kinds.join(", ")} } from "../http/types.js";`
+    );
+  for (const child of children.map(className).sort()) {
+    imports.push(`import { ${child} } from "./${child}.js";`);
+  }
+  if (text.includes("types."))
+    imports.push(`import type * as types from "./types.js";`);
+
+  const fields = children
+    .map(c => `readonly ${camel(last(c))}: ${className(c)};\n`)
+    .join("");
+  const parameter = methods.length
+    ? "private readonly _client: HttpClient"
+    : "_client: HttpClient";
+  const set = children
+    .map(c => `this.${camel(last(c))} = new ${className(c)}(_client);\n`)
+    .join("");
+  const constructor = `constructor(${parameter}) {${set && `\n${indent(set)}`}}\n`;
+  const body = [fields, constructor, text].filter(Boolean).join("\n");
+  return `${HEADER}\n${imports.join("\n")}\n\nexport class ${name} {\n${indent(body)}}\n`;
+}
+
+function method(operation) {
+  const { pathParams, query, body, response, retry, timeout, path } = operation;
+  const name = camel(last(operation.name));
+  const own = request(operation);
+  const optional =
+    own &&
+    !query.some(f => f.required) &&
+    !(body && (body.required || body.fields.some(f => f.required)));
+  const parameters = pathParams.map(p => `${camel(p.name)}: ${type(p.type)}`);
+  if (own)
+    parameters.push(`request: types.${own.type}${optional ? " = {}" : ""}`);
+  parameters.push(`options?: ${OPTIONS[retry]}`);
+
+  const local = t =>
+    type(t).replace(/\b[A-Z]\w*/g, n => (n === "Record" ? n : `types.${n}`));
+  const extra = response.extra?.length
+    ? `, { ${response.extra.map(f => `${f.name}: ${local(f.type)}`).join("; ")} }`
+    : "";
+  const result = {
+    none: () => "ResponsePromise<void>",
+    object: () => `ResponsePromise<types.${response.type}>`,
+    page: () => `PagePromise<${local(response.item)}${extra}>`,
+  }[response.kind]();
+
+  const line = `${name}(${parameters.join(", ")}): ${result} {`;
+  const head =
+    line.length + 4 <= WIDTH
+      ? line
+      : `${name}(\n${parameters.map(p => `    ${p},\n`).join("")}): ${result} {`;
+
+  // Both a query and a body: the request object is split again.
+  const split = query.length > 0 && body;
+  const call = [
+    `method: "${operation.method}",`,
+    `path: "${path}",`,
+    pathParams.length &&
+      `pathParams: { ${pathParams.map(p => `${p.name}: ${camel(p.name)}`).join(", ")} },`,
+    query.length &&
+      (split
+        ? `query: { ${query.map(f => f.name).join(", ")} },`
+        : "query: request,"),
+    body &&
+      `${body.encoding === "json" ? "body" : "form"}${split ? "," : ": request,"}`,
+    `retry: "${retry}",`,
+    timeout && `timeoutInSeconds: ${timeout},`,
+  ].filter(Boolean);
+  const inner = [
+    `{\n${indent(call.join("\n"))}\n},`,
+    response.kind === "page" && `"${response.items}",`,
+    "options,",
+  ].filter(Boolean);
+  const statements = [
+    split &&
+      `const { ${query.map(f => f.name).join(", ")}, ...${body.encoding === "json" ? "body" : "form"} } = request;`,
+    `return this._client.${response.kind === "page" ? "list" : "request"}(\n${indent(inner.join("\n"))}\n);`,
+  ].filter(Boolean);
+  return `${doc(operation.description || operation.summary, operation.deprecated)}${head}\n${indent(statements.join("\n"))}\n}\n`;
+}

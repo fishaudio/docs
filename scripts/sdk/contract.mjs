@@ -1,0 +1,431 @@
+// Reads the spec, the overlay and sdk.yaml, and builds the model the emitters
+// use: every Agent operation and every type, with nothing language-specific.
+// What is wrong with the contract is collected, not thrown, so one run of the
+// check lists everything.
+
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { jsonpath } from "json-p3";
+import YAML from "yaml";
+
+const API = new URL("../../api-reference/", import.meta.url);
+const PREFIX = "/v1/agent/";
+const RETRY = ["never", "read", "idempotency"];
+const MAX_LEVELS = 3;
+// Headers the API declares that are no argument of a method: the browser sends
+// `origin`, and the core sends the key of the idempotency class.
+const KNOWN_HEADERS = ["origin", "idempotency-key"];
+
+export function loadContract(dir = API) {
+  const read = name => readFileSync(new URL(name, dir), "utf8");
+  const problems = [];
+  const raw = read("openapi.json");
+  const spec = JSON.parse(raw);
+  applyOverlay(spec, YAML.parse(read("overlay.yaml")), problems);
+  const model = buildModel(spec, YAML.parse(read("sdk.yaml")), problems);
+  return { spec, model, problems };
+}
+
+// Overlay 1.2, the `target` + `update` part. The standard lets an action that
+// matches nothing pass; here that is a name for something the spec dropped.
+export function applyOverlay(spec, overlay, problems) {
+  for (const { target, update, description, ...rest } of overlay.actions) {
+    if (Object.keys(rest).length) {
+      problems.push(`overlay: unsupported action field ${Object.keys(rest)}`);
+      continue;
+    }
+    const nodes = [...jsonpath.query(target, spec)];
+    if (!nodes.length) problems.push(`overlay: nothing matches ${target}`);
+    for (const { value } of nodes) merge(value, structuredClone(update));
+  }
+}
+
+function merge(into, from) {
+  for (const [key, value] of Object.entries(from)) {
+    const old = into[key];
+    if (Array.isArray(old) && Array.isArray(value)) old.push(...value);
+    else if (isObject(old) && isObject(value)) merge(old, value);
+    else into[key] = value;
+  }
+}
+
+const isObject = v => typeof v === "object" && v !== null && !Array.isArray(v);
+const isList = name => /^list(_|$)/.test(name.split(".").at(-1));
+
+export function buildModel(spec, rows, problems) {
+  const types = new TypeTable(spec, problems);
+  const operations = [];
+  const seen = new Map();
+
+  for (const [path, methods] of Object.entries(spec.paths)) {
+    if (!path.startsWith(PREFIX)) continue;
+    for (const [method, op] of Object.entries(methods)) {
+      const where = `${method.toUpperCase()} ${path}`;
+      const name = op.operationId;
+      if (!op.responses) {
+        problems.push(`overlay: ${where} is named, but is not in the spec`);
+      } else if (!name) {
+        problems.push(`${where}: no operationId in overlay.yaml`);
+      } else if (seen.has(name)) {
+        problems.push(`${name}: names both ${seen.get(name)} and ${where}`);
+      } else if (!rows[name]) {
+        problems.push(`${name}: no row in sdk.yaml (${where})`);
+      } else {
+        operations.push(
+          operation({
+            name,
+            method,
+            path,
+            op,
+            row: rows[name],
+            types,
+            problems,
+          })
+        );
+      }
+      if (name) seen.set(name, where);
+    }
+  }
+
+  for (const name of Object.keys(rows)) {
+    if (!seen.has(name)) problems.push(`${name}: row points at no operation`);
+    for (const other of seen.keys()) {
+      if (other.startsWith(`${name}.`)) {
+        problems.push(`${name}: is a method and the namespace of ${other}`);
+      }
+    }
+  }
+  // sdk.yaml groups the operations the way a reader expects them.
+  const order = Object.keys(rows);
+  operations.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+
+  const webhooks = Object.entries(spec.webhooks ?? {}).map(([event, item]) => ({
+    event,
+    payload: types.use(jsonSchema(item.post.requestBody), "response", event),
+    response:
+      item.post.responses &&
+      types.use(jsonSchema(item.post.responses["200"]), "request", event),
+  }));
+
+  return { operations, webhooks, types: types.all() };
+}
+
+const jsonSchema = node => node?.content?.["application/json"]?.schema;
+
+function operation({ name, method, path, op, row, types, problems }) {
+  const fail = message => problems.push(`${name}: ${message}`);
+  const { retry, items, timeout, ...unknown } = row;
+
+  for (const key of Object.keys(unknown))
+    fail(`unknown key ${key} in sdk.yaml`);
+  if (!RETRY.includes(retry)) fail(`retry is one of ${RETRY.join(", ")}`);
+  if (retry === "read" && method !== "get") {
+    fail(`retry: read on a ${method.toUpperCase()}`);
+  }
+  if (timeout !== undefined && !(timeout > 0)) fail("timeout is in seconds");
+
+  const levels = name.split(".").slice(0, -1);
+  if (levels[0] !== "agents" || levels.length > MAX_LEVELS) {
+    fail(`must sit under agents, at most ${MAX_LEVELS} levels deep`);
+  }
+  if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(name)) {
+    fail("names are snake_case");
+  }
+
+  const parameters = op.parameters ?? [];
+  const headers = [];
+  for (const p of parameters) {
+    if (p.in === "path" || p.in === "query") continue;
+    headers.push(p.name.toLowerCase());
+    if (p.in !== "header" || !KNOWN_HEADERS.includes(p.name.toLowerCase())) {
+      fail(`${p.in} parameter ${p.name} would be dropped by the SDKs`);
+    }
+  }
+  if ((retry === "idempotency") !== headers.includes("idempotency-key")) {
+    fail("retry: idempotency goes with an Idempotency-Key header, and only so");
+  }
+
+  const field = p => ({
+    name: p.name,
+    type: withoutNull(types.type(p.schema, "request", `${name} ${p.name}`)),
+    required: Boolean(p.required),
+    description: p.description || p.schema.description || "",
+    deprecated: Boolean(p.deprecated),
+  });
+  const inPath = [...path.matchAll(/{(\w+)}/g)].map(m => m[1]);
+  const pathParams = inPath.map(id => {
+    const p = parameters.find(p => p.in === "path" && p.name === id);
+    if (!p) fail(`path parameter ${id} is not declared`);
+    return p && field(p);
+  });
+  const query = parameters.filter(p => p.in === "query").map(field);
+  const body = requestBody(op.requestBody, name, types, fail);
+
+  const names = [...pathParams, ...query, ...(body?.fields ?? [])].map(
+    f => f?.name
+  );
+  const twice = names.find((n, i) => names.indexOf(n) !== i);
+  if (twice) fail(`two arguments named ${twice}`);
+
+  return {
+    name,
+    method: method.toUpperCase(),
+    path,
+    summary: op.summary ?? "",
+    description: op.description ?? "",
+    deprecated: Boolean(op.deprecated),
+    pathParams,
+    query,
+    body,
+    response: response({ name, op, items, types, fail }),
+    retry,
+    ...(timeout === undefined ? {} : { timeout }),
+  };
+}
+
+// The fields of the body, flat. A body that is one of several objects (buy or
+// import a phone number) also keeps its variants: a field is required only
+// when every variant requires it.
+function requestBody(node, name, types, fail) {
+  if (!node) return null;
+  const [[mediaType, { schema }], ...others] = Object.entries(node.content);
+  const encoding = {
+    "application/json": "json",
+    "multipart/form-data": "multipart",
+  }[mediaType];
+  if (!encoding || others.length)
+    fail("the body has no single known media type");
+
+  const options = schema.anyOf ?? schema.oneOf ?? [schema];
+  const variants = options.map(s => ({
+    ...(s.$ref ? { type: types.use(s, "request", name).name } : {}),
+    fields: types.fields(types.resolve(s), "request", name),
+  }));
+  const fields = new Map();
+  for (const variant of variants) {
+    for (const f of variant.fields) {
+      const old = fields.get(f.name);
+      if (!old) fields.set(f.name, { ...f });
+      else {
+        old.required &&= f.required;
+        old.type = union([old.type, f.type]);
+      }
+    }
+  }
+  for (const f of fields.values()) {
+    if (encoding === "multipart") f.type = withoutNull(f.type);
+    f.required &&= variants.every(v => v.fields.some(g => g.name === f.name));
+  }
+  return {
+    encoding,
+    required: Boolean(node.required),
+    // A JSON body is a component of the spec; a form has no name there.
+    ...(encoding === "json" && schema.$ref ? { type: variants[0].type } : {}),
+    fields: [...fields.values()],
+    ...(variants.length > 1 ? { variants } : {}),
+  };
+}
+
+function response({ name, op, items, types, fail }) {
+  const ok = Object.keys(op.responses).filter(code => code.startsWith("2"));
+  if (ok.length !== 1) fail(`expected one 2xx response, found ${ok.length}`);
+  const schema = jsonSchema(op.responses[ok[0]]);
+  const list = isList(name);
+
+  if (!schema) {
+    if (op.responses[ok[0]]?.content) fail("the response is not JSON");
+    if (list || items) fail("a list without a JSON response");
+    return { kind: "none", status: Number(ok[0]) };
+  }
+  const object = types.resolve(schema);
+  if (list !== Boolean(items)) {
+    fail(list ? "a list needs `items` in sdk.yaml" : "`items` on a non-list");
+  }
+  if (!list && object.properties?.next_cursor) {
+    fail("the response is paged, but the name is not a list");
+  }
+  if (list && items) {
+    const array = object.properties?.[items];
+    if (array?.type !== "array") {
+      fail(`items: ${items} is no array in the response`);
+      return { kind: "page", items };
+    }
+    const known = [items, "has_more", "next_cursor", "total"];
+    return {
+      kind: "page",
+      status: Number(ok[0]),
+      items,
+      item: types.type(array.items, "response", `${name} items`),
+      extra: types
+        .fields(object, "response", name)
+        .filter(f => !known.includes(f.name)),
+    };
+  }
+  if (!schema.$ref && !schema.title) {
+    fail("the response has no type name (title) in overlay.yaml");
+    return { kind: "object" };
+  }
+  return {
+    kind: "object",
+    status: Number(ok[0]),
+    type: types.use(schema, "response", name).name,
+  };
+}
+
+const union = list => {
+  const flat = list.flatMap(t => (t.kind === "union" ? t.of : [t]));
+  const of = [...new Map(flat.map(t => [JSON.stringify(t), t])).values()];
+  return of.length === 1 ? of[0] : { kind: "union", of };
+};
+
+// A query and a form have no null: leaving the field out is the only way.
+const withoutNull = type =>
+  type.kind === "union" ? union(type.of.filter(t => t.kind !== "null")) : type;
+
+class TypeTable {
+  constructor(spec, problems) {
+    this.spec = spec;
+    this.problems = problems;
+    this.types = new Map(); // SDK name -> type
+    this.shapes = new Map(); // SDK name -> its schema, as text
+    this.schemas = spec.components.schemas;
+    for (const [name, schema] of Object.entries(this.schemas)) {
+      if (Object.keys(schema).join() === "title") {
+        problems.push(`overlay: component ${name} is not in the spec`);
+      }
+    }
+  }
+
+  resolve(schema) {
+    let node = schema;
+    while (node?.$ref || node?.allOf?.length === 1) {
+      node = node.$ref ? this.pointer(node.$ref) : node.allOf[0];
+    }
+    return node;
+  }
+
+  pointer(ref) {
+    let node = this.spec;
+    for (const part of ref.slice(2).split("/")) {
+      node = node?.[part.replaceAll("~1", "/").replaceAll("~0", "~")];
+    }
+    if (!node) this.problems.push(`${ref} points at nothing`);
+    return node ?? {};
+  }
+
+  nameOf(ref) {
+    return this.pointer(ref).title ?? ref.split("/").at(-1);
+  }
+
+  // Registers a named object and returns a reference to it.
+  use(schema, direction, where) {
+    const object = this.resolve(schema);
+    const name = schema.$ref ? this.nameOf(schema.$ref) : object.title;
+    const shape = canonical(object);
+    if (!this.shapes.has(name)) this.shapes.set(name, shape);
+    else if (this.shapes.get(name) !== shape) {
+      this.problems.push(`${where}: ${name} names two different schemas`);
+    }
+    let type = this.types.get(name);
+    if (!type) {
+      type = {
+        name,
+        description: object.description ?? "",
+        in: [],
+        fields: [],
+      };
+      this.types.set(name, type);
+    }
+    // A type can be sent, received or both, and then so can what it holds.
+    if (!type.in.includes(direction)) {
+      type.in.push(direction);
+      type.fields = this.fields(object, direction, name);
+    }
+    return { kind: "ref", name };
+  }
+
+  fields(object, direction, where) {
+    if (!object.properties) {
+      this.problems.push(`${where}: expected an object with properties`);
+    }
+    return Object.entries(object.properties ?? {}).map(([name, schema]) => ({
+      name,
+      type: this.type(schema, direction, `${where}.${name}`),
+      required: object.required?.includes(name) ?? false,
+      description: schema.description ?? "",
+      deprecated: Boolean(schema.deprecated),
+    }));
+  }
+
+  type(schema, direction, where) {
+    if (schema.$ref) {
+      const target = this.resolve(schema);
+      // A $ref into another schema's property is that property's type.
+      if (schema.$ref.split("/").length === 4 && target.properties) {
+        return this.use(schema, direction, where);
+      }
+      return this.type(target, direction, where);
+    }
+    if (schema.allOf?.length === 1) {
+      return this.type(schema.allOf[0], direction, where);
+    }
+    const options = schema.anyOf ?? schema.oneOf;
+    if (options) {
+      return union(options.map(s => this.type(s, direction, where)));
+    }
+    if (Array.isArray(schema.type)) {
+      return union(
+        schema.type.map(type =>
+          this.type({ ...schema, type }, direction, where)
+        )
+      );
+    }
+    if (schema.const !== undefined)
+      return { kind: "enum", values: [schema.const] };
+    if (schema.enum) return { kind: "enum", values: schema.enum };
+    switch (schema.type) {
+      case "string":
+        return { kind: schema.format === "binary" ? "file" : "string" };
+      case "integer":
+      case "number":
+      case "boolean":
+      case "null":
+        return { kind: schema.type };
+      case "array":
+        return {
+          kind: "array",
+          items: this.type(schema.items ?? {}, direction, where),
+        };
+      case "object":
+        if (schema.properties) {
+          this.problems.push(`${where}: an inline object needs a name`);
+        }
+        return {
+          kind: "map",
+          values: isObject(schema.additionalProperties)
+            ? this.type(schema.additionalProperties, direction, where)
+            : { kind: "any" },
+        };
+      case undefined:
+        return { kind: "any" };
+    }
+    this.problems.push(`${where}: unknown schema type ${schema.type}`);
+    return { kind: "any" };
+  }
+
+  all() {
+    return [...this.types.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+  }
+}
+
+// The shape of a schema: what it says about the data, not how it describes it.
+function canonical(schema) {
+  return JSON.stringify(schema, (key, value) => {
+    if (!isObject(value)) return value;
+    const { title, description, ...shape } = value;
+    const keys = key === "properties" ? Object.keys(value) : Object.keys(shape);
+    return Object.fromEntries(keys.sort().map(k => [k, value[k]]));
+  });
+}
+
+export const sha256 = text => createHash("sha256").update(text).digest("hex");

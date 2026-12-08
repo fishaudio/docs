@@ -1,0 +1,73 @@
+name: SDK contract
+
+# Reads committed files only, never the live API.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - api-reference/openapi.json
+      - api-reference/overlay.yaml
+      - api-reference/sdk.yaml
+      - agents/monitor/webhooks.mdx
+      - scripts/sdk/**
+      - .github/workflows/sdk-contract.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The merge commit and its first parent, the tip of main.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 20
+
+      - run: npm ci --prefix scripts/sdk --ignore-scripts
+
+      - run: npm test --prefix scripts/sdk
+
+      # A PR that adds an operation or edits the webhooks page is not blocked
+      # because the SDKs have no name for it yet. The schema update PR is: that
+      # is where the missing rows are added.
+      - name: Check the contract
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          npm run check --prefix scripts/sdk && exit 0
+          if [ "$HEAD_REF" = chore/update-openapi-schema ] ||
+            ! git diff --quiet HEAD^1 HEAD -- api-reference/overlay.yaml api-reference/sdk.yaml scripts/sdk; then
+            exit 1
+          fi
+          echo "::warning file=api-reference/sdk.yaml::The SDK contract does not match this change yet (see the log). This PR is not blocked."
+
+  breaking-changes:
+    if: github.head_ref == 'chore/update-openapi-schema' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: 1.42.0
+      SHA256: 38e86350eac8a1cb6e0dfe2e87b0fee04ebb44f552e2db693ce7284cbaed9462
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Install oasdiff
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/oasdiff.tar.gz" "https://github.com/oasdiff/oasdiff/releases/download/v$VERSION/oasdiff_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/oasdiff.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/oasdiff.tar.gz" -C "$RUNNER_TEMP" oasdiff
+
+      # A new value in a response is no break: the SDKs accept unknown values.
+      - name: Compare with main
+        run: |
+          git show HEAD^1:api-reference/openapi.json > "$RUNNER_TEMP/main.json"
+          "$RUNNER_TEMP/oasdiff" breaking "$RUNNER_TEMP/main.json" api-reference/openapi.json \
+            --severity-levels scripts/sdk/oasdiff-severity.txt --fail-on ERR
