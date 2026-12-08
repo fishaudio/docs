@@ -68,6 +68,16 @@ rss: true
   [Errors & Retries](/developer-guide/sdk-guide/python/errors) | [Release notes](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.10.0)
 </Update>
 
+<Update label="SDKs: realtime text-to-speech fixes in Python 1.9.1 and Go 1.4.1" description="December 4, 2026" tags={["Fish Audio"]}>
+  ## SDKs: realtime text-to-speech fixes in Python 1.9.1 and Go 1.4.1
+
+  In `fish-audio-sdk` 1.9.1 (Python), realtime text to speech (`tts.stream_websocket()`, sync and async) ends when the server sends `finish`, also when your text source is still waiting for its next item. Before, the stream waited for your source, for ever if it never ended. An async source's pending pull is cancelled at once, so use `asyncio.shield()` for work that must finish; a generator source is closed when its current item returns, so its `finally` runs then instead of at garbage collection. When your text source fails or the connection breaks, the stream raises that error soon after, so a slow reader can get fewer audio chunks before the error than on 1.9.0. A lost connection raises `WebSocketError("WebSocket connection lost")`, which `except httpx_ws.WebSocketNetworkError` still catches, so errors you caught on 1.9.0 are still caught. With httpx-ws 0.10, which `pip install` gives on Python 3.11 and later, the connection no longer closes on audio messages over 64 KiB.
+
+  In `fish-audio-go` 1.4.1, `TTS.StreamWebSocket` with a nil text channel returns `fishaudio: text channel is nil` at once, without connecting. Before, it connected and the stream never ended. If you passed the text in `StreamParams.Text` with a nil channel, pass a closed channel instead.
+
+  [Realtime text to speech](/features/text-to-speech/realtime) | Release notes: [Python](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.9.1), [Go](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.4.1)
+</Update>
+
 <Update label="JavaScript SDK 0.7.0: realtime text-to-speech errors" description="December 4, 2026" tags={["Fish Audio"]}>
   ## JavaScript SDK 0.7.0: realtime text-to-speech errors
 
@@ -84,6 +94,20 @@ rss: true
   Since December 4, 2026, `X-Fish-Model` (or `model` in `provider.options.fish-audio`) on a synthesis request selects the speech model. The value must be an exact Fish speech model name, such as `s3-pro` or `fish-audio/s3-pro`; any other value is refused with a 400 error.
 
   [Compatibility](/developer-guide/compat/capabilities#x-fish-request-headers)
+</Update>
+
+<Update label="SDKs: Pro transcription options and one-line errors in Python 1.9.0 and Go 1.4.0" description="December 3, 2026" tags={["Fish Audio"]}>
+  ## SDKs: Pro transcription options and one-line errors in Python 1.9.0 and Go 1.4.0
+
+  `fish-audio-sdk` 1.9.0 (Python) and `fish-audio-go` 1.4.0 add the Pro-model options to file transcription: `diarize`, `tag_audio_events`, `num_speakers`, `min_speakers` and `max_speakers`, and for `transcribe-2-pro` also `text_format`, `verbatim` and `keyterms`. In Python they are arguments of `asr.transcribe()`; in Go they are `TranscribeParams.Pro` (`ASRProOptions`), and `ASRResponse.SpeakerTurns` holds the speaker turns. In Python, `asr.transcribe()` without `model=` now emits a `FutureWarning`, as it runs on `transcribe-1`, which retires on December 31, 2026; every TTS method and `TTSConfig` take `language=` for text normalization; and the package ships `py.typed`, so type checkers use the SDK's types.
+
+  In both, an API error's message is one line of at most 300 characters with the API's reason, such as `HTTP 422: page_size: Must be at least 1`, instead of the whole response, and a validation error no longer includes the value that was sent. The full response stays in `error.body` (Python) and `Body` (Go). In Python, a server error during `tts.stream_websocket()`, such as `Reference not found`, raises `WebSocketError` with the server's reason within about a second; before, the call kept waiting.
+
+  In Go, `WebSocketAudioStream` has `CloseWithError(err)`, which stops the stream and makes `Err`, `Collect` and `Read` report `err`, and `Done()`, which is closed when the stream has ended. Voice `texts` and `tags` are sent as one form field per item, so a transcript or tag that contains a comma is no longer split.
+
+  Upgrade notes: if your code parsed the error message, read the body instead, or in Go match the type with `errors.As` or `StatusCode`. In Go, `TTS.Convert` and `TTS.Stream` with nil params return `fishaudio: params is nil` instead of panicking, and `Voices.Get`, `Voices.Update` and `Voices.Delete` refuse an ID that is empty, `.`, `..` or contains `/` before sending a request. If you build `TranscribeParams` or `ASRResponse` with unkeyed literals, add field names.
+
+  [Errors & Retries](/developer-guide/sdk-guide/python/errors) | Release notes: [Python](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.9.0), [Go](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.4.0)
 </Update>
 
 <Update label="JavaScript SDK 0.6.0: Pro transcription options and an error class per status" description="December 3, 2026" tags={["Fish Audio"]}>
@@ -117,7 +141,7 @@ rss: true
 
   `latency: "low"` is not available on `s3-pro-free`.
 
-  Requests that send `model: s2.1-pro-free` are routed to `s3-pro-free` and stay free. Update them to `model: s3-pro-free`; the request fields and endpoints are the same. For production, use `s3-pro`.
+  Update requests that send `model: s2.1-pro-free` to `model: s3-pro-free`; the request fields and endpoints are the same. For production, use `s3-pro`.
 
   [S3 Pro model card](/developer-guide/models-pricing/models/s3-pro#free-tier-s3-pro-free) | [Pricing](/developer-guide/models-pricing/pricing-and-rate-limits)
 </Update>
@@ -178,6 +202,18 @@ rss: true
   [JavaScript SDK upgrade notes](/api-reference/sdk/javascript/api-reference#upgrade-notes) | [Release notes](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.4.0)
 </Update>
 
+<Update label="Go SDK 1.3: S3 Pro by default and realtime speech to text" description="December 2, 2026" tags={["Fish Audio"]}>
+  ## Go SDK 1.3: S3 Pro by default and realtime speech to text
+
+  `fish-audio-go` 1.3.0 changes the default text-to-speech model from `s2.1-pro` to `s3-pro` and adds `ModelS3Pro` and `ModelS3ProFree`; to keep `s2.1-pro`, set `Model: fishaudio.ModelS21Pro`. `ModelS1` is marked deprecated, as `s1` retires on December 31, 2026. `client.ASR.StreamWebSocket()` adds realtime speech to text with `transcribe-stream-1`: send raw audio chunks on a channel and read the session's events, such as `ASRCommittedEvent` for each turn and, with `Results.Drafts`, `ASRDraftEvent` for live drafts. `TTSConfig` and `ConvertParams` take `Language`, a BCP-47 tag for text normalization. `WebSocketOptions.Header` adds headers to the realtime text-to-speech handshake, and response headers such as `x-fish-trace-id` are on `APIError.Header`, on the HTTP and WebSocket audio streams, and on transcription results.
+
+  Fixes: `Close()` on a realtime text-to-speech stream releases the connection, and a stream whose connection ends before the server's `finish`, or that the server ends with an error such as an unknown `reference_id`, reports an error instead of ending as if it were complete. `NewClient` no longer changes the `Timeout` of the `http.Client` you pass with `WithHTTPClient`. A `WebSocketOptions` with `MaxMessageSize` 0 now limits incoming messages to 10 MiB, as the default options do; set it to -1 for no limit.
+
+  1.3.1 adds `LatencyLow`, which gives earlier first audio on `s3-pro`. 1.3.2, on December 3, sends inline reference audio (`References`) as MessagePack, which fixes instant cloning that the API refused with 400, sends `WebSocketOptions.Header` on the realtime speech-to-text handshake too, and marks `ASRModelTranscribe1` deprecated.
+
+  [Realtime speech to text](/features/speech-to-text/realtime) | [Go SDK reference](/api-reference/sdk/go/api-reference) | Release notes: [1.3.0](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.3.0), [1.3.1](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.3.1), [1.3.2](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.3.2)
+</Update>
+
 <Update label="Python SDK 1.8: S3 Pro by default" description="December 2, 2026" tags={["Fish Audio"]}>
   ## Python SDK 1.8: S3 Pro by default
 
@@ -206,6 +242,16 @@ rss: true
   Five updates apply to existing API clients. A test run's `status` can now be `cancelled`, so clients validating status values must accept it. A batch can now have cancelled runs, counted in `cancelled` and not in `errors`, so a pipeline gating on `failed == 0` and `errors == 0` must also require `cancelled == 0` (or check `passed == run_count`), and a gate on `pass_rate` should require `cancelled == 0` as well, otherwise a cancelled batch passes. [List Test Batches](/api-reference/endpoint/agent/list-test-batches) now orders batches by their newest run rather than their first run, so overlapping batches may return in a different order. Every test object also includes `folder_id`, set to `null` outside any folder. Calling [Run Tests](/api-reference/endpoint/agent/run-tests) without a scope (no body or `{}`) is deprecated in favor of `{"all": true}`, though existing calls keep working.
 
   [Agent Tests](/agents/test/agent-tests#run-every-test-for-an-agent) | [Cancel Test Batch](/api-reference/endpoint/agent/cancel-test-batch) | [Test Folders API](/api-reference/endpoint/agent/list-test-folders)
+</Update>
+
+<Update label="Go SDK 1.2.0: S2.1 Pro by default and User-Agent" description="November 30, 2026" tags={["Fish Audio"]}>
+  ## Go SDK 1.2.0: S2.1 Pro by default and User-Agent
+
+  `fish-audio-go` 1.2.0 sends `s2.1-pro` when a text-to-speech request sets no model, for `Convert`, `Stream` and `StreamWebSocket`; 1.1 sent `s2-pro`. To keep `s2-pro`, set `Model: fishaudio.ModelS2Pro` on the call or in a `TTSConfig`. `ModelS21Pro`, `ModelS21ProFree` and `ModelDrama3` name the new models.
+
+  The SDK sends `User-Agent: fish-audio-go/<version> (go <go-version>; <os>)` on HTTP requests and on the realtime text-to-speech handshake. Before, HTTP requests sent `fish-audio/go/<version>` and the handshake sent none. A `User-Agent` you add to a request's headers is appended after the SDK's instead of replacing it.
+
+  [Release notes](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.2.0)
 </Update>
 
 <Update label="JavaScript SDK 0.3.0: User-Agent and Apache-2.0 license" description="November 30, 2026" tags={["Fish Audio"]}>
@@ -254,6 +300,14 @@ rss: true
   `client.tts.stream()` now yields HTTP audio as it arrives instead of after the whole response has been received.
 
   [Release notes](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.5.0)
+</Update>
+
+<Update label="Go SDK 1.1.1: complete audio from TTS.Stream" description="November 24, 2026" tags={["Fish Audio"]}>
+  ## Go SDK 1.1.1: complete audio from TTS.Stream
+
+  In `fish-audio-go` 1.1.1, reading the stream of `TTS.Stream` with `Next()` returns every byte of the audio. Before, the last chunk could be lost, and a response that fit in one read gave no audio at all.
+
+  [Release notes](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.1.1)
 </Update>
 
 <Update label="Voice Agents React Native SDK and widget" description="November 21, 2026" tags={["Fish Audio"]}>
@@ -330,6 +384,14 @@ rss: true
   Dictionary rules now support `type: "alias"` for plain-text replacements (such as expanding `km/h` to `kilometers per hour`) in addition to `phoneme` rules, and `drama-3` now accepts IPA phonemes in both pronunciation dictionaries and inline phoneme tags.
 
   [Pronunciation Dictionaries](/developer-guide/core-features/fine-grained-control/pronunciation-dictionaries) | [Pronunciation Dictionaries API](/api-reference/endpoint/pronunciation-dictionary/list-dictionaries)
+</Update>
+
+<Update label="Python SDK 1.4.0: S2.1 Pro by default" description="October 31, 2026" tags={["Fish Audio"]}>
+  ## Python SDK 1.4.0: S2.1 Pro by default
+
+  `fish-audio-sdk` 1.4.0 changes the default text-to-speech model from `s2-pro` to `s2.1-pro`, for `tts.convert()`, `tts.stream()` and `tts.stream_websocket()` in the sync and async clients, and the `Model` type names `s2.1-pro`, `s2.1-pro-free` and `drama-3`. `ASRResponse` keeps the `language`, `language_code`, `request_id` and `speaker_turns` that `POST /v1/asr` returns; before, they were dropped and reading them raised `AttributeError`. After a sync realtime text-to-speech session, the next WebSocket connection no longer fails now and then on Linux with TLS errors such as `[SSL: WRONG_VERSION_NUMBER]`.
+
+  [Release notes](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.4.0)
 </Update>
 
 <Update label="transcribe-1 retirement" description="October 29, 2026" tags={["Fish Audio"]}>
@@ -410,6 +472,14 @@ rss: true
   [Read more about S2.1 Pro](https://fish.audio/blog/s2-1-pro-free-api/) | [Models overview](/developer-guide/models-pricing/models-overview)
 </Update>
 
+<Update label="SDKs: S2 Pro by default" description="March 10, 2026" tags={["Fish Audio"]}>
+  ## SDKs: S2 Pro by default
+
+  `fish-audio-sdk` 1.3.0 (Python) changes the default text-to-speech model from `s1` to `s2-pro`, and `fish-audio-go` 1.1.0 sends `s2-pro` when a request sets no model. `s2-pro` is in Python's `Model` type and is `ModelS2Pro` in Go. `speech-1.5` and `speech-1.6` are deprecated and re-routed: Python emits a `DeprecationWarning` when you pass them, and Go marks `ModelSpeech15` and `ModelSpeech16` deprecated. In Python, the `Visibility` type names `"unlist"` again, the value the API takes; 1.2.0 had named it `"unlisted"`.
+
+  Release notes: [Python](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.3.0), [Go](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.1.0)
+</Update>
+
 <Update label="Fish Audio S2" description="March 2026" tags={["Fish Audio"]}>
   ## Fish Audio S2
 
@@ -420,6 +490,38 @@ rss: true
   Use model ID `s2-pro` in the API. At launch, S1 remained supported for existing integrations; it is now deprecated and will be retired on December 31, 2026 (see [Migrate from S1](/developer-guide/models-pricing/migrate-from-s1)).
 
   [GitHub](https://github.com/fishaudio/fish-speech) | [HuggingFace](https://huggingface.co/fishaudio)
+</Update>
+
+<Update label="Go SDK 1.0.0" description="February 13, 2026" tags={["Fish Audio"]}>
+  ## Go SDK 1.0.0
+
+  `fish-audio-go` 1.0.0 is the official Go library for the Fish Audio API (`go get github.com/fishaudio/fish-audio-go`). `client.TTS` converts and streams text to speech, also over a WebSocket for text you produce as you go (`StreamWebSocket`); `client.ASR.Transcribe()` transcribes audio; `client.Voices` lists, gets, creates, updates and deletes voice models; and `client.Account` reads your credits and package. The client reads the API key from `FISH_API_KEY`, and errors such as `AuthenticationError`, `RateLimitError` and `ValidationError` match with `errors.As`.
+
+  [Go SDK reference](/api-reference/sdk/go/api-reference) | [Release notes](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.0.0)
+</Update>
+
+<Update label="Python SDK 1.2.0: advanced generation parameters" description="January 9, 2026" tags={["Fish Audio"]}>
+  ## Python SDK 1.2.0: advanced generation parameters
+
+  `fish-audio-sdk` 1.2.0 adds five generation parameters to `TTSConfig`: `max_new_tokens` (default `1024`), `repetition_penalty` (`1.2`), `min_chunk_length` (`50`), `condition_on_previous_chunks` (`True`) and `early_stop_threshold` (`1.0`).
+
+  [Release notes](https://github.com/fishaudio/fish-audio-python/releases/tag/v1.2.0)
+</Update>
+
+<Update label="Python SDK 1.1.0: WebSocket options" description="November 18, 2025" tags={["Fish Audio"]}>
+  ## Python SDK 1.1.0: WebSocket options
+
+  `fish-audio-sdk` 1.1.0 adds `WebSocketOptions`, passed as `ws_options` to `tts.stream_websocket()`, to set the connection's `keepalive_ping_interval_seconds`, `keepalive_ping_timeout_seconds`, `max_message_size_bytes` and `queue_size`.
+
+  [WebSocketOptions](/api-reference/sdk/python/core) | [Release notes](https://github.com/fishaudio/fish-audio-python/releases/tag/v1.1.0)
+</Update>
+
+<Update label="Python SDK 1.0.0: the fishaudio package" description="November 14, 2025" tags={["Fish Audio"]}>
+  ## Python SDK 1.0.0: the fishaudio package
+
+  `fish-audio-sdk` 1.0.0 adds a new package, `fishaudio`, with a sync client (`FishAudio`) and an async client (`AsyncFishAudio`). `client.tts` converts and streams text to speech, also over a WebSocket for text you produce as you go (`stream_websocket()`); `client.asr.transcribe()` transcribes audio; `client.voices` manages voice models; and `client.account` reads your credits and package. A `TTSConfig` holds settings you reuse across requests. `fishaudio` runs on Python 3.9 and later. The earlier `fish_audio_sdk` package ships in the same distribution and works as before.
+
+  [Python SDK reference](/api-reference/sdk/python/overview) | [Migrate from fish_audio_sdk](/archive/python-sdk-legacy/migration-guide) | [Release notes](https://github.com/fishaudio/fish-audio-python/releases/tag/v1.0.0)
 </Update>
 
 <Update label="Fish Audio S1" description="June 2025" tags={["Fish Audio"]}>
