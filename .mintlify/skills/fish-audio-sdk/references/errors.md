@@ -74,8 +74,9 @@ audio = client.tts.convert(
 import {
   FishAudioClient,
   FishAudioError,
+  FishAudioTimeoutError,
+  UnprocessableEntityError,
 } from "fish-audio";
-import { UnprocessableEntityError } from "fish-audio"; // re-exported from the package root
 
 const client = new FishAudioClient();
 try {
@@ -89,11 +90,13 @@ try {
     const body = typeof err.body === "object" && err.body !== null ? (err.body as Body) : undefined;
     // errors, when present: e.g. [{ field: "page_size", in: "query", code: "out_of_range", ... }]
     console.error("422 validation:", body?.errors || body?.message || err.body || err.message);
+  } else if (err instanceof FishAudioTimeoutError) {
+    console.error("timeout:", err.message); // no response within timeoutInSeconds
   } else if (err instanceof FishAudioError) {
     if (err.statusCode === undefined) {
-      console.error("no status:", err.message); // a timeout or a network error
+      console.error("no status:", err.message); // a network error or an abort
     } else {
-      console.error(err.statusCode, err.body); // branch on err.statusCode (401/403/404/...)
+      console.error(err.statusCode, err.body); // or instanceof UnauthorizedError, NotFoundError, ...
     }
   } else {
     throw err;
@@ -105,11 +108,15 @@ What the JS client actually throws for ordinary HTTP requests (`convert`, `voice
 
 | Error                                                 | When                                                                                        |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `UnprocessableEntityError` (extends `FishAudioError`) | 422, the **only** typed HTTP subclass thrown; for a JSON response `.body` is `{ status, message, errors?: [{ field, in, code, message }] }`, and `errors` is not always present; a response that is not JSON leaves `.body` a string. Read it with the guarded fallback in the example above |
-| `FishAudioError`                                      | every other non-2xx response; read `.statusCode`, `.body`, `.rawResponse`                   |
-| `FishAudioError` with no `statusCode`                 | no usable response: the request exceeded the timeout or the network failed. with Node.js's built-in `fetch`, 0.2.0 does not throw the exported `FishAudioTimeoutError`; a `fetch` that rejects with `AbortError` does |
+| `BadRequestError` / `UnauthorizedError` / `PaymentRequiredError` / `ForbiddenError` / `NotFoundError` | 400 / 401 / 402 / 403 / 404 (0.6.0+)                                    |
+| `UnprocessableEntityError`                            | 422; for a JSON response `.body` is `{ status, message, errors?: [{ field, in, code, message }] }`, and `errors` is not always present; a response that is not JSON leaves `.body` a string. Read it with the guarded fallback in the example above |
+| `TooEarlyError`                                       | 425, not retried (0.6.0+)                                                                    |
+| `TooManyRequestsError` / `ServerError`                | 429 / 500–599, after the SDK's own retries (0.6.0+)                                         |
+| `FishAudioError`                                      | any other non-2xx status; base of every class here; read `.statusCode`, `.body`, `.rawResponse` |
+| `FishAudioTimeoutError` (extends `FishAudioError`)    | no response headers within `timeoutInSeconds`; no `statusCode` (0.6.0+)                     |
+| `FishAudioError` with no `statusCode`                 | no usable response: the network failed, or your `abortSignal` aborted the request           |
 
-> For HTTP requests, the package also exports `BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`, and `TooEarlyError`, but the client throws a generic `FishAudioError` for those statuses. **Branch on `err.statusCode`** rather than relying on `instanceof NotFoundError`.
+> Every class above extends `FishAudioError`. `instanceof` does not hold between the package's CommonJS and ES module builds, so check `err.statusCode` when an error can cross that boundary.
 
 Realtime speech-to-text (`speechToText.convertRealtime`) throws from the `for await` loop:
 

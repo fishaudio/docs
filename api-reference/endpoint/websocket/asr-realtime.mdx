@@ -27,23 +27,23 @@ This endpoint is separate from the realtime endpoints of the [compatible APIs](/
 ```text
 GET wss://api.fish.audio/v1/asr/realtime
 Authorization: Bearer <API key>
-model: transcribe-stream-1
+model: transcribe-stream-2
 ```
 
-| Header          | Required | Description                                                                                                                                   |
-| --------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Authorization` | Yes      | `Bearer <API key>`. Write the scheme exactly as `Bearer`, followed by a space and the key.                                                    |
-| `model`         | No       | `transcribe-stream-1` (the default) or `transcribe-stream-2`, written exactly. Any other value, or no header, gets `transcribe-stream-1`. The legacy name `transcribe-1-pro-realtime` reaches `transcribe-stream-1`. |
+| Header          | Required | Description                                                                                                                                                                                                                        |
+| --------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Authorization` | Yes      | `Bearer <API key>`. Write the scheme exactly as `Bearer`, followed by a space and the key.                                                                                                                                         |
+| `model`         | No       | `transcribe-stream-1` (the default) or `transcribe-stream-2` (recommended), written exactly. Any other value, or no header, gets `transcribe-stream-1`. The legacy name `transcribe-1-pro-realtime` reaches `transcribe-stream-1`. |
 
 Each open connection counts against the same concurrency limit as your other API requests, from the moment it opens until it closes, even while you send no audio. See [Concurrent request limits](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits). A session cannot be resumed: a new connection is a new session.
 
-Sessions are billed per second of session duration, as Realtime ASR. See [ASR pricing](/developer-guide/models-pricing/pricing-and-rate-limits#automatic-speech-recognition-asr-models).
+Sessions are billed per second of session duration (the time the connection is open, or the duration of the audio you send if that is longer, rounded up to the nearest second), as Realtime ASR. `transcribe-stream-2` is billed at a launch promotion price of \$0.12 / session hour through December 31, 2026, and \$0.26 / session hour from January 1, 2027 (08:00 UTC); `transcribe-stream-1` is \$0.36 / session hour. See [ASR pricing](/developer-guide/models-pricing/pricing-and-rate-limits#automatic-speech-recognition-asr-models).
 
 If the server refuses the upgrade, it answers with a plain HTTP response whose JSON body is `{"status": <int>, "message": <str>}`:
 
 | Status | Meaning                                                                                         | What to do                                            |
 | ------ | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| 400    | A non-`ek-fish-` credential was sent in `?token=`, or a long-lived `sk-fish-` key was sent in `Sec-WebSocket-Protocol` (`x-fish-error-code: long_lived_key_in_query_forbidden`). | Use `Authorization: Bearer` from a server, or mint a single-use `ek-fish-` token for clients. |
+| 400    | Not a valid WebSocket upgrade request; or a non-`ek-fish-` credential was sent in `?token=`, or a long-lived `sk-fish-` key was sent in `Sec-WebSocket-Protocol` (`x-fish-error-code: long_lived_key_in_query_forbidden`). | Connect with a WebSocket client. For a credential refusal, use `Authorization: Bearer` from a server, or mint a single-use `ek-fish-` token for clients. |
 | 401    | The API key or ephemeral token is missing, invalid, expired, or already used, or the `Authorization` header does not start with `Bearer `. | Check the key and header, or mint a fresh single-use `ek-fish-` token. |
 | 402    | Insufficient API credit, or the API key reached its USD spend limit (`x-fish-error-code: api_key_spend_limit_exceeded`). | Top up your balance, or raise/reset the key's spend limit. |
 | 403    | Missing `stt:write` scope (`x-fish-error-code: insufficient_scope`, `x-fish-required-scope: stt:write`), or request `Origin` is not in the ephemeral token's `allowed_origins` (`origin_not_allowed`). | Grant `stt:write` to the scoped key or include the browser origin in `allowed_origins`. |
@@ -104,29 +104,30 @@ Audio sent before `session_started` is not lost: once the session has started, t
 }
 ```
 
-| Field                               | Required | Default         | Description                                                                                                                                                               |
-| ----------------------------------- | -------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `protocol_version`                  | No       | `1`             | Only `1` is valid.                                                                                                                                                        |
-| `audio.format`                      | Yes      |                 | `pcm_s16le`: 16-bit little-endian PCM.                                                                                                                                    |
-| `audio.sample_rate`                 | Yes      |                 | One of 8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000. See [Audio format](#audio-format).                                                                          |
-| `audio.channels`                    | Yes      |                 | `1` (mono).                                                                                                                                                               |
-| `turn_detection.mode`               | No       | `"auto"`        | `"auto"`, `"vad"` or `"manual"`. See [Turn detection modes](#turn-detection-modes).                                                                                       |
-| `turn_detection.eager`              | No       | `false`         | `true` sends [`eager_end_of_turn`](#eager_end_of_turn) in `auto` mode.                                                                                                    |
-| `turn_detection.silence_timeout_ms` | No       | Depends on mode | See [`silence_timeout_ms`](#silence_timeout_ms).                                                                                                                          |
-| `results.drafts`                    | No       | `false`         | `true` sends live [`draft`](#draft) messages.                                                                                                                             |
-| `results.ignore_timestamps`         | No       | `true`          | `false` adds word timings (`words`) to `committed`.                                                                                                                       |
-| `results.diarize`                   | No       | `true`          | `true`, `false` or `"auto"` (same as `true`); the strings `"true"` and `"false"` are accepted too. `false` removes speaker tags from the text. See [Speakers](#speakers). |
-| `results.tag_audio_events`          | No       | `true`          | `false` removes sound tags such as `[laughter]` from the text. See [Sound tags](#sound-tags).                                                                             |
-| `results.text_format`               | No       | `"written"`     | `transcribe-stream-2` only, set in `config` for the whole session. The style for numbers, amounts and times: `"spoken"` (words) or `"written"` (digits and symbols). `transcribe-stream-1` refuses it with `invalid_config`. |
-| `results.primary_speaker`           | No       | `false`         | `transcribe-stream-2` only. `true` transcribes the person speaking to your agent and leaves out other voices in the background.                                                                                              |
-| `results.vad_events`                | No       | `false`         | `true` sends [`vad`](#vad) messages.                                                                                                                                      |
-| `results.eot_events`                | No       | `false`         | `true` sends [`eot_prob`](#eot_prob) messages.                                                                                                                            |
-| `context.history`                   | No       | `[]`            | Earlier conversation, oldest first: up to 32 items of `{ "role": "user" \| "assistant", "text": str }`, each up to 2,000 characters.                                      |
-| `context.terms`                     | No       | `[]`            | Up to 100 terms of up to 32 characters each: names, products and jargon to recognize.                                                                                     |
-| `language_hints`                    | No       | Unset           | `transcribe-stream-2` only. The languages you expect in the session, as language codes such as `["en"]`, so accented speech is transcribed in the right language.                                                            |
-| `client_reference_id`               | No       |                 | Your own ID for the session, up to 256 characters. It is recorded with the session and not sent back.                                                                     |
+| Field                               | Required | Default         | Description                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------- | -------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protocol_version`                  | No       | `1`             | Only `1` is valid.                                                                                                                                                                                                                                                                                                              |
+| `audio.format`                      | Yes      |                 | `pcm_s16le`: 16-bit little-endian PCM.                                                                                                                                                                                                                                                                                          |
+| `audio.sample_rate`                 | Yes      |                 | One of 8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000. See [Audio format](#audio-format).                                                                                                                                                                                                                                |
+| `audio.channels`                    | Yes      |                 | `1` (mono).                                                                                                                                                                                                                                                                                                                     |
+| `language_hints`                    | No       | `[]`            | `transcribe-stream-2` only. The language you expect in the session, so accented speech is transcribed in the right language: at most one hint from the 52 [supported hint codes](#language-hints) (one of those codes, a BCP-47 locale built on one such as `ja-JP` or `zh-HK`, or the English language name). `[]` or `null` means automatic detection. `transcribe-stream-1` accepts and ignores a well-typed list of strings. |
+| `turn_detection.mode`               | No       | `"auto"`        | `"auto"`, `"vad"` or `"manual"`. See [Turn detection modes](#turn-detection-modes).                                                                                                                                                                                                                                             |
+| `turn_detection.eager`              | No       | `false`         | `true` sends [`eager_end_of_turn`](#eager_end_of_turn) in `auto` mode.                                                                                                                                                                                                                                                          |
+| `turn_detection.silence_timeout_ms` | No       | Depends on mode | See [`silence_timeout_ms`](#silence_timeout_ms).                                                                                                                                                                                                                                                                                |
+| `results.drafts`                    | No       | `false`         | `true` sends live [`draft`](#draft) messages.                                                                                                                                                                                                                                                                                   |
+| `results.ignore_timestamps`         | No       | `true`          | `false` adds word timings (`words`) to `committed`.                                                                                                                                                                                                                                                                             |
+| `results.diarize`                   | No       | `true`          | `true`, `false` or `"auto"` (same as `true`); the strings `"true"` and `"false"` are accepted too. `false` removes speaker tags from the text. See [Speakers](#speakers).                                                                                                                                                       |
+| `results.tag_audio_events`          | No       | `true`          | `false` removes sound tags such as `[laughter]` from the text. See [Sound tags](#sound-tags).                                                                                                                                                                                                                                   |
+| `results.speaker_turns`             | No       | `false`         | `true` adds a structured `speaker_turns` list to `draft`, `eager_end_of_turn` and `committed` (when `diarize` is not `false`). See [Speaker turns](#speaker-turns).                                                                                                                                                             |
+| `results.text_format`               | No       | `"written"`     | `transcribe-stream-2` only. The style for numbers, amounts and times: `"spoken"` (words) or `"written"` (digits and symbols); `null` is the same as leaving it out. `transcribe-stream-1` refuses it (including `null`) with `invalid_config`.                                                                                  |
+| `results.primary_speaker`           | No       | `false`         | `transcribe-stream-2` only. `true` transcribes the person speaking to your agent and leaves out other voices in the background, using acoustic primary-speaker filtering on finalized multi-speaker turns (`null` is the same as leaving it out). `transcribe-stream-1` refuses it (including `null`) with `invalid_config`. See [Primary speaker](#primary-speaker).                                                      |
+| `results.vad_events`                | No       | `false`         | `true` sends [`vad`](#vad) messages.                                                                                                                                                                                                                                                                                            |
+| `results.eot_events`                | No       | `false`         | `true` sends [`eot_prob`](#eot_prob) messages.                                                                                                                                                                                                                                                                                  |
+| `context.history`                   | No       | `[]`            | Earlier conversation, oldest first: up to 32 items of `{ "role": "user" \| "assistant", "text": str }`, each up to 2,000 characters.                                                                                                                                                                                            |
+| `context.terms`                     | No       | `[]`            | Up to 100 terms of up to 32 characters each: names, products and jargon to recognize.                                                                                                                                                                                                                                           |
+| `client_reference_id`               | No       |                 | Your own ID for the session, up to 256 characters. It is recorded with the session and not sent back.                                                                                                                                                                                                                           |
 
-A value of the wrong type for `ignore_timestamps` or `tag_audio_events` (both take only `true` or `false`), or a `diarize` value other than those listed, is `invalid_config`. So is an unknown field, including a misspelled one; the error's `message` names the field. `invalid_config` closes the connection with 4400. Send only the fields listed here: not every other field is refused, so check `session_started.config`, which shows the settings in effect.
+A value of the wrong type for `ignore_timestamps`, `tag_audio_events`, `speaker_turns` or `primary_speaker` (each takes `true` or `false`, or `null` where accepted as leaving the field out), `text_format` (`"spoken"`, `"written"` or `null`), `diarize` (anything other than those listed), or `language_hints` (a non-array on either model, or an invalid entry on `transcribe-stream-2`), is `invalid_config`. So is an unknown field, including a misspelled one; the error's `message` names the field. `invalid_config` closes the connection with 4400. Send only the fields listed here: not every other field is refused, so check `session_started.config`, which shows the settings in effect.
 
 #### Audio format
 
@@ -150,9 +151,9 @@ This judgement needs `auto` in the **first** `config`; a `config` without `mode`
 
 **`vad`.** A turn ends after `silence_timeout_ms` of silence, with `reason: "eot"`. Every turn is a user turn.
 
-**`manual`.** A turn ends when you send `finalize`. A turn that has been silent for `silence_timeout_ms` ends too; at the default (60000) that never happens, because the 60-second turn limit comes first. Every turn is a user turn.
+**`manual`.** A turn opens as soon as non-silent audio arrives (pure zero-PCM silence does not open a turn), without waiting for voice activity detection, so quiet or noisy speech is not missed or clipped. A turn ends when you send `finalize` (or `audio_done`). Once voice activity has been detected in the turn, `silence_timeout_ms` of silence ends it too; at the default (60000) that never happens, because the 60-second turn limit comes first. Every turn is a user turn.
 
-In every mode, a turn ends after 60 seconds at the latest, and an `auto` turn without `user_turn_taken` after 20 seconds (`reason: "max_turn_duration"`).
+In every mode, a turn ends after 60 seconds at the latest (past 50 seconds of turn length, the server may end the turn at a brief pause or quiet boundary to avoid splitting a word, with the same `max_turn_duration` reason and the remaining audio continuing in the next turn). An `auto` turn without `user_turn_taken` ends after 20 seconds at the latest (`reason: "max_turn_duration"`).
 
 #### `silence_timeout_ms`
 
@@ -162,7 +163,7 @@ The default, the allowed range (inclusive) and the meaning depend on the mode:
 | -------- | ------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `auto`   | 5000    | 3000–60000 | A safety net for user turns: a user turn with no voice activity for this long ends with `reason: "silence_timeout"`. Turn detection normally ends a turn long before that. Non-user turns do not use it. |
 | `vad`    | 700     | 300–60000  | The silence that ends a turn (`reason: "eot"`).                                                                                                                                                          |
-| `manual` | 60000   | 300–60000  | A safety net: a turn silent for this long ends with `reason: "silence_timeout"`. At 60000 it never fires.                                                                                                |
+| `manual` | 60000   | 300–60000  | A safety net: once voice activity has been detected in a turn, this much silence ends it with `reason: "silence_timeout"`. At 60000 it never fires.                                                      |
 
 - In `vad` mode, every pause of this length ends the turn, including a pause inside a sentence. At short values, one sentence can arrive as several turns, and a word that starts softly right after such a pause can be split across two turns; both happen more often the shorter the value. For conversational speech, start with 500 ms or more.
 - If you leave it out, the mode's default applies. `session_started` and `configured` always show the value in effect.
@@ -190,7 +191,7 @@ Send audio after `session_started` (see [`config`](#config) for audio sent earli
 
 Commit the current turn now, with `reason: "finalize"`. In `auto` mode, the server first settles its turn decisions on the audio already sent: a turn they already ended (possibly with `user_turn: false`) is not reopened, and if no turn is open after that, `finalize` is ignored. The turn `finalize` ends is always a user turn; `user_turn_taken` is sent first if it has not been.
 
-**Push-to-talk:** use `mode: "manual"` and send `finalize` when the button is released. Send audio while the button is held; a turn opens on voice activity, so if none was detected, no turn is open and `finalize` is ignored. While the button is up you can send no audio, which keeps other sounds from opening turns; send `keepalive` then.
+**Push-to-talk:** use `mode: "manual"` and send `finalize` when the button is released. Send audio while the button is held: a turn opens as soon as non-silent audio arrives (keeping up to 240 ms of preceding silence as pre-roll), so `finalize` commits everything you sent even for quiet or noisy speech; if only pure zero-PCM silence (or no audio) was sent, no turn is open and `finalize` is ignored. While the button is up you can send no audio (or zero-PCM silence), which keeps other sounds from opening turns; send `keepalive` then.
 
 ### `configure`
 
@@ -203,11 +204,11 @@ Commit the current turn now, with `reason: "finalize"`. In `auto` mode, the serv
 }
 ```
 
-Change settings during the session. `turn_detection`, `results` and `context` take the same values as in `config`, except `results.text_format`, which is set in `config` for the whole session; every field is optional, and a field you leave out keeps its current value. `context` accepts `terms` only, and the new list replaces the old one; send earlier lines with [`context_add`](#context_add). The server answers with [`configured`](#configured). If any value is invalid, nothing in the message is applied.
+Change settings during the session. `language_hints`, `turn_detection`, `results` and `context` take the same values as in `config`; every field is optional, and a field you leave out (or send as `null`) keeps its current value. Send `language_hints: []` on `transcribe-stream-2` to clear an active hint and return to automatic language detection. On `transcribe-stream-1`, sending `results.text_format` or `results.primary_speaker` (including `null`) gets `configured` with `ok: false`. `context` accepts `terms` only, and the new list replaces the old one; send earlier lines with [`context_add`](#context_add). The server answers with [`configured`](#configured). If any value is invalid, nothing in the message is applied.
 
-`audio` is fixed for the session: to change the audio format, open a new session. A `configure` with an unknown field, with an `audio` that differs from the session's, or with `context.history` gets `configured` with `ok: false`, and nothing in it is applied. An `audio` identical to the session's is accepted. As with `config`, send only the fields listed here; `configured.config` shows the settings in effect.
+`audio`, `protocol_version` and `client_reference_id` are fixed for the session: to change them, open a new session. A `configure` with an unknown field, with an `audio`, `protocol_version` or `client_reference_id` that differs from the session's, or with `context.history` gets `configured` with `ok: false`, and nothing in it is applied. Repeating `audio`, `protocol_version` or `client_reference_id` unchanged is accepted. As with `config`, send only the fields listed here; `configured.config` shows the full settings in effect.
 
-- A change to `ignore_timestamps`, `diarize` or `tag_audio_events` applies to turns that open after `configured`. A turn that is already open keeps the settings it started with, so its `eager_end_of_turn` and `committed` always agree.
+- A change to `language_hints`, `ignore_timestamps`, `diarize`, `tag_audio_events`, `speaker_turns`, `text_format` or `primary_speaker` applies to turns that open (`speech_start`) after `configured`. A turn that is already open keeps the settings it started with, so its `eager_end_of_turn` and `committed` always agree.
 - When `mode` changes to or from `auto`, the server first settles its turn decisions on the audio already sent, so `configured` can take a few seconds.
 - A turn's `user_turn` status follows the mode it opened in: a turn opened in `vad` or `manual` mode is always a user turn and gets no `user_turn_taken`. How an open turn ends follows the current mode.
 - Switching away from `auto` settles an open turn that has no `user_turn_taken` yet: it becomes a user turn (`user_turn_taken` is sent) if there was speech in about the last second; otherwise it is committed at once with `user_turn: false`.
@@ -274,12 +275,12 @@ Send audio after this message.
 
 ### `speech_start`
 
-| Field        | Type    | Description                                        |
-| ------------ | ------- | -------------------------------------------------- |
-| `turn_index` | integer | The turn that opened, counting from 0.             |
-| `audio_ms`   | integer | Where the turn starts, slightly before the speech. |
+| Field        | Type    | Description                                                 |
+| ------------ | ------- | ----------------------------------------------------------- |
+| `turn_index` | integer | The turn that opened, counting from 0.                      |
+| `audio_ms`   | integer | Where the turn starts, slightly before the speech or audio. |
 
-A turn opened: voice activity began. It is sent shortly after voice activity begins. In `auto` mode, noise and other voices open turns too, so wait for `user_turn_taken` before treating it as the user's turn. In `auto` mode it can come later if you stream faster than real time or in messages of about 0.3 seconds or more; the turns are the same as for a real-time stream. If the speaker is still talking when a turn ends, the next turn starts at that turn's `audio_end_ms`.
+A turn opened: voice activity began (in `auto` and `vad` mode), or non-silent audio arrived (in `manual` mode). In `auto` mode, noise and other voices open turns too, so wait for `user_turn_taken` before treating it as the user's turn. In `auto` mode it can come later if you stream faster than real time or in messages of about 0.3 seconds or more; the turns are the same as for a real-time stream. If the speaker is still talking when a turn ends, the next turn starts at that turn's `audio_end_ms`.
 
 ### `user_turn_taken`
 
@@ -292,14 +293,15 @@ A turn opened: voice activity began. It is sent shortly after voice activity beg
 
 ### `draft`
 
-| Field           | Type    | Description                                                                                                            |
-| --------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `turn_index`    | integer | The turn.                                                                                                              |
-| `text`          | string  | The whole turn so far. Not final.                                                                                      |
-| `settled_text`  | string  | The beginning of `text` that the server is confident will not change. Can be empty. See [Settled text](#settled-text). |
-| `language`      | string  | Optional. The language's English name. See [Language](#language).                                                      |
-| `language_code` | string  | Optional. ISO 639-1 code. See [Language](#language).                                                                   |
-| `audio_ms`      | integer | The audio position the draft covers up to.                                                                             |
+| Field           | Type    | Description                                                                                                                                                |
+| --------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `turn_index`    | integer | The turn.                                                                                                                                                  |
+| `text`          | string  | The whole turn so far. Not final.                                                                                                                          |
+| `settled_text`  | string  | The beginning of `text` that the server is confident will not change. Can be empty. See [Settled text](#settled-text).                                     |
+| `speaker_turns` | array   | Present when `results.speaker_turns` is `true` and `diarize` is not `false`: `[{ "speaker", "confidence"?, "new" }]`. See [Speaker turns](#speaker-turns). |
+| `language`      | string  | Optional. The language's English name. See [Language](#language).                                                                                          |
+| `language_code` | string  | Optional. ISO 639-1 code. See [Language](#language).                                                                                                       |
+| `audio_ms`      | integer | The audio position the draft covers up to.                                                                                                                 |
 
 Each draft **replaces** the previous one for the turn. Drafts are best effort and only sent with `results.drafts: true`. Turn them on for live captions; an agent that acts on `eager_end_of_turn` and `committed` does not need them. Drafts may pause during long background sounds and resume when `user_turn_taken` comes.
 
@@ -313,15 +315,16 @@ For live captions or live translation, treat `settled_text` as stable and the re
 
 ### `eager_end_of_turn`
 
-| Field           | Type    | Description                                 |
-| --------------- | ------- | ------------------------------------------- |
-| `turn_index`    | integer | The turn.                                   |
-| `text`          | string  | The turn's text. Can be empty.              |
-| `language`      | string  | Optional. See [Language](#language).        |
-| `language_code` | string  | Optional. See [Language](#language).        |
-| `audio_ms`      | integer | Optional. The audio position of the signal. |
+| Field           | Type    | Description                                                                                                                                                        |
+| --------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `turn_index`    | integer | The turn.                                                                                                                                                          |
+| `text`          | string  | The turn's text. Can be empty.                                                                                                                                     |
+| `speaker_turns` | array   | Present when `results.speaker_turns` is `true` and `diarize` is not `false`: `[{ "speaker", "text", "confidence"?, "new" }]`. See [Speaker turns](#speaker-turns). |
+| `language`      | string  | Optional. See [Language](#language).                                                                                                                               |
+| `language_code` | string  | Optional. See [Language](#language).                                                                                                                               |
+| `audio_ms`      | integer | Optional. The audio position of the signal.                                                                                                                        |
 
-With `turn_detection.eager: true` in `auto` mode, and only after `user_turn_taken`: the turn has probably ended. `text` and the language are exactly what `committed` will say unless `turn_resumed` follows, so you can start preparing your response early. Not every user turn has one. It usually comes some time before `committed`, and sometimes right before it.
+With `turn_detection.eager: true` in `auto` mode, and only after `user_turn_taken`: the turn has probably ended. `text`, the language, and `speaker_turns` (which `committed` only adds `start` and `end` to) are exactly what `committed` will say unless `turn_resumed` follows, so you can start preparing your response early. Not every user turn has one. It usually comes some time before `committed`, and sometimes right before it.
 
 ### `turn_resumed`
 
@@ -342,19 +345,20 @@ The speaker went on after `eager_end_of_turn`: discard that text. If you already
 
 ### `committed`
 
-| Field            | Type    | Description                                                                                                                                             |
-| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `turn_index`     | integer | The turn.                                                                                                                                               |
-| `text`           | string  | The final transcript of the turn. Can be empty.                                                                                                         |
-| `words`          | array   | Present when `ignore_timestamps` is `false`: `[{ "text", "start_ms", "end_ms" }]`, or `[]` when there is nothing to align.                              |
-| `language`       | string  | Optional. See [Language](#language).                                                                                                                    |
-| `language_code`  | string  | Optional. See [Language](#language).                                                                                                                    |
-| `audio_start_ms` | integer | Where the turn starts.                                                                                                                                  |
-| `audio_end_ms`   | integer | Where the turn ends.                                                                                                                                    |
-| `reason`         | string  | Why the turn ended: `eot`, `finalize`, `silence_timeout`, `max_turn_duration` or `audio_done`. See [Why a turn ended](#why-a-turn-ended).               |
-| `degraded`       | boolean | `true` when the final pass failed. See [Degraded commits](#degraded-commits).                                                                           |
-| `user_turn`      | boolean | `true` for the user's turn; `false` for a non-user turn. Always `true` in `vad` and `manual` mode. If it is ever missing, treat it as `true`.           |
-| `turn_kind`      | string  | `"user"` (exactly when `user_turn` is true), `"backchannel"` (a non-user turn holding an acknowledgement) or `"other"` (noise, another voice, unclear). |
+| Field            | Type    | Description                                                                                                                                                                                                       |
+| ---------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `turn_index`     | integer | The turn.                                                                                                                                                                                                         |
+| `text`           | string  | The final transcript of the turn. Can be empty.                                                                                                                                                                   |
+| `words`          | array   | Present when `ignore_timestamps` is `false` and the commit is not degraded: `[{ "text", "start_ms", "end_ms" }]`, or `[]` when there is nothing to align.                                                         |
+| `speaker_turns`  | array   | Present when `results.speaker_turns` is `true`, `diarize` is not `false`, and the commit is not degraded: `[{ "speaker", "text", "start"?, "end"?, "confidence"?, "new" }]`. See [Speaker turns](#speaker-turns). |
+| `language`       | string  | Optional. See [Language](#language).                                                                                                                                                                              |
+| `language_code`  | string  | Optional. See [Language](#language).                                                                                                                                                                              |
+| `audio_start_ms` | integer | Where the turn starts.                                                                                                                                                                                            |
+| `audio_end_ms`   | integer | Where the turn ends.                                                                                                                                                                                              |
+| `reason`         | string  | Why the turn ended: `eot`, `finalize`, `silence_timeout`, `max_turn_duration` or `audio_done`. See [Why a turn ended](#why-a-turn-ended).                                                                         |
+| `degraded`       | boolean | `true` when the final pass failed. See [Degraded commits](#degraded-commits).                                                                                                                                     |
+| `user_turn`      | boolean | `true` for the user's turn; `false` for a non-user turn. Always `true` in `vad` and `manual` mode. If it is ever missing, treat it as `true`.                                                                     |
+| `turn_kind`      | string  | `"user"` (exactly when `user_turn` is true), `"backchannel"` (a non-user turn holding an acknowledgement) or `"other"` (noise, another voice, unclear).                                                           |
 
 The final transcript of the turn. Decide whether to answer a turn by `user_turn`, never by `reason`: a turn the server ends itself (for example on `server_restarting`) has `reason: "finalize"` and may have `user_turn: false`. Treat a `turn_kind` you do not recognize like `"other"` when `user_turn` is false. A non-user turn is usually noise or another voice, often with empty `text`.
 
@@ -379,13 +383,13 @@ With `results.eot_events: true`, for display only. In `vad` mode it is 0.7 × th
 
 ### `configured`
 
-| Field     | Type    | Description                                                |
-| --------- | ------- | ---------------------------------------------------------- |
-| `ok`      | boolean | `false` means nothing changed.                             |
-| `config`  | map     | The configuration in effect after the `configure`.         |
-| `message` | string  | Present when `ok` is `false`: why, in English, for humans. |
+| Field     | Type    | Description                                                       |
+| --------- | ------- | ----------------------------------------------------------------- |
+| `ok`      | boolean | `false` means nothing changed.                                    |
+| `config`  | map     | The full effective configuration in effect after the `configure`. |
+| `message` | string  | Present when `ok` is `false`: why, in English, for humans.        |
 
-The reply to `configure`. `ok: false` comes for an invalid value, such as a `silence_timeout_ms` outside the mode's range, or a value over a limit, and for an unknown field, a changed `audio` or `context.history`.
+The reply to `configure`. `ok: false` comes for an invalid value, such as a `silence_timeout_ms` outside the mode's range, an invalid `language_hints` entry on `transcribe-stream-2`, a value over a limit, an unknown or unsupported field, a changed `audio`, `protocol_version` or `client_reference_id`, or `context.history`.
 
 ### `progress`
 
@@ -413,28 +417,29 @@ Sent after `audio_done`, just before the server closes the connection with 1000.
 
 - Every turn has exactly one `speech_start` and one `committed`, and nothing about that turn follows its `committed`.
 - `user_turn_taken` comes at most once per turn, between `speech_start` and `committed`, and before any `eager_end_of_turn`. For a turn opened in `auto` mode, `user_turn` is true exactly when `user_turn_taken` was sent.
-- A turn has at most one `eager_end_of_turn` that no `turn_resumed` follows. If it has one, `committed.text` and `committed.language_code` equal its own.
+- A turn has at most one `eager_end_of_turn` that no `turn_resumed` follows. If it has one, `committed.text` and `committed.language_code` equal its own, and `committed.speaker_turns` (when enabled) equals its own with only `start` and `end` added.
 - `user_turn` is true exactly when `turn_kind` is `"user"`.
 - `user_backchannel` comes only in `auto` mode, while your agent is speaking, and before its turn's `committed`.
 - Every `draft` has `settled_text`, possibly empty, and the draft's `text` starts with it.
 - `language` and `language_code` are both present or both absent.
 - `committed.words` is present exactly when `ignore_timestamps` was `false` when the turn opened and the commit is not degraded.
+- `speaker_turns` is present on a `draft`, `eager_end_of_turn` or `committed` exactly when `results.speaker_turns` was `true` and `diarize` was not `false` when the turn opened and the commit is not degraded, with one entry per speaker tag in `text`, in order.
 - With `tag_audio_events` `false` when the turn opened, no text of the turn contains an opening tag bracket (`[`, U+FF3B or U+3010).
 
 ## Why a turn ended
 
 `committed.reason` depends on the mode:
 
-| Mode     | `eot`                                                                                                                                                                                        | `silence_timeout`                                                      |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `auto`   | Turn detection ended the turn: the speaker finished, or stopped mid-sentence and did not go on (about 2 seconds later). Non-user turns, such as a sound that went quiet, end with `eot` too. | The safety net ended a user turn (`silence_timeout_ms`, default 5000). |
-| `vad`    | `silence_timeout_ms` of silence (default 700).                                                                                                                                               | Never.                                                                 |
-| `manual` | Never.                                                                                                                                                                                       | `silence_timeout_ms` of silence (never at the default 60000).          |
+| Mode     | `eot`                                                                                                                                                                                        | `silence_timeout`                                                                  |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `auto`   | Turn detection ended the turn: the speaker finished, or stopped mid-sentence and did not go on (about 2 seconds later). Non-user turns, such as a sound that went quiet, end with `eot` too. | The safety net ended a user turn (`silence_timeout_ms`, default 5000).             |
+| `vad`    | `silence_timeout_ms` of silence (default 700).                                                                                                                                               | Never.                                                                             |
+| `manual` | Never.                                                                                                                                                                                       | `silence_timeout_ms` of silence after voice activity (never at the default 60000). |
 
 In every mode:
 
 - `finalize`: you sent `finalize`, or the server ended the session (`server_restarting`, `max_duration_exceeded`).
-- `max_turn_duration`: the turn reached 60 seconds, or 20 seconds for an `auto` turn without `user_turn_taken`.
+- `max_turn_duration`: the turn reached the 60-second limit (or was cut at a brief pause or quiet boundary past 50 seconds of turn length to avoid splitting a word), or 20 seconds for an `auto` turn without `user_turn_taken`.
 - `audio_done`: you sent `audio_done`.
 
 **Treat a `reason` you do not recognize like `eot`.** To decide whether to answer a turn, use `user_turn`, not `reason`.
@@ -444,6 +449,24 @@ In every mode:
 `text` can contain speaker tags `<|speaker:N|>` (N = 0, 1, ...). Numbers are stable within a session and start over in a new one. Strip the tags if you only need the words, or send `results.diarize: false` to get text without them. With `diarize: false`, whitespace in the text, line breaks included, is collapsed to single spaces and trimmed; sound tags stay unless `tag_audio_events` is `false` (see [Sound tags](#sound-tags)).
 
 Whitespace right after a speaker tag is not significant and can vary, for example `<|speaker:0|>Can you` or `<|speaker:0|> Can you`. To get each speaker's text, split the text on the tags, then trim each segment. If you only need the words, remove the tags, then trim the text and collapse runs of whitespace into one space.
+
+### Speaker turns
+
+With `results.speaker_turns: true` (and `diarize` not `false`), `draft`, `eager_end_of_turn` and `committed` include a `speaker_turns` array with one entry per `<|speaker:N|>` tag in that message's `text`, in order (`[]` when the text has no speaker tags). Which keys each entry carries depends on the message:
+
+- **`draft`**: `{ "speaker", "confidence"?, "new" }` (no `text` or timings; the _k_-th entry matches the _k_-th speaker tag in `draft.text`).
+- **`eager_end_of_turn`**: `{ "speaker", "text", "confidence"?, "new" }` (never `start` or `end`).
+- **`committed`**: `{ "speaker", "text", "start"?, "end"?, "confidence"?, "new" }`.
+
+`speaker` is `"speaker:N"`. `text` is that speaker's segment (trimmed, with tags removed and whitespace collapsed). `start` and `end` are seconds (three decimals) matching the aligned `words` for that segment; both are present only on a `committed` with `ignore_timestamps: false` when words fall in that segment, and absent otherwise. `confidence` is a number in `[0, 1]` (three decimals) indicating the server's confidence in that speaker number, omitted when unscored. `new` is `true` the first time that speaker number appears in any text of the session.
+
+`speaker_turns` is omitted when `diarize` is `false` or on a degraded `committed`. Like `diarize`, `results.speaker_turns` is snapshotted when each turn opens and echoed in `session_started.config.results` and `configured.config.results`.
+
+### Primary speaker
+
+On `transcribe-stream-2`, with `results.primary_speaker: true`, acoustic primary-speaker filtering runs on finalized turns (`eager_end_of_turn` and `committed`) where multiple speakers are detected, keeping the primary speaker and filtering out quieter background speakers. Single-speaker turns are unaffected and add no latency. Live `draft` messages are not filtered.
+
+`results.primary_speaker` defaults to `false` on `transcribe-stream-2` (`null` is the same as leaving it out), can be toggled in `configure` for subsequent turns, and is echoed in `session_started.config.results` and `configured.config.results`. `transcribe-stream-1` refuses `results.primary_speaker` (any value, including `false` and `null`) with `invalid_config` in `config` (close 4400) or `configured` with `ok: false` in `configure`, and omits the key from config echoes.
 
 ## Sound tags
 
@@ -460,15 +483,29 @@ Speaker tags still depend on `diarize` alone. A turn that holds only tags still 
 
 ## Language
 
-`draft`, `eager_end_of_turn` and `committed` carry the language of their own `text`. Use `language_code` (ISO 639-1) in your code; `language` is its English name, for display, with the same names as [`POST /v1/asr`](/api-reference/endpoint/openapi-v1/speech-to-text). The language is detected from that message's text alone, ignoring speaker tags, sound tags in `[` and `]`, and interjections such as "okay", "hmm" or "uh". With `tag_audio_events: false`, the label can also reflect text that is not shown: the rest of a draft after an unclosed opening bracket, the inside of a tag that holds another tag, or a tag in full-width or lenticular brackets. It is one of:
+`draft`, `eager_end_of_turn` and `committed` carry the language of their own `text`. Use `language_code` (ISO 639-1) in your code; `language` is its English name, for display, with the same names as [`POST /v1/asr`](/api-reference/endpoint/openapi-v1/speech-to-text). The language is detected from that message's text alone, ignoring speaker tags, sound tags in `[` and `]`, and interjections such as "okay", "hmm" or "uh". With `tag_audio_events: false`, the label can also reflect text that is not shown: the rest of a draft after an unclosed opening bracket, the inside of a tag that holds another tag, or a tag in full-width or lenticular brackets. It is one of 29 detected codes:
 
 `ar`, `zh`, `cs`, `da`, `nl`, `en`, `fi`, `fr`, `de`, `el`, `hi`, `hu`, `id`, `it`, `ja`, `ko`, `mk`, `ms`, `fa`, `pl`, `pt`, `ro`, `ru`, `es`, `sv`, `tl`, `th`, `tr`, `vi`.
 
 Both fields are omitted when the text is empty, too short to tell or ambiguous. Replies such as "Okay" or "Yes." usually get no label, and other text of only a few words often does not get one either; keep the last label you saw. Mixed-language text gets one label, the dominant language. Drafts are labeled one by one and may change; `committed` is final.
 
+### Language hints
+
+On `transcribe-stream-2`, you can guide recognition with `language_hints` in `config` or `configure` (on `transcribe-stream-1`, a well-typed list of strings is accepted and ignored; a non-array is still refused).
+
+- Send an array containing at most one language (or multiple aliases of the same language, such as `["zh", "zh-CN"]` or `["zh-HK", "yue"]`). Pass one of the 52 codes below, a BCP-47 locale built on one (for example `ja-JP`, `en-US`, `es-MX`, `fil-PH`), or the English language name.
+- In `config`, send `[]` or `null`, or leave the field out, for automatic language detection. In `configure`, send `language_hints: []` to clear an active hint for subsequent turns; sending `null` or leaving the field out keeps the current hint.
+- Blank entries, unsupported codes, or multiple distinct codes (such as `["zh", "en"]` or `["bs", "hr"]`) are refused with `invalid_config` (close 4400) in `config`, or `configured` with `ok: false` in `configure`.
+- When a hint is active, `session_started.config` and `configured.config` echo `language_hints: ["<code>"]` using the canonical code below; when automatic detection is active, `language_hints` is omitted. Changes in `configure` apply to turns that open after `configured`.
+- A hint guides recognition only; it does not set `language` or `language_code` on server messages, which are still detected from the message text alone (and limited to the 29 detected codes above).
+
+The 52 supported hint codes on `transcribe-stream-2` are:
+
+`ar`, `as`, `az`, `bn`, `bs`, `cs`, `da`, `de`, `el`, `en`, `es`, `fa`, `fr`, `gu`, `he`, `hi`, `hr`, `hy`, `id`, `it`, `ja`, `jv`, `kk`, `kn`, `ko`, `lv`, `ml`, `mr`, `ms`, `ne`, `nl`, `or`, `pa`, `pl`, `ps`, `pt`, `ro`, `ru`, `sk`, `sr`, `sw`, `ta`, `te`, `th`, `tl`, `tr`, `uk`, `ur`, `uz`, `vi`, `yue`, `zh`.
+
 ## Degraded commits
 
-If the final pass for a turn fails, you receive `error` with `engine_error` and `recoverable: true`, and then a `committed` with `degraded: true`. Its `text` and language are those of the turn's last draft (empty and without a language when the turn had no draft, as with `results.drafts: false`), and it has no `words`. With `tag_audio_events: false`, an unclosed opening bracket in that draft is handled as in any `committed`: only the bracket is removed, so the text after it, and its language, can appear even if that draft showed none. The session continues.
+If the final pass for a turn fails, you receive `error` with `engine_error` and `recoverable: true`, and then a `committed` with `degraded: true`. Its `text` and language are those of the turn's last draft (empty and without a language when the turn had no draft, as with `results.drafts: false`), and it has no `words` or `speaker_turns`. With `tag_audio_events: false`, an unclosed opening bracket in that draft is handled as in any `committed`: only the bracket is removed, so the text after it, and its language, can appear even if that draft showed none. The session continues.
 
 ## Errors and close codes
 
@@ -495,17 +532,18 @@ In addition to the engine close codes above, the edge gateway can close an activ
 
 ## Limits
 
-| Limit                | Value                                                                                      |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| Audio                | `pcm_s16le`, mono, at 8000, 12000, 16000, 22050, 24000, 32000, 44100 or 48000 Hz           |
-| Session length       | 3,600 seconds (`limits.max_session_ms`)                                                    |
-| Turn length          | 60 seconds (`limits.max_turn_ms`); 20 seconds for an `auto` turn without `user_turn_taken` |
-| `silence_timeout_ms` | `auto`: 3000–60000; `vad` and `manual`: 300–60000                                          |
-| Message size         | 1 MiB (`limits.max_frame_bytes`)                                                           |
-| First `config`       | Within 10 seconds of connecting; otherwise `idle_timeout` and close 4408                   |
-| Idle                 | 30 seconds without any client message                                                      |
-| Drafts               | At most every 250 ms                                                                       |
-| Context              | 32 items × 2,000 characters per message; 100 terms × 32 characters                         |
+| Limit                | Value                                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Audio                | `pcm_s16le`, mono, at 8000, 12000, 16000, 22050, 24000, 32000, 44100 or 48000 Hz                                                      |
+| Session length       | 3,600 seconds (`limits.max_session_ms`)                                                                                               |
+| Turn length          | Up to 60 seconds (`limits.max_turn_ms`, with word-safe cuts past 50 seconds); 20 seconds for an `auto` turn without `user_turn_taken` |
+| `silence_timeout_ms` | `auto`: 3000–60000; `vad` and `manual`: 300–60000                                                                                     |
+| Message size         | 1 MiB (`limits.max_frame_bytes`)                                                                                                      |
+| First `config`       | Within 10 seconds of connecting; otherwise `idle_timeout` and close 4408                                                              |
+| Idle                 | 30 seconds without any client message                                                                                                 |
+| Drafts               | At most every 250 ms                                                                                                                  |
+| `language_hints`     | At most 1 language from the 52 supported codes (`transcribe-stream-2`)                                                                |
+| Context              | 32 items × 2,000 characters per message; 100 terms × 32 characters                                                                    |
 
 ## Example
 
