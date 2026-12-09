@@ -1,0 +1,115 @@
+---
+title: "Enterprise SSO (SAML 2.0 & OIDC)"
+sidebarTitle: "Enterprise SSO"
+description: "Set up SAML 2.0 or OIDC single sign-on, domain verification, JIT provisioning, and SSO enforcement for your Fish Audio team"
+icon: "building-shield"
+---
+
+Sign in to Fish Audio through your identity provider (IdP) with **SAML 2.0** or **OpenID Connect (OIDC)** — including Okta, Microsoft Entra ID, Google Workspace, or any standard SAML 2.0 / OIDC provider.
+
+Configure SSO on your team's **Security** tab ([fish.audio/app/team/sso](https://fish.audio/app/team/sso)): **Account → Team → Security**, or in Creative mode **Account → Team Dashboard → Manage Team → Enterprise SSO**.
+
+## Prerequisites
+
+- **Enterprise contract** with SSO enabled ([contact sales](https://fish.audio/contact-sales) if not yet enabled).
+- **Owner** or **Admin** role on your Fish Audio team.
+- **DNS access** to publish a `TXT` verification record.
+- **IdP admin access** to configure an application and assign users.
+
+## Set up Enterprise SSO
+
+<Steps>
+  <Step title="Open Security settings">
+    Switch to your Enterprise team and open your team's **Security** tab ([fish.audio/app/team/sso](https://fish.audio/app/team/sso)): **Account → Team → Security**, or in Creative mode **Account → Team Dashboard → Manage Team → Enterprise SSO**.
+
+    To open the setup portals, you may be asked to verify your identity with a code sent to your email.
+  </Step>
+
+  <Step title="Verify your domains">
+    Under **Verify your domains**, click **Manage domains**, then:
+
+    1. Add your corporate email domains (for example, `acme.com`). Domains match exact hostnames — `acme.com` does not cover `eu.acme.com`.
+    2. Publish the generated `TXT` record with your DNS provider.
+    3. Return to Fish Audio (the page re-syncs automatically, or use the **Refresh SSO status** icon next to the title) until each domain shows **Verified**.
+
+    <Note>
+      Only one Fish Audio team can verify a domain (first verified wins). Domains already verified by another team show a **Conflict** badge until released.
+    </Note>
+  </Step>
+
+  <Step title="Connect your identity provider">
+    Click **Configure identity provider**, then:
+
+    1. Choose your IdP (or a custom SAML 2.0 / OIDC connection).
+    2. Copy the Fish Audio ACS URL / redirect URI and Entity ID into your IdP app.
+    3. Provide your IdP metadata URL or XML / certificate (SAML), or enter your client credentials (OIDC), assign test users whose email is on a verified domain, and complete the portal's SSO connection test.
+    4. Return to Fish Audio (or click **Refresh SSO status**) until the status shows **Active**.
+  </Step>
+
+  <Step title="Choose a provisioning mode">
+    Under **Access policy → User provisioning**, choose how verified-domain users join your team on SSO sign-in:
+
+    - **Just-in-time** (default): Adds verified-domain users as **Member** with Basic access on their first SSO sign-in. Pending email invitations are applied automatically (including role, and a Creative seat if one is free). Disabled members are never auto-reactivated; removed members rejoin on their next SSO sign-in. To keep someone out, disable them instead of removing them, or unassign them in your IdP.
+    - **Invite only**: Users can sign in with SSO, but join your team only if they already hold an active membership or accept an invitation.
+  </Step>
+
+  <Step title="Test SSO sign-in">
+    1. In a private browser window, open [fish.audio/auth/sso](https://fish.audio/auth/sso).
+    2. Enter your verified work email and complete sign-in through your IdP.
+    3. Confirm you land in your Enterprise team.
+
+    If your own email is on a verified domain, keep this SSO session open for the next step.
+  </Step>
+
+  <Step title="Enable Require SSO (optional)">
+    From an active SSO session (required if your email uses a verified domain, to prevent lockout), toggle **Require SSO** on under **Access policy** and confirm.
+
+    <Warning>
+      Turning on **Require SSO** immediately signs out every active team member whose email is on a verified domain and revokes their OAuth grants for this team, including the Fish Audio CLI and MCP clients. If your own email is on a verified domain, only your current session stays signed in. Verifying another domain while **Require SSO** is on does the same for members on that domain.
+    </Warning>
+  </Step>
+</Steps>
+
+## How users sign in
+
+Only IdP users whose email belongs to one of your team's verified domains can complete SSO sign-in.
+
+- **SP-initiated**: Enter your work email and click **Continue** on [fish.audio/auth](https://fish.audio/auth) (or after clicking **Log in with Email** in the in-app sign-in dialog) to be routed to your IdP automatically — or click **SSO** on `/auth` or open [fish.audio/auth/sso](https://fish.audio/auth/sso). Clicking **Cancel** during the redirect falls back to password sign-in when **Require SSO** is off; on enforced domains, password logins redirect to `/auth/sso` with the email pre-filled, and Google, GitHub, and Apple sign-ins show *"Your organization requires signing in with SSO."*
+- **IdP-initiated**: Launch Fish Audio from your IdP dashboard (sign-in routes through `fish.audio/auth/sso`).
+
+## Require SSO behavior
+
+| Access path | Behavior |
+| --- | --- |
+| Password login, email code sign-in/sign-up, password reset, and changing email to or from a verified domain | Blocked for verified-domain emails |
+| Google, GitHub, and Apple OAuth (web and mobile) | Blocked for verified-domain emails |
+| External guests (non-verified domains) | Unaffected |
+| Team API keys (`sk-fish-`) | Unaffected |
+| Team OAuth, CLI, and MCP grants | Revoked for verified-domain members when enabled; re-authorize after SSO sign-in |
+
+## Recovery, lifecycle, and audit logs
+
+- **Break-glass disable**: If your IdP is unavailable while **Require SSO** is on, any team Owner or Admin who can still sign in (with an active session, or with an email outside your verified domains) can turn off **Require SSO** at [fish.audio/app/team/sso](https://fish.audio/app/team/sso). Turning it off never requires SSO or email verification. Keep at least one Owner or Admin on a non-verified domain as a fallback.
+- **Contract end**: If your contract ends or no longer includes Enterprise SSO, **Require SSO** stops applying right away (so standard sign-in methods re-open), and SSO sign-in stops within about an hour. A billing pause does not affect SSO. If SSO is restored, your previous settings apply again; if not restored within 14 days, Fish Audio deletes your IdP connection while keeping your verified domains and access policy so you only need to reconnect your IdP.
+- **Audit trail**: Your team's [Audit Logs](https://fish.audio/app/team/audit-logs) record SSO setting changes (`team.sso.update`), setup portal links (`team.sso.portal_link`), JIT member joins (`team.member.join` with `metadata.via` set to `sso_jit`), and JIT joins blocked by your member limit (`team.sso.jit_blocked`). You can also query them via the [Audit Logs API](/api-reference/endpoint/audit-logs/list-audit-events).
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Cannot enable Require SSO">
+    - **Prerequisites not met**: The switch stays disabled with *"Verify at least one domain and activate an identity provider connection before requiring SSO."* Verify a domain, activate your IdP connection, and click **Refresh SSO status**.
+    - **Self-lockout prevented**: If you see *"Sign in with SSO first before requiring SSO for your own verified domain."*, sign out, sign back in at [fish.audio/auth/sso](https://fish.audio/auth/sso), and enable **Require SSO** from that SSO session.
+  </Accordion>
+
+  <Accordion title="A domain shows a Conflict badge">
+    Another Fish Audio team has already verified that domain. Contact your organization's other Fish Audio admin or [Fish Audio Support](mailto:support@fish.audio) to resolve ownership.
+  </Accordion>
+
+  <Accordion title="A user signed in with SSO but did not join the team">
+    Fish Audio signs the user in and shows an inline notice with a **Continue** button without switching them into the team:
+
+    - *"You are signed in, but this organization requires an invitation before you can join."* — **User provisioning** is set to **Invite only**. Send the user a team invitation or switch to **Just-in-time**.
+    - *"You are signed in, but your organization has reached its seat limit. Ask an admin to free or add a seat."* — Your team's member limit (including pending invitations) is full. Remove or disable inactive members, revoke pending invitations, or [contact sales](https://fish.audio/contact-sales) to raise the limit.
+    - *"You are signed in, but your membership in this organization is disabled. Contact a team admin."* — Click **Activate** in the member's actions menu to re-enable them.
+  </Accordion>
+</AccordionGroup>
