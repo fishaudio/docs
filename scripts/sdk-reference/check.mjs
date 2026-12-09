@@ -131,7 +131,10 @@ function navigation() {
   return names;
 }
 
-if (fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === resolve(process.argv[1])
+) {
   const all = process.argv.length <= 2;
   const files = all
     ? pages(join(root, folder))
