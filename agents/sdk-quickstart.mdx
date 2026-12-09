@@ -1,0 +1,186 @@
+---
+title: "Voice Agents Quickstart with the SDKs"
+sidebarTitle: "Quickstart with the SDKs"
+description: "Create, publish, and run a voice agent from your server with the Python or JavaScript SDK, then read its conversations"
+icon: "code"
+---
+
+Create an agent, put it live, start a conversation, and read what was said, from your own server with the Python or JavaScript SDK. The SDKs call the same [Agents API](/api-reference/endpoint/agent/create-agent) as the [API quickstart](/agents/quickstart), with typed requests and responses, and they retry failed reads for you.
+
+**Prerequisites**
+
+- A Fish Audio account and an API key from the [API keys](https://fish.audio/app/agents/api-keys?new=1) page. Keep the key on your server and out of browsers and apps.
+- Python 3.9 or later, or Node.js 20 or later.
+
+<Steps>
+  <Step title="Install the SDK and set your key">
+    <CodeGroup>
+
+    ```bash Python
+    pip install fish-audio-sdk
+    ```
+
+    ```bash JavaScript
+    npm install fish-audio
+    ```
+
+    </CodeGroup>
+
+    Both SDKs read the key from `FISH_API_KEY`:
+
+    ```bash
+    export FISH_API_KEY="your_api_key"
+    ```
+  </Step>
+  <Step title="Create an agent">
+    The `config` has the same fields as the API. See [Configuration](/agents/build/configuration) for the voice, the speaking language, and the other settings.
+
+    <CodeGroup>
+
+    ```python Python
+    from fishaudio import FishAudio
+
+    client = FishAudio()
+
+    agent = client.agents.create(
+        name="Support agent",
+        config={
+            "prompt": {
+                "system_prompt": "You are a friendly support agent for Acme. "
+                "Keep answers short and conversational.",
+                "first_message_mode": "fixed",
+                "first_message": "Hi, this is Acme. How can I help?",
+            },
+            "voice": {"voice_id": "802e3bc2b27e49c2995d23ef70e6ac89"},
+        },
+    )
+    print(agent.agent_id)
+    ```
+
+    ```javascript JavaScript
+    import { FishAudioClient } from "fish-audio";
+
+    const { agents } = new FishAudioClient();
+
+    const agent = await agents.create({
+      name: "Support agent",
+      config: {
+        prompt: {
+          system_prompt:
+            "You are a friendly support agent for Acme. " +
+            "Keep answers short and conversational.",
+          first_message_mode: "fixed",
+          first_message: "Hi, this is Acme. How can I help?",
+        },
+        voice: { voice_id: "802e3bc2b27e49c2995d23ef70e6ac89" },
+      },
+    });
+    console.log(agent.agent_id);
+    ```
+
+    </CodeGroup>
+
+    Later changes go to a draft with `agents.config.update`, and reach conversations when you publish again.
+  </Step>
+  <Step title="Publish it">
+    Only a published agent takes conversations. Each publish makes an immutable version.
+
+    <CodeGroup>
+
+    ```python Python
+    version = client.agents.publish(agent.agent_id)
+    print(version.version_number)
+    ```
+
+    ```javascript JavaScript
+    const version = await agents.publish(agent.agent_id);
+    console.log(version.version_number);
+    ```
+
+    </CodeGroup>
+  </Step>
+  <Step title="Start a conversation">
+    A conversation is a session. Create one for each conversation on your server, and pass it to the browser as it is: the [web SDK](/agents/deploy/web-sdk) and the [widget](/agents/deploy/widget) join with it.
+
+    <CodeGroup>
+
+    ```python Python
+    session = client.agents.sessions.create(agent_id=agent.agent_id)
+    print(session.session_id)
+    browser_session = session.to_dict()  # return this from your route
+    ```
+
+    ```javascript JavaScript
+    const session = await agents.sessions.create({ agent_id: agent.agent_id });
+    console.log(session.session_id);
+    // return session from your route as JSON
+    ```
+
+    </CodeGroup>
+
+    Conversations are billed to you, so check who is asking before you create a session. Pass your own user id as `end_user_id` to find that user's conversations later. For a complete page with a server route and the widget, see the **Your own page** tab of the [quickstart](/agents/quickstart#build-it-step-by-step). A session nobody joins can be ended with `sessions.end`.
+  </Step>
+  <Step title="Read the conversation">
+    After the call, read each session of the agent with its transcript. A loop over a list goes through every page.
+
+    <CodeGroup>
+
+    ```python Python
+    for row in client.agents.sessions.list(agent_id=agent.agent_id):
+        detail = client.agents.sessions.get(row.session_id)
+        print(detail.session_id, detail.status, detail.duration_seconds)
+        for item in detail.items or []:
+            if item.type == "message":
+                print(f"  {item.role}: {item.content}")
+    ```
+
+    ```javascript JavaScript
+    const sessions = agents.sessions.list({ agent_id: agent.agent_id });
+    for await (const { session_id } of sessions) {
+      const detail = await agents.sessions.get(session_id);
+      console.log(session_id, detail.status, detail.duration_seconds);
+      for (const item of detail.items ?? []) {
+        if (item.type === "message") {
+          console.log(`  ${item.role}: ${item.content}`);
+        }
+      }
+    }
+    ```
+
+    </CodeGroup>
+
+    A session that has ended also has a summary in `analysis` once the [post-call analysis](/agents/monitor/post-call-analysis) has run, and a recording through `sessions.get_recording` in Python or `sessions.getRecording` in JavaScript. To be told when a call ends instead of asking, use [webhooks](/agents/monitor/webhooks).
+  </Step>
+  <Step title="Clean up">
+    Delete the agent when you no longer need it. Its conversations stay.
+
+    <CodeGroup>
+
+    ```python Python
+    client.agents.delete(agent.agent_id)
+    ```
+
+    ```javascript JavaScript
+    await agents.delete(agent.agent_id);
+    ```
+
+    </CodeGroup>
+  </Step>
+</Steps>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Python SDK" icon="python" href="/api-reference/sdk/python/overview#agents">
+    Tests, versions and rollback, knowledge sources, tools, recordings, and phone calls.
+  </Card>
+  <Card title="JavaScript SDK" icon="js" href="/api-reference/sdk/javascript/api-reference#agents">
+    The same in JavaScript and TypeScript.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/agents/monitor/webhooks">
+    Get the transcript and analysis of every call on your server.
+  </Card>
+  <Card title="Web SDK" icon="browser" href="/agents/deploy/web-sdk">
+    Join a session from the browser.
+  </Card>
+</CardGroup>

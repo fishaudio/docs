@@ -187,6 +187,70 @@ Response bodies are captured up to 64 KB; larger bodies are cut off and flagged 
 
 The same test is available over the API: [Test Tool](/api-reference/endpoint/agent/test-tool) takes the arguments as an optional JSON body and sends the same real request.
 
+## Verify requests
+
+A webhook tool can sign its requests so your endpoint can check that they come from Fish Audio. Signing is off until you turn it on with `POST /v1/agent/tools/{tool_id}/signing-secret/rotate`, which returns the secret once. Signed requests carry the `X-Fish-Webhook-Signature` header of [post-call webhooks](/agents/monitor/webhooks#verify-the-signature).
+
+With the [Python](/api-reference/sdk/python/overview#webhooks) or [JavaScript](/api-reference/sdk/javascript/api-reference#webhooks) SDK, `rotate_signing_secret()` or `rotateSigningSecret()` turns signing on, and `verify()` checks a request and returns its body: the parsed JSON, or the text when the content type is not JSON. A wrong signature, or one more than 5 minutes old, raises `WebhookSignatureError`. The signature covers the body only, so do not rely on a value in the tool's URL.
+
+<CodeGroup>
+
+```python Python
+import os
+
+from flask import Flask, request
+from fishaudio.webhooks import WebhookSignatureError, verify
+
+# Once, on your side: signing on, and the secret to store.
+# FishAudio().agents.tools.rotate_signing_secret(tool_id).secret
+
+app = Flask(__name__)
+
+
+@app.post("/tools/lookup-order")
+def lookup_order():
+    try:
+        arguments = verify(
+            request.get_data(),
+            request.headers,
+            secret=os.environ["FISH_TOOL_SECRET"],
+        )
+    except WebhookSignatureError:
+        return "", 401
+    order_number = arguments.get("order_number") if isinstance(arguments, dict) else None
+    if not isinstance(order_number, str):
+        return {"error": "order_number is missing"}, 400
+    return {"order_number": order_number, "status": "shipped"}
+```
+
+```javascript JavaScript
+// A route handler: Next.js, Cloudflare Workers, Bun, Deno
+import { verify, WebhookSignatureError } from "fish-audio/webhooks";
+
+// Once, on your side: signing on, and the secret to store.
+// (await new FishAudioClient().agents.tools.rotateSigningSecret(toolId)).secret
+
+export async function POST(request) {
+  let args;
+  try {
+    args = await verify(await request.arrayBuffer(), request.headers, {
+      secret: process.env.FISH_TOOL_SECRET,
+    });
+  } catch (error) {
+    if (error instanceof WebhookSignatureError) {
+      return new Response(null, { status: 401 });
+    }
+    throw error;
+  }
+  if (typeof args?.order_number !== "string") {
+    return Response.json({ error: "order_number is missing" }, { status: 400 });
+  }
+  return Response.json({ order_number: args.order_number, status: "shipped" });
+}
+```
+
+</CodeGroup>
+
 ## Create tools via the API
 
 `POST /v1/agent/tools` creates a tool in your workspace. Tools created this way are not attached to any agent. [Attach them](/agents/build/tools#attach-a-tool-to-an-agent) afterwards.
