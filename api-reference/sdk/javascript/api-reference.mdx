@@ -392,9 +392,14 @@ const { agents } = new FishAudioClient();
 
 const { agent_id } = await agents.create({
   name: "Hello agent",
-  config: { prompt: { system_prompt: "You are a friendly assistant. Be brief." } },
+  config: {
+    prompt: {
+      system_prompt: "You are a friendly assistant. Be brief.",
+    },
+  },
 });
-await agents.publish(agent_id); // only a published agent takes conversations
+// Only a published agent takes conversations.
+await agents.publish(agent_id);
 
 const session = await agents.sessions.create({ agent_id });
 console.log(session); // give this to the browser SDK to join
@@ -418,17 +423,24 @@ const { agents } = new FishAudioClient();
 
 // What it knows, and what it can do.
 const source = await agents.knowledge.sources.create({
-  source: new File(["We are open Monday to Friday, 9:00 to 17:00."], "hours.md"),
+  source: new File(
+    ["We are open Monday to Friday, 9:00 to 17:00."],
+    "hours.md"
+  ),
 });
 const tool = await agents.tools.create({
   name: "lookup_order",
-  description: "Look up the delivery status of an order by its number.",
+  description:
+    "Look up the delivery status of an order by its number.",
   method: "POST",
   url: "https://example.com/orders/lookup", // your server
   parameters: {
     type: "object",
     properties: {
-      order_number: { type: "string", description: "The order number" },
+      order_number: {
+        type: "string",
+        description: "The order number",
+      },
     },
     required: ["order_number"],
   },
@@ -438,7 +450,8 @@ const { agent_id } = await agents.create({
   name: "Order support",
   config: {
     prompt: {
-      system_prompt: "You are the support agent of Acme. Keep answers short.",
+      system_prompt:
+        "You are the support agent of Acme. Keep answers short.",
       first_message_mode: "fixed",
       first_message: "Hi, this is Acme. How can I help?",
     },
@@ -453,29 +466,43 @@ const { agent_id } = await agents.create({
 // A test is a conversation and what the next reply must do.
 const test = await agents.tests.create({
   name: "Knows the opening hours",
-  conversation: [{ role: "user", text: "Are you open on Sunday?" }],
+  conversation: [
+    { role: "user", text: "Are you open on Sunday?" },
+  ],
   expectation: "Says that the shop is closed on Sunday.",
   agent_ids: [agent_id],
 });
 
 async function testAndPublish(version_title: string) {
-  const { batch_id } = await agents.tests.batches.create(agent_id, { all: true });
-  // Returns when every run has finished. A failed test does not throw:
-  // check the counts.
-  const batch = await agents.tests.batches.wait(agent_id, batch_id);
+  const { batch_id } = await agents.tests.batches.create(
+    agent_id,
+    { all: true }
+  );
+  // Returns when every run has finished. A failed test
+  // does not throw: check the counts.
+  const batch = await agents.tests.batches.wait(
+    agent_id,
+    batch_id
+  );
   if (batch.run_count === 0 || batch.passed !== batch.run_count) {
-    throw new Error(`Not published: ${batch.passed} of ${batch.run_count} passed.`);
+    const counts = `${batch.passed}/${batch.run_count} passed`;
+    throw new Error(`Not published: ${counts}.`);
   }
-  // Publish the draft that was tested. If someone saved another since,
-  // the API refuses.
+  // Publish the draft that was tested. If someone saved
+  // another since, the API refuses.
   try {
     return await agents.publish(agent_id, {
       version_title,
       expected_config_hash: batch.runs[0]?.config_hash,
     });
   } catch (error) {
-    if (error instanceof ConflictError && error.reason === "draft_changed") {
-      throw new Error("Not published: the draft changed during the tests.");
+    if (
+      error instanceof ConflictError &&
+      error.reason === "draft_changed"
+    ) {
+      throw new Error(
+        "Not published: the draft changed during the tests."
+      );
     }
     throw error;
   }
@@ -483,26 +510,41 @@ async function testAndPublish(version_title: string) {
 
 const first = await testAndPublish("First version");
 
-// Send only what changes. A list, such as tool_ids, is replaced as a whole.
+// Send only what changes. A list, such as tool_ids, is
+// replaced as a whole.
 await agents.config.update(agent_id, {
-  prompt: { system_prompt: "You are the support agent of Acme. Be warm and brief." },
+  prompt: {
+    system_prompt:
+      "You are the support agent of Acme. Be warm and brief.",
+  },
 });
 await testAndPublish("Warmer");
 
-// Go back. New conversations use the first version at once; the draft stays as it is.
+// Go back. New conversations use the first version at
+// once; the draft stays as it is.
 await agents.versions.rollback(agent_id, first.version_number);
 
 // Read what is live. `config.get` is the draft.
-for await (const { is_live, version_number } of agents.versions.list(agent_id)) {
+for await (const {
+  is_live,
+  version_number,
+} of agents.versions.list(agent_id)) {
   if (is_live) {
-    const live = await agents.versions.get(agent_id, version_number);
+    const live = await agents.versions.get(
+      agent_id,
+      version_number
+    );
     const { system_prompt } = live.config.prompt;
-    console.log(`Version ${version_number} is live:`, system_prompt);
+    console.log(
+      `Version ${version_number} is live:`,
+      system_prompt
+    );
   }
 }
 
-// Clean up, in this order: a tool cannot be deleted while an agent uses it.
-// Leave this out to keep the agent: the examples below need its id.
+// Clean up, in this order: a tool cannot be deleted while
+// an agent uses it. Leave this out to keep the agent: the
+// examples below need its id.
 console.log(`FISH_AGENT_ID=${agent_id}`);
 await agents.tests.delete(test.test_id);
 await agents.delete(agent_id);
@@ -526,11 +568,15 @@ const fishAudio = new FishAudioClient();
 export async function POST(request: Request) {
   const user = await getUser(request);
   if (!user) {
-    return Response.json({ error: "Sign in first" }, { status: 401 });
+    return Response.json(
+      { error: "Sign in first" },
+      { status: 401 }
+    );
   }
   const session = await fishAudio.agents.sessions.create({
     agent_id: process.env.FISH_AGENT_ID!,
-    end_user_id: user.id, // your own id, to find this user's conversations later
+    // Your own id, to find this user's conversations later.
+    end_user_id: user.id,
   });
   return Response.json(session);
 }
@@ -543,11 +589,15 @@ import { AgentSession } from "@fishaudio/agent-client";
 
 // Call it from a click: the browser then asks for the microphone.
 async function startCall() {
-  const response = await fetch("/api/voice-session", { method: "POST" });
+  const response = await fetch("/api/voice-session", {
+    method: "POST",
+  });
   if (!response.ok) {
     throw new Error(`No session: HTTP ${response.status}`);
   }
-  return AgentSession.start({ sessionToken: await response.json() });
+  return AgentSession.start({
+    sessionToken: await response.json(),
+  });
 }
 ```
 
@@ -562,11 +612,18 @@ const fishAudio = new FishAudioClient();
 
 // All of this user's conversations, missed ones too.
 // `status: "completed"` leaves those out.
-const sessions = fishAudio.agents.sessions.list({ end_user_id: "user-42" });
+const sessions = fishAudio.agents.sessions.list({
+  end_user_id: "user-42",
+});
 for await (const { session_id, status } of sessions) {
   const session = await fishAudio.agents.sessions.get(session_id);
   const { duration_seconds, analysis } = session;
-  console.log(session_id, status, duration_seconds, analysis?.summary);
+  console.log(
+    session_id,
+    status,
+    duration_seconds,
+    analysis?.summary
+  );
 
   for (const item of session.items ?? []) {
     if (item.type === "message") {
@@ -582,9 +639,14 @@ A recording has a `status` and a track each for the agent and the user. A track 
 import { writeFile } from "node:fs/promises";
 
 const sessionId = "sess_..."; // from the list above
-const recording = await fishAudio.agents.sessions.getRecording(sessionId);
-console.log(recording.status, recording.error_code); // "processing": ask again later
-for (const [number, { role, url }] of recording.tracks.entries()) {
+const recording =
+  await fishAudio.agents.sessions.getRecording(sessionId);
+// "processing": ask again later
+console.log(recording.status, recording.error_code);
+for (const [
+  number,
+  { role, url },
+] of recording.tracks.entries()) {
   if (url) {
     // the link expires
     const audio = await fetch(url);
@@ -614,18 +676,27 @@ try {
       phone_number_id: process.env.FISH_PHONE_NUMBER_ID!,
       to_number: "+14155550123",
     },
-    { idempotencyKey: "order-4711-reminder" }, // the same each time this job runs
+    // The same key each time this job runs.
+    { idempotencyKey: "order-4711-reminder" }
   );
-  console.log(call.session_id); // sessions.get() has the outcome in dial_status
+  // sessions.get() has the outcome in dial_status.
+  console.log(call.session_id);
 } catch (error) {
-  if (error instanceof ConflictError && error.reason === "idempotency_key_conflict") {
+  if (
+    error instanceof ConflictError &&
+    error.reason === "idempotency_key_conflict"
+  ) {
     const message =
       "The first request is still being handled. " +
       "Run the job again later, with the same key.";
     throw new Error(message, { cause: error });
   }
-  if (error instanceof ConflictError && error.reason === "agent_not_published") {
-    const message = "Publish the agent first. Trying again does not help.";
+  if (
+    error instanceof ConflictError &&
+    error.reason === "agent_not_published"
+  ) {
+    const message =
+      "Publish the agent first. Trying again does not help.";
     throw new Error(message, { cause: error });
   }
   throw error;
@@ -667,21 +738,31 @@ In a Next.js route handler:
 
 ```typescript
 // app/fish/webhooks/route.ts
-import { isKnownEvent, unwrap, WebhookSignatureError } from "fish-audio/webhooks";
+import {
+  isKnownEvent,
+  unwrap,
+  WebhookSignatureError,
+} from "fish-audio/webhooks";
 
 export async function POST(req: Request) {
   try {
-    // The raw body: the signature cannot be checked on `await req.json()`.
-    const event = await unwrap(await req.arrayBuffer(), req.headers, {
-      secret: process.env.FISH_WEBHOOK_SECRET!,
-    });
+    // The raw body: the signature cannot be checked on
+    // `await req.json()`.
+    const event = await unwrap(
+      await req.arrayBuffer(),
+      req.headers,
+      {
+        secret: process.env.FISH_WEBHOOK_SECRET!,
+      }
+    );
     if (!isKnownEvent(event)) {
-      // An event newer than this SDK. Its payload is untyped and can hold
-      // a caller's messages: log its name only.
+      // An event newer than this SDK. Its payload is untyped
+      // and can hold a caller's messages: log its name only.
       console.log("not handled:", event.kind);
       return new Response(null, { status: 204 });
     }
-    // After isKnownEvent(), checking kind narrows payload to its event's type.
+    // After isKnownEvent(), checking kind narrows payload to
+    // its event's type.
     switch (event.kind) {
       case "call.ended": {
         const { session, ended_reason } = event.payload;
@@ -716,11 +797,17 @@ import {
   type InboundCallResponse,
 } from "fish-audio/webhooks";
 
-const customers: Record<string, string> = { "+15551234567": "Ada" }; // your database
+const customers: Record<string, string> = {
+  "+15551234567": "Ada",
+}; // your database
 
 const app = express();
-// req.body is the raw body. A long call's transcript is over the 100 KB default.
-app.use("/fish", express.raw({ type: () => true, limit: "10mb" }));
+// req.body is the raw body. A long call's transcript is
+// over the 100 KB default.
+app.use(
+  "/fish",
+  express.raw({ type: () => true, limit: "10mb" })
+);
 
 app.post("/fish/inbound", async (req, res) => {
   const secret = process.env.FISH_INBOUND_SECRET!;
@@ -731,7 +818,9 @@ app.post("/fish/inbound", async (req, res) => {
   }
   const customer = customers[event.payload.call.caller_number];
   const answer: InboundCallResponse = {
-    dynamic_variables: customer ? { customer_name: customer } : {},
+    dynamic_variables: customer
+      ? { customer_name: customer }
+      : {},
   };
   res.json(answer);
 });
@@ -742,7 +831,12 @@ app.post("/fish/tools/lookup-order", async (req, res) => {
   res.json({ order: args.order_number, status: "shipped" });
 });
 
-const onError: express.ErrorRequestHandler = (error, _req, res, next) => {
+const onError: express.ErrorRequestHandler = (
+  error,
+  _req,
+  res,
+  next
+) => {
   if (error instanceof WebhookSignatureError) res.sendStatus(401);
   else next(error);
 };

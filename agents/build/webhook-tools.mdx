@@ -217,7 +217,9 @@ def lookup_order():
         )
     except WebhookSignatureError:
         return "", 401
-    order_number = arguments.get("order_number") if isinstance(arguments, dict) else None
+    if not isinstance(arguments, dict):
+        return {"error": "a JSON object is expected"}, 400
+    order_number = arguments.get("order_number")
     if not isinstance(order_number, str):
         return {"error": "order_number is missing"}, 400
     return {"order_number": order_number, "status": "shipped"}
@@ -225,15 +227,20 @@ def lookup_order():
 
 ```javascript JavaScript
 // A route handler: Next.js, Cloudflare Workers, Bun, Deno
-import { verify, WebhookSignatureError } from "fish-audio/webhooks";
+import {
+  verify,
+  WebhookSignatureError,
+} from "fish-audio/webhooks";
 
 // Once, on your side: signing on, and the secret to store.
-// (await new FishAudioClient().agents.tools.rotateSigningSecret(toolId)).secret
+// const { agents } = new FishAudioClient();
+// (await agents.tools.rotateSigningSecret(toolId)).secret
 
 export async function POST(request) {
+  const body = await request.arrayBuffer();
   let args;
   try {
-    args = await verify(await request.arrayBuffer(), request.headers, {
+    args = await verify(body, request.headers, {
       secret: process.env.FISH_TOOL_SECRET,
     });
   } catch (error) {
@@ -242,10 +249,14 @@ export async function POST(request) {
     }
     throw error;
   }
-  if (typeof args?.order_number !== "string") {
-    return Response.json({ error: "order_number is missing" }, { status: 400 });
+  const order_number = args?.order_number;
+  if (typeof order_number !== "string") {
+    return Response.json(
+      { error: "order_number is missing" },
+      { status: 400 },
+    );
   }
-  return Response.json({ order_number: args.order_number, status: "shipped" });
+  return Response.json({ order_number, status: "shipped" });
 }
 ```
 
