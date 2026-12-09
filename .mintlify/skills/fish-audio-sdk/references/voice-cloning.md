@@ -108,6 +108,6 @@ const audio = await client.textToSpeech.convert({
 | Update | `client.voices.update(voice_id, title=..., visibility=...)`                            | `client.voices.update(voiceId, { title, visibility })`      |
 | Delete | `client.voices.delete(voice_id)`                                                       | `client.voices.delete(voiceId)`                             |
 
-Python `voices.list` is manually paged: `page_size` (default 10), `page_number` (default 1), plus filters `title`, `tags`, `self_only`, `author_id`, `language`, `title_language`, and `sort_by` (`"task_count"` default, or `"created_at"`). There is no auto-pager; loop `page_number` yourself.
+Python `voices.list` is manually paged: `page_size` (default 10), `page_number` (default 1), plus filters `title`, `tags`, `self_only`, `author_id`, `language`, `title_language`, and `sort_by` (`"score"`, best match first, or `"task_count"` or `"created_at"`; the default is `"score"` when `title` is given without `self_only` or `author_id`, otherwise `"task_count"`). There is no auto-pager; loop `page_number` yourself.
 
 A model is usable as a `reference_id` once its `state` is `"trained"`. States: `created → training → trained` (or `failed`).
