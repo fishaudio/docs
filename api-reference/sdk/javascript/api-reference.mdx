@@ -5,7 +5,7 @@ description: "Complete reference for the Fish Audio JavaScript and TypeScript SD
 icon: "book"
 ---
 
-This page describes `fish-audio` 0.9.0. Release notes are on [GitHub](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.9.0).
+This page describes `fish-audio` 0.10.0. Release notes are on [GitHub](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.10.0).
 
 ## Install
 
@@ -39,11 +39,11 @@ import { FishAudioClient } from "fish-audio";
 const fishAudio = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
 ```
 
-Without `apiKey`, the client reads `FISH_API_KEY` from the environment. Pass `baseUrl` to send requests to another address, such as a proxy.
+Without `apiKey`, the client reads `FISH_API_KEY` from the environment. `apiKey` can also be a function or a promise that gives the bare key, without `Bearer `; a function is called for each attempt, retries included, so it can return a rotated key. Pass `baseUrl` to send requests to another address, such as a proxy.
 
 ### Request options
 
-Every HTTP method takes a `requestOptions` object as its last argument. Of the realtime WebSocket methods, `speechToText.convertRealtime()` takes `abortSignal`, `timeoutInSeconds` (there, the time to connect, 30 seconds by default) and `headers`, and `textToSpeech.convertRealtime()` takes `headers` and `autoFlush` (see [Text to Speech](#text-to-speech)). On both, `headers` are sent on the WebSocket handshake.
+Every HTTP method takes a `requestOptions` object as its last argument. Of the realtime WebSocket methods, `speechToText.convertRealtime()` takes `abortSignal`, `timeoutInSeconds` (there, the time to connect, 30 seconds by default) and `headers`, and `textToSpeech.convertRealtime()` takes `headers`, `autoFlush` (see [Text to Speech](#text-to-speech)) and `timeoutInSeconds` (the time to connect, 30 seconds by default). On both, `headers` are sent on the WebSocket handshake.
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ async function* textStream() { yield "Hello, "; yield "world!"; }
 const conn = await fishAudio.textToSpeech.convertRealtime({ text: "" }, textStream(), "s3-pro");
 ```
 
-Parameters: `request` (TTSRequest with `text: ""`), `textStream` (`Iterable<string | FlushEvent>` or `AsyncIterable<string | FlushEvent>`), `backend?` (Backends, default `"s3-pro"`), `requestOptions?` (`{ headers, autoFlush }`; `headers` are sent on the WebSocket handshake) <br />
+Parameters: `request` (TTSRequest with `text: ""`), `textStream` (`Iterable<string | FlushEvent>` or `AsyncIterable<string | FlushEvent>`), `backend?` (Backends, default `"s3-pro"`), `requestOptions?` (`{ headers, autoFlush, timeoutInSeconds }`; `headers` are sent on the WebSocket handshake, `timeoutInSeconds` limits opening the connection, default 30) <br />
 Returns: `Promise<RealtimeConnection>` (`EventEmitter`-like connection) emitting `RealtimeEvents`. Attach a `RealtimeEvents.ERROR` listener: see [RealtimeEvents](#realtimeevents).
 
 The server keeps the last sentence it has received until more text, a flush or the end of the stream arrives. With `autoFlush` (on by default), the SDK sends one flush when the text sent so far ends a sentence and `textStream` then gives nothing for 300 ms, so that sentence is spoken during the pause. It flushes only after sentence-ending punctuation, not after a number such as `3.`; an abbreviation such as "Dr." just before a pause counts as an end. New text cancels the pending flush. Pass `{ autoFlush: false }` as the fourth argument to turn it off. To flush at a place you choose, yield a `FlushEvent` in `textStream`:
@@ -207,7 +207,7 @@ await stream.close(); // end the session and close the connection
 Errors are thrown from the `for await` loop:
 
 - `RealtimeSTTError` when the server ends the session or the connection is lost. It carries `errorType` (such as `unsupported_audio`; match on this field), `statusCode`, `requestId`, `closeCode` and `recoverable`. `statusCode` and `closeCode` are optional: a lost connection has no HTTP status, so they can be `undefined`. A connection that closes with code 1000 before `session_done`, for example closed by a proxy, throws `RealtimeSTTError` with `closeCode: 1000` after the events that arrived, because the transcript may be incomplete.
-- When the connection is refused: `BadRequestError` (400), `UnauthorizedError` (401), `ForbiddenError` (403) or `NotFoundError` (404), and `FishAudioError` with a `statusCode` for any other status, such as 402 or 429. All of them extend `FishAudioError`, so `err.statusCode` works for each.
+- When the connection is refused: the class for its status, as on an HTTP request (see [Status error classes](#status-error-classes)), such as `UnauthorizedError` (401), `PaymentRequiredError` (402) or `TooManyRequestsError` (429), and `FishAudioError` with a `statusCode` for any other status. All of them extend `FishAudioError`, so `err.statusCode` works for each.
 - The audio source's own error when the audio source throws.
 
 ```typescript
@@ -499,7 +499,7 @@ Events emitted by `textToSpeech.convertRealtime()` connections.
 
 `CLOSE` is emitted once per stream. When the server rejects the request (for example `Reference not found`), the connection drops mid-stream, or your `textStream` throws, `ERROR` is emitted first, then `CLOSE`, and the SDK closes the connection: `send()` then throws `WebSocket is not connected`, so call `convertRealtime()` again for the next stream. Attach an `ERROR` listener: without one, the connection throws that error, as Node.js does for any `"error"` event. Listeners are typed per event, for example `(chunk: Uint8Array) => …` for `AUDIO_CHUNK` and `(error: Error) => …` for `ERROR`.
 
-The `ERROR` of a refused connection is the class for its status, as for realtime speech to text: `BadRequestError` (400), `UnauthorizedError` (401), `ForbiddenError` (403) or `NotFoundError` (404), and `FishAudioError` with a `statusCode` for any other status. A stream that fails after the connection was made emits a `RealtimeTTSError`. The socket's own error (such as `ECONNREFUSED`) and your `textStream`'s own error are emitted as they are.
+The `ERROR` of a refused connection is the class for its status, as on an HTTP request (see [Status error classes](#status-error-classes)), and `FishAudioError` with a `statusCode` for any other status. A connection that does not open within 30 seconds (`timeoutInSeconds` in the fourth argument sets another limit) emits a `RealtimeTTSError`, then `CLOSE`. A stream that fails after the connection was made emits a `RealtimeTTSError`. The socket's own error (such as `ECONNREFUSED`) and your `textStream`'s own error are emitted as they are.
 
 `connection.close()` drops the connection after 1 second when the server does not answer the close.
 
@@ -552,9 +552,16 @@ Thrown when a request takes longer than `timeoutInSeconds` to return its respons
 A realtime speech-to-text session failed. Extends `FishAudioError` with `errorType`, `requestId`, `closeCode` and `recoverable`.
 
 ### RealtimeTTSError
-A realtime text-to-speech stream failed after the connection was made: the server sent an error (such as `Reference not found`), or the connection closed before the stream finished. Extends `FishAudioError` with `closeCode` (when the connection closed; 1006 means it was lost) and `rawResponse`, the response to the handshake, whose headers carry the trace ID.
+A realtime text-to-speech stream failed: the connection did not open in time, the server sent an error (such as `Reference not found`), or the connection closed before the stream finished. Extends `FishAudioError` with `closeCode` (when the connection closed; 1006 means it was lost) and `rawResponse`, the response to the handshake, whose headers carry the trace ID.
 
 ## Upgrade notes
+
+Upgrading from 0.9.0 to 0.10.0:
+
+- **`speechToText.convert()` without `ignore_timestamps` now fills `segments`, and `speaker_turns` on the Pro models unless `diarize` is `false`.** Before, `segments` was empty and `speaker_turns` absent. Timings add latency to recordings shorter than 30 seconds. To keep the earlier result, pass `ignore_timestamps: true`.
+- **A client with both a key function or promise and an `Authorization` header in `headers` now sends the key.** Before, its HTTP requests sent the header, because the key was ignored. To keep that credential, return its bare key (without `Bearer `) from the key function, or pass the header with each call.
+- **A refused realtime connection with 402, 422, 425, 429 or 5xx has a new class and `name`.** Each class is a subclass of `FishAudioError`, so `instanceof FishAudioError` and `statusCode` work as before. Code that checks `err.constructor === FishAudioError` or the error's `name` no longer matches; use `instanceof` or `statusCode`.
+- **A realtime text-to-speech connection that takes longer than 30 seconds to open now fails.** Pass a larger `timeoutInSeconds` if yours needs more.
 
 Upgrading from 0.8.0 to 0.9.0:
 
