@@ -62,7 +62,7 @@ Every HTTP method takes a `requestOptions` object as its last argument. Of the r
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `timeoutInSeconds` | `240` | Time to wait for the response to start, for each attempt. When it runs out, the call throws `FishAudioTimeoutError`; see [Exceptions](#exceptions). |
+| `timeoutInSeconds` | `240` | Time for each attempt. For a call that returns a result, it covers the whole response body; for the audio stream of `textToSpeech.convert()`, it ends when the response starts. When it runs out, the call throws `FishAudioTimeoutError`; see [Exceptions](#exceptions). |
 | `maxRetries` | `2` | Retries after a `408`, `429`, or `5xx` response, with exponential backoff. The SDK follows a `Retry-After` header, up to 60 seconds. `0` turns retries off. |
 | `abortSignal` | none | An `AbortSignal` that cancels the request. |
 | `headers` | none | Extra headers for this request. |
@@ -402,7 +402,9 @@ const { agent_id } = await agents.create({
 await agents.publish(agent_id);
 
 const session = await agents.sessions.create({ agent_id });
-console.log(session); // give this to the browser SDK to join
+// Return `session` to the browser SDK: it holds the join token,
+// so keep it out of your logs.
+console.log(session.session_id);
 ```
 
 When the conversation is over, end the session and delete the agent. A session ended before anyone joined is cancelled.
@@ -828,7 +830,12 @@ app.post("/fish/inbound", async (req, res) => {
 app.post("/fish/tools/lookup-order", async (req, res) => {
   const secret = process.env.FISH_TOOL_SECRET!;
   const args = await verify(req.body, req.headers, { secret });
-  res.json({ order: args.order_number, status: "shipped" });
+  const order_number = args?.order_number;
+  if (typeof order_number !== "string") {
+    res.status(400).json({ error: "order_number is missing" });
+    return;
+  }
+  res.json({ order_number, status: "shipped" });
 });
 
 const onError: express.ErrorRequestHandler = (
@@ -1062,7 +1069,7 @@ The HTTP methods throw the class for the response status, each a subclass of `Fi
 Thrown when a request takes longer than `timeoutInSeconds` to return its response headers. Extends `FishAudioError`; `name` is `"TimeoutError"`, and the message names the endpoint, such as `Timeout exceeded when calling GET /model.`
 
 ### FishAudioConnectionError
-Thrown by `fishAudio.agents` and `fishAudio.request()` when the connection cannot be made or is lost. Extends `FishAudioError`. A read is sent again first; a write is not.
+Thrown by `fishAudio.agents` and `fishAudio.request()` when the connection cannot be made or is lost. Extends `FishAudioError`. Reads are sent again first, and so is `agents.calls.create()`, with its idempotency key; other writes are not.
 
 ### RealtimeSTTError
 A realtime speech-to-text session failed. Extends `FishAudioError` with `errorType`, `requestId`, `closeCode` and `recoverable`.
