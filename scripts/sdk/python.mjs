@@ -126,19 +126,38 @@ const nullable = text =>
 
 // --- text ----------------------------------------------------------------
 
+// The forms of an argument entry that pydoc-markdown's Google processor reads.
+const startsEntry = line =>
+  /^\S+:\s+\S/.test(line) ||
+  /^\S+\s+\([^)]+\):\s+\S/.test(line) ||
+  /^\S+\s+--\s+\S/.test(line);
+
 function wrap(text, width) {
   return text
     .trim()
     .split(/\n{2,}/)
     .map(block => {
       if (/^\s*([-*|]|\d+\.|```)/m.test(block)) return block;
-      const lines = [""];
-      for (const word of block.split(/\s+/)) {
-        const line = lines.at(-1);
-        if (line && line.length + 1 + word.length > width) lines.push(word);
-        else lines[lines.length - 1] = line ? `${line} ${word}` : word;
+      // A line that reads as `name: text` starts a new argument in the reference
+      // (pydoc-markdown): break the line before it one word earlier.
+      const words = block.split(/\s+/);
+      const breaks = new Set();
+      for (;;) {
+        const lines = [[]];
+        words.forEach((word, i) => {
+          const line = lines.at(-1);
+          const length = line.join(" ").length;
+          if (line.length && (breaks.has(i) || length + 1 + word.length > width))
+            lines.push([word]);
+          else line.push(word);
+        });
+        const text = lines.map(line => line.join(" "));
+        const bad = text.findIndex((line, i) => i > 0 && startsEntry(line));
+        if (bad < 0 || lines[bad - 1].length < 2) return text.join("\n");
+        const start = lines.slice(0, bad).flat().length;
+        breaks.delete(start);
+        breaks.add(start - 1);
       }
-      return lines.join("\n");
     })
     .join("\n\n");
 }
