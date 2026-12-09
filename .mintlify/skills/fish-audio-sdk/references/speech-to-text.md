@@ -136,7 +136,6 @@ const result = await client.speechToText.convert(
   {
     audio: new File([buf], "audio.wav"),
     language: "en", // optional hint; omit to auto-detect
-    ignore_timestamps: false, // false → word-level segments (and speaker_turns on Pro)
     model: "transcribe-1-pro", // sent as the model header
   },
   { timeoutInSeconds: 900 }
@@ -148,7 +147,7 @@ for (const seg of result.segments) {
 }
 ```
 
-`STTRequest` = `{ audio: File; model?: string; language?: string; ignore_timestamps?: boolean }`, sent as multipart (`model` goes in the header and wins over a `model` header in `requestOptions`). JS uses `ignore_timestamps` (the inverse of Python's `include_timestamps`), and the server default is `true`, so you get no `segments` unless you pass `false`.
+`STTRequest` = `{ audio: File; model?: string; language?: string; ignore_timestamps?: boolean }`, sent as multipart (`model` goes in the header and wins over a `model` header in `requestOptions`). JS uses `ignore_timestamps` (the inverse of Python's `include_timestamps`). The SDK sends `false` by default, so the result has word-level `segments` (and `speaker_turns` on the Pro models unless `diarize` is `false`); pass `true` to leave them out. The server default is `true`.
 
 In Node.js, the built-in `fetch` that the SDK uses stops waiting for response headers after 300 s, whatever `timeoutInSeconds` says (the call fails with `fetch failed`). For long Pro recordings, raise that limit once at startup with the `undici` package (`undici@7` runs on Node.js 20.18.1+; `undici@8` needs Node.js 22.19+ and fails at import on older versions):
 
