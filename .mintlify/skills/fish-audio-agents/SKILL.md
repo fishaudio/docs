@@ -250,7 +250,7 @@ Errors come back as JSON `{ "status": ..., "message": ... }`. A `422` adds `erro
 | `404` | Missing id, or one that belongs to another team | Treat both the same. Check the id came from this account. |
 | `409` | `Agent has no published version` | Publish (step 4), then create the session again. |
 | `409` | `This number is already on the platform` | Pick another number from the search. |
-| `422` | Field errors (`field` in each `errors` entry names the field) | Fix those fields. Common causes: `system_prompt` over its model's cap (64,000 tokens, 32,000 on `google/gemma-4-26b-a4b-it`); an unknown field. In a `PATCH`, omit a field to keep it and send `""` to clear text; do not rely on `null`. |
+| `422` | Field errors (`field` in each `errors` entry names the field) | Fix those fields. Common causes: `system_prompt` over its model's cap (64,000 tokens, 32,000 on `google/gemma-4-26b-a4b-it`); an unknown field. In an agent `PATCH`, omit a field to keep it and send `""` to clear text; do not rely on `null`. Other `PATCH` endpoints say how to clear a field in their reference (Update Test Batch clears `name` with `null`). |
 | `422` on `/phone-calls` | `reason` such as `destination_not_allowed` | The destination is refused. See `agents/telephony/outbound-calls`, section Errors. |
 | `502`, `503` | An upstream or platform dependency failed | Retry with backoff. A failed number purchase leaves a row with status `error` that is safe to release. |
 
