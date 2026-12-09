@@ -101,7 +101,7 @@ export function problems(text) {
     for (const attribute of node.attributes ?? []) {
       if (
         attribute.type === "mdxJsxExpressionAttribute" ||
-        typeof attribute.value === "object"
+        (attribute.value !== null && typeof attribute.value === "object")
       ) {
         found.push(`line ${line}: an attribute of <${node.name}> is code`);
       }
