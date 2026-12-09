@@ -1,0 +1,263 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import YAML from "yaml";
+import { applyOverlay, buildModel, sha256 } from "./contract.mjs";
+import { python } from "./python.mjs";
+import { typescript } from "./typescript.mjs";
+
+const read = name =>
+  readFileSync(new URL(`../../api-reference/${name}`, import.meta.url), "utf8");
+const FILES = ["openapi.json", "overlay.yaml", "sdk.yaml"].map(read);
+
+// The problems after one change to today's contract.
+function problems(change) {
+  const [spec, overlay, rows] = [
+    JSON.parse(FILES[0]),
+    ...FILES.slice(1).map(f => YAML.parse(f)),
+  ];
+  // The cases change names in the overlay, also once the spec has its own.
+  let action = overlay.actions.find(a => a.target === "$.paths");
+  if (!action) {
+    action = { target: "$.paths", update: {} };
+    overlay.actions.unshift(action);
+  }
+  const names = action.update;
+  for (const [path, methods] of Object.entries(spec.paths)) {
+    for (const [method, op] of Object.entries(methods)) {
+      if (!path.startsWith("/v1/agent/") || !op.operationId) continue;
+      names[path] = {
+        ...names[path],
+        [method]: { operationId: op.operationId },
+      };
+      delete op.operationId;
+    }
+  }
+  change({ spec, names, rows });
+  const found = [];
+  applyOverlay(spec, overlay, found);
+  buildModel(spec, rows, found);
+  return found;
+}
+
+const CASES = {
+  "an operation without a name": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/new"] = structuredClone(
+        spec.paths["/v1/agent/sessions"]
+      )),
+    /(GET|POST) \/v1\/agent\/new: no operationId/,
+  ],
+  "an operation without a row": [
+    ({ rows }) => delete rows["agents.sessions.end"],
+    /agents\.sessions\.end: no row/,
+  ],
+  "a row without an operation": [
+    ({ rows }) => (rows["agents.sessions.gone"] = { retry: "never" }),
+    /agents\.sessions\.gone: row points at no operation/,
+  ],
+  "an operation the spec dropped": [
+    ({ spec }) => delete spec.paths["/v1/agent/phone-calls"],
+    /POST \/v1\/agent\/phone-calls is named, but is not in the spec/,
+  ],
+  "one name for two operations": [
+    ({ names }) =>
+      (names["/v1/agent/sessions"].post.operationId = "agents.sessions.list"),
+    /agents\.sessions\.list: names both/,
+  ],
+  "a name the spec has now as well": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/sessions"].post.operationId =
+        "agents.sessions.create"),
+    /same operationId for 1 operations.*delete these/,
+  ],
+  "another name in the spec": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/sessions"].post.operationId =
+        "create_session_v1_agent_sessions_post"),
+    /POST \/v1\/agent\/sessions: operationId is create_session\w+ in the spec and agents\.sessions\.create/,
+  ],
+  "a write that would be sent twice": [
+    ({ rows }) => (rows["agents.sessions.create"].retry = "read"),
+    /agents\.sessions\.create: retry: read on a POST/,
+  ],
+  "a write resent without an idempotency key": [
+    ({ rows }) => (rows["agents.sessions.create"].retry = "idempotency"),
+    /agents\.sessions\.create: retry: idempotency goes with/,
+  ],
+  "a list that is no GET": [
+    ({ spec, names }) => {
+      const path = spec.paths["/v1/agent/templates"];
+      path.post = path.get;
+      delete path.get;
+      names["/v1/agent/templates"] = {
+        post: { operationId: "agents.templates.list" },
+      };
+    },
+    /agents\.templates\.list: a list is a GET/,
+  ],
+  "fields that only an allOf adds": [
+    ({ spec }) => {
+      const { schemas } = spec.components;
+      const { properties, ...rest } = schemas.PhoneCallCreatePayload;
+      schemas.Base = { ...rest, properties };
+      schemas.PhoneCallCreatePayload = {
+        allOf: [{ $ref: "#/components/schemas/Base" }],
+        properties: { note: { type: "string" } },
+      };
+    },
+    /allOf: what is added to it would be lost \(properties\)/,
+  ],
+  "a part of a schema the generator does not know": [
+    ({ spec }) =>
+      (spec.components.schemas.PhoneCallCreatePayload.properties.pair = {
+        type: "array",
+        prefixItems: [{ type: "integer" }, { type: "string" }],
+      }),
+    /pair: the generator does not know prefixItems/,
+  ],
+  "a field that only the whole of several bodies requires": [
+    ({ spec }) => {
+      const { post } = spec.paths["/v1/agent/phone-numbers"];
+      post.requestBody.content["application/json"].schema.required = ["label"];
+    },
+    /agents\.phone_numbers\.create: only one of (anyOf|oneOf),required/,
+  ],
+  "several files in one field": [
+    ({ spec }) =>
+      (spec.components.schemas.PhoneCallCreatePayload.properties.files = {
+        type: "array",
+        items: { type: "string", format: "binary" },
+      }),
+    /files: the SDKs send one file per field/,
+  ],
+  "a timeout on a list": [
+    ({ rows }) => (rows["agents.sessions.list"].timeout = 60),
+    /agents\.sessions\.list: a list has no timeout/,
+  ],
+  "a path parameter that cannot be an argument": [
+    ({ spec, names }) => {
+      const [old, path] = ["{tool_id}", "{tool-id}"].map(
+        id => `/v1/agent/tools/${id}`
+      );
+      spec.paths[path] = spec.paths[old];
+      names[path] = names[old];
+      delete spec.paths[old];
+      delete names[old];
+      for (const { parameters } of Object.values(spec.paths[path])) {
+        parameters.find(p => p.name === "tool_id").name = "tool-id";
+      }
+    },
+    /agents\.tools\.get: tool-id cannot be the name of an argument/,
+  ],
+  "a list without its items": [
+    ({ rows }) => delete rows["agents.sessions.list"].items,
+    /agents\.sessions\.list: a list needs `items`/,
+  ],
+  "a required header the SDKs would not send": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/sessions"].post.parameters = [
+        {
+          in: "header",
+          name: "x-new",
+          required: true,
+          schema: { type: "string" },
+        },
+      ]),
+    /agents\.sessions\.create: header parameter x-new/,
+  ],
+  "a type whose meaning differs between operations": [
+    ({ spec }) => {
+      const { responses } = spec.paths["/v1/agent/tools/{tool_id}"].get;
+      delete responses["200"].content["application/json"].schema.properties
+        .name;
+    },
+    /AgentTool names two different schemas/,
+  ],
+};
+
+for (const [name, [change, expected]] of Object.entries(CASES)) {
+  test(`the check fails on ${name}`, () => {
+    assert.match(problems(change).join("\n"), expected);
+  });
+}
+
+// A new operation is named in the overlay first, and in the API later.
+test("some names can be in the spec and the others in the overlay", () => {
+  const found = problems(({ spec, names }) => {
+    for (const path of Object.keys(names).filter((_, i) => i % 2)) {
+      for (const [method, { operationId }] of Object.entries(names[path])) {
+        spec.paths[path][method].operationId = operationId;
+      }
+      delete names[path];
+    }
+  });
+  assert.deepEqual(found, []);
+});
+
+function today() {
+  const spec = JSON.parse(FILES[0]);
+  applyOverlay(spec, YAML.parse(FILES[1]), []);
+  return buildModel(spec, YAML.parse(FILES[2]), []);
+}
+
+// A released Python name must not move to another type because the API grew.
+test("a new type cannot take the name of an existing one", () => {
+  const model = today();
+  const type = { name: "AgentSessionOverrides", in: ["request"], fields: [] };
+  model.types.push(type);
+  model.operations[0].query.push({
+    name: "new",
+    type: { kind: "ref", name: type.name },
+  });
+  assert.throws(
+    () => python(model),
+    /two things named AgentSessionOverridesParam/
+  );
+});
+
+test("two names cannot become one method", () => {
+  const model = today();
+  const get = model.operations.find(o => o.name === "agents.get");
+  for (const name of ["agents.get_v2", "agents.get_v_2"]) {
+    model.operations.push({ ...get, name });
+  }
+  assert.throws(() => typescript(model), /agents: two things named getV2/);
+});
+
+test("the generator leaves a file alone that it did not write", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "sdk-"));
+  const file = join(checkout, "src/agents/Calls.ts");
+  const generate = only =>
+    spawnSync(process.execPath, [
+      fileURLToPath(new URL("generate.mjs", import.meta.url)),
+      ...["typescript", checkout, "--only", only],
+    ]).status;
+
+  assert.equal(generate("agents.get,agents.calls.create"), 0);
+  assert.equal(generate("agents.get"), 1, "agents.calls.create would be lost");
+  assert(existsSync(file));
+
+  const old = join(checkout, "src/agents/Old.ts");
+  writeFileSync(old, "");
+  appendFileSync(
+    join(checkout, "generated.sha256"),
+    `${sha256("")}  src/agents/Old.ts\n`
+  );
+  assert.equal(generate("agents.get,agents.calls.create"), 0);
+  assert(!existsSync(old), "no longer generated, so deleted");
+
+  writeFileSync(file, "by hand");
+  assert.equal(generate("agents.get,agents.calls.create"), 1);
+  assert.equal(readFileSync(file, "utf8"), "by hand");
+});

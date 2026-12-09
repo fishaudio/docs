@@ -30,7 +30,7 @@ const (
     DefaultTimeout = 240 * time.Second
 
     // Version is the SDK version.
-    Version = "1.5.0" // x-release-please-version
+    Version = "1.7.0" // x-release-please-version
 )
 ```
 
@@ -48,6 +48,15 @@ func Bool(v bool) *bool
 ```
 
 Bool returns a pointer to v. Optional boolean settings are pointers so that "not set" \(nil, the server default applies\) differs from false.
+
+<a name="Strings"></a>
+## func Strings
+
+```go
+func Strings(v ...string) *[]string
+```
+
+Strings returns a pointer to a slice of the given strings, for optional list settings such as ASRRealtimeParams.LanguageHints. Such a setting is a pointer so that the parameter struct stays comparable with ==.
 
 <a name="APIError"></a>
 ## type APIError
@@ -399,9 +408,13 @@ const (
     ASRModelTranscribe1Pro ASRModel = "transcribe-1-pro"
     // ASRModelTranscribe2Pro is the recommended model for file transcription.
     ASRModelTranscribe2Pro ASRModel = "transcribe-2-pro"
-    // ASRModelTranscribeStream1 is the realtime model (Preview), used by
-    // ASRService.StreamWebSocket.
+    // ASRModelTranscribeStream1 is the earlier realtime model. It is what
+    // the API serves when the model name is not one it knows.
     ASRModelTranscribeStream1 ASRModel = "transcribe-stream-1"
+    // ASRModelTranscribeStream2 is the recommended realtime model, and the
+    // default of ASRService.StreamWebSocket. It also takes ASRResults.TextFormat,
+    // ASRResults.PrimarySpeaker and ASRRealtimeParams.LanguageHints.
+    ASRModelTranscribeStream2 ASRModel = "transcribe-stream-2"
 )
 ```
 
@@ -512,12 +525,17 @@ func (e *ASRRealtimeError) IsFishAudioError()
 <a name="ASRRealtimeParams"></a>
 ## type ASRRealtimeParams
 
-ASRRealtimeParams contains parameters for a realtime speech\-to\-text session. The zero value is a valid session: 16 kHz audio, auto turn detection, and the server's defaults for everything else.
+ASRRealtimeParams contains parameters for a realtime speech\-to\-text session. The zero value is a valid session: transcribe\-stream\-2, 16 kHz audio, auto turn detection, and the server's defaults for everything else.
 
 ```go
 type ASRRealtimeParams struct {
-    // Model is the realtime model, sent as the "model" header.
-    // Default: ASRModelTranscribeStream1.
+    // Model is the realtime model, sent as the "model" header:
+    // ASRModelTranscribeStream2 (recommended) or ASRModelTranscribeStream1.
+    // Default: ASRModelTranscribeStream2. The API serves any name it does
+    // not know with transcribe-stream-1, without an error:
+    // ASRSessionStartedEvent.Config["model"] is the model serving the
+    // session, and the SDK logs a warning with log/slog when it is not the
+    // model asked for.
     Model ASRModel
     // SampleRate is the sample rate of your audio in Hz: 8000, 12000, 16000,
     // 22050, 24000, 32000, 44100 or 48000. The server converts it, so do not
@@ -532,6 +550,13 @@ type ASRRealtimeParams struct {
     Context *ASRContext
     // ClientReferenceID is your own ID for the session, up to 256 characters.
     ClientReferenceID string
+    // LanguageHints is for transcribe-stream-2 only. It names the language
+    // you expect, as a code such as "en", so accented speech is transcribed
+    // in the right language. The API takes one code at present: more than
+    // one, or a code it does not support, is an invalid_config error. Set it
+    // with Strings("en"). nil or an empty list is not sent.
+    // transcribe-stream-1 ignores the field without an error.
+    LanguageHints *[]string
 }
 ```
 
@@ -722,6 +747,21 @@ type ASRResults struct {
     VADEvents *bool `msgpack:"vad_events,omitempty"`
     // EOTEvents sends ASREOTProbEvent messages. Default: false.
     EOTEvents *bool `msgpack:"eot_events,omitempty"`
+    // TextFormat is for transcribe-stream-2 only. It chooses how numbers,
+    // amounts and times are written: ASRTextFormatWritten ("$25 at 3:30 PM",
+    // the default) or ASRTextFormatSpoken ("twenty-five dollars at three
+    // thirty PM"). Set it when the session starts: the API defines it for
+    // the whole session. transcribe-stream-1 refuses the field with an
+    // invalid_config error, so leave it empty there.
+    TextFormat ASRTextFormat `msgpack:"text_format,omitempty"`
+    // PrimarySpeaker is for transcribe-stream-2 only. Bool(true) transcribes
+    // the person speaking to your agent and leaves out other voices in the
+    // background. Default: false. It can be changed with Configure.
+    // transcribe-stream-1 refuses the field, also when it is Bool(false), so
+    // leave it nil there: at the start that is an invalid_config error, and
+    // a Configure that carries it changes nothing (ASRConfiguredEvent.OK is
+    // false, with the reason in Message).
+    PrimarySpeaker *bool `msgpack:"primary_speaker,omitempty"`
 }
 ```
 
@@ -800,6 +840,8 @@ return stream.Err()
 ```
 
 Transcripts start with a speaker tag such as "\<|speaker:0|\>" unless params.Results.Diarize is Bool\(false\).
+
+The connection goes through the proxy that HTTPS\_PROXY, HTTP\_PROXY and NO\_PROXY name, as with net/http, and must be open within 45 seconds, or before ctx's deadline if that is sooner.
 
 Canceling ctx, or reaching its deadline, ends the session at once, at any point from the dial on. The error, returned here or by Err, then matches context.Canceled or context.DeadlineExceeded with errors.Is, and context.Cause\(ctx\) too: to end a session because the audio source failed, cancel ctx with that error \(context.WithCancelCause\). This holds whichever way the end of ctx surfaced, including a connection timeout at ctx's deadline during the dial; that error stays reachable with errors.As. A session that had already ended keeps its own result.
 
@@ -949,7 +991,7 @@ func (*ASRSpeechStartEvent) EventType() string
 <a name="ASRTextFormat"></a>
 ## type ASRTextFormat
 
-ASRTextFormat chooses how transcribe\-2\-pro writes numbers, dates, times and amounts.
+ASRTextFormat chooses how transcribe\-2\-pro \(file transcription\) and transcribe\-stream\-2 \(realtime\) write numbers, dates, times and amounts.
 
 ```go
 type ASRTextFormat string
@@ -1303,6 +1345,26 @@ type Author struct {
 }
 ```
 
+<a name="BadRequestError"></a>
+## type BadRequestError
+
+BadRequestError is raised when the API refuses the request as invalid \(400\), such as a parameter value it does not accept.
+
+```go
+type BadRequestError struct {
+    *APIError
+}
+```
+
+<a name="BadRequestError.Unwrap"></a>
+### func \(\*BadRequestError\) Unwrap
+
+```go
+func (e *BadRequestError) Unwrap() error
+```
+
+Unwrap lets errors.As match the embedded \*APIError.
+
 <a name="Client"></a>
 ## type Client
 
@@ -1394,7 +1456,7 @@ ConvertParams contains parameters for TTS conversion.
 type ConvertParams struct {
     // Text is the text to synthesize into speech (required).
     Text string `json:"text"`
-    // Model is the TTS model to use. Options: "s3-pro", "s3-pro-free", "s2.1-pro", "drama-3", "s2-pro", "s1" (retires 2026-12-31, then served by "s3-pro"); "s2.1-pro-free" is the earlier name of "s3-pro-free". Default: "s3-pro".
+    // Model is the TTS model to use. Options: "s3-pro", "s3-pro-free", "s2.1-pro", "drama-3", "s2-pro", "s1" (retires 2026-12-31, then served by "s3-pro"); "s2.1-pro-free" is replaced by "s3-pro-free". Default: "s3-pro".
     Model Model `json:"model,omitempty"`
     // ReferenceID is the voice model ID to use.
     ReferenceID string `json:"reference_id,omitempty"`
@@ -1522,7 +1584,8 @@ type ListVoicesParams struct {
     PageSize int
     // PageNumber is the page number (1-indexed). Default: 1.
     PageNumber int
-    // Title filters by title.
+    // Title is the search term, matched against title, description and tags
+    // (with SelfOnly, the title only).
     Title string
     // Tags filters by tags.
     Tags []string
@@ -1534,7 +1597,10 @@ type ListVoicesParams struct {
     Language []string
     // TitleLanguage filters by title language(s).
     TitleLanguage []string
-    // SortBy is the sort field. Options: "task_count", "created_at". Default: "task_count".
+    // SortBy is the sort order: "score" (best match first in a title search of
+    // the public library, which then gives at most 200 matches), "task_count"
+    // (most used first) or "created_at" (newest first). Default: "score" when
+    // Title is set without SelfOnly or AuthorID, else "task_count".
     SortBy string
 }
 ```
@@ -1565,8 +1631,8 @@ const (
     ModelS2Pro Model = "s2-pro"
     // ModelS21Pro is the S2.1 Pro model, the SDK default in v1.2.x.
     ModelS21Pro Model = "s2.1-pro"
-    // ModelS21ProFree is the earlier name of ModelS3ProFree. The API still
-    // accepts it and serves it with s3-pro-free. Use ModelS3ProFree instead.
+    // ModelS21ProFree is the free S2.1 Pro model. ModelS3ProFree, the free
+    // tier of S3 Pro, replaces it. Use ModelS3ProFree instead.
     ModelS21ProFree Model = "s2.1-pro-free"
     // ModelDrama3 is the Drama 3 model.
     ModelDrama3 Model = "drama-3"
@@ -1647,6 +1713,26 @@ type PaginatedResponse[T any] struct {
     Items []T `json:"items"`
 }
 ```
+
+<a name="PaymentRequiredError"></a>
+## type PaymentRequiredError
+
+PaymentRequiredError is raised when the account has not enough API credit for the request \(402\).
+
+```go
+type PaymentRequiredError struct {
+    *APIError
+}
+```
+
+<a name="PaymentRequiredError.Unwrap"></a>
+### func \(\*PaymentRequiredError\) Unwrap
+
+```go
+func (e *PaymentRequiredError) Unwrap() error
+```
+
+Unwrap lets errors.As match the embedded \*APIError.
 
 <a name="PermissionError"></a>
 ## type PermissionError
@@ -1777,7 +1863,7 @@ StreamParams contains parameters for TTS streaming.
 type StreamParams struct {
     // Text is the text to synthesize into speech (required).
     Text string `json:"text"`
-    // Model is the TTS model to use. Options: "s3-pro", "s3-pro-free", "s2.1-pro", "drama-3", "s2-pro", "s1" (retires 2026-12-31, then served by "s3-pro"); "s2.1-pro-free" is the earlier name of "s3-pro-free". Default: "s3-pro".
+    // Model is the TTS model to use. Options: "s3-pro", "s3-pro-free", "s2.1-pro", "drama-3", "s2-pro", "s1" (retires 2026-12-31, then served by "s3-pro"); "s2.1-pro-free" is replaced by "s3-pro-free". Default: "s3-pro".
     Model Model `json:"-"`
     // ReferenceID is the voice model ID to use.
     ReferenceID string `json:"reference_id,omitempty"`
@@ -1809,7 +1895,7 @@ TTSConfig is reusable configuration for text\-to\-speech requests.
 
 ```go
 type TTSConfig struct {
-    // Model is the TTS model to use. Options: "s3-pro", "s3-pro-free", "s2.1-pro", "drama-3", "s2-pro", "s1" (retires 2026-12-31, then served by "s3-pro"); "s2.1-pro-free" is the earlier name of "s3-pro-free". Default: "s3-pro".
+    // Model is the TTS model to use. Options: "s3-pro", "s3-pro-free", "s2.1-pro", "drama-3", "s2-pro", "s1" (retires 2026-12-31, then served by "s3-pro"); "s2.1-pro-free" is replaced by "s3-pro-free". Default: "s3-pro".
     Model Model `json:"model,omitempty"`
     // Format is the audio output format. Options: "mp3", "wav", "pcm", "opus". Default: "mp3".
     Format AudioFormat `json:"format,omitempty"`
@@ -1886,6 +1972,8 @@ StreamWebSocket streams text to speech over WebSocket for real\-time generation.
 If the connection cannot be opened or the start message cannot be sent, it returns a nil stream and the error.
 
 The textChan receives text chunks to synthesize. Close the channel to end streaming. textChan must not be nil. Returns a WebSocketAudioStream that can be iterated for audio chunks.
+
+The connection goes through the proxy that HTTPS\_PROXY, HTTP\_PROXY and NO\_PROXY name, as with net/http, and must be open within 45 seconds, or before ctx's deadline if that is sooner.
 
 ctx is passed to the dial, and cancelling it interrupts the start event. It does not end a stream that has started; call Close or CloseWithError to stop one. To stop the stream when ctx ends and have it report why, call CloseWithError from context.AfterFunc:
 

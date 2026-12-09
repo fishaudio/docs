@@ -2,14 +2,7 @@
 title: "Duplex API"
 description: "Build your own voice agent with continuous audio, turn detection, interruption handling, and streamed speech over a WebSocket."
 icon: "waveform-lines"
-hidden: true
 ---
-
-<Warning>
-  **Preview — invitation only.** Access to the Fish Audio Duplex API is
-  currently limited to selected customers. Public documentation and the starter
-  repository do not grant service access.
-</Warning>
 
 The **Fish Audio Duplex API** provides the voice layer for an application you build and operate. You bring your own language model, conversation logic, and business tools. The API receives caller audio, detects conversational turns, generates speech from your model's text, and reports what was spoken when a caller interrupts.
 
@@ -33,7 +26,7 @@ The API is a voice protocol. Browser, WebRTC, or telephony connections to your a
 
 Open one server-to-server connection per call to `wss://api.fish.audio/v1/duplex/converse`. Keep your API key on the backend.
 
-Authenticate the WebSocket upgrade with `Authorization: Bearer YOUR_FISH_API_KEY`. This header belongs to the connection request, not to a `session.start` frame.
+Authenticate the WebSocket upgrade with `Authorization: Bearer YOUR_FISH_API_KEY`. This header belongs to the connection request, not to a `session.start` frame. Scoped API keys require the `realtime:write` scope; Classic API keys include it automatically (see [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes)).
 
 ```mermaid
 flowchart LR
@@ -47,7 +40,7 @@ Fish handles the voice stream and turn events. Your backend supplies the convers
 
 ## Try the voice-agent example
 
-Before starting, you need an invitation to the Duplex API preview and enabled credentials. The example also requires Node.js 20 or later and Vertex AI credentials for its Gemini integration.
+Before starting, you need a [Fish Audio API key](/developer-guide/getting-started/api-key) with API credit, Node.js 20 or later, and Vertex AI credentials for the example's Gemini integration.
 
 The [TypeScript voice-agent starter](https://github.com/fishaudio/duplex-api-starter) demonstrates a fictional diner with a browser microphone, live order display, and event inspector. It includes a server-side Duplex API connection, tools, interruption handling, and optional background ambience.
 
@@ -59,7 +52,7 @@ npm install
 npm run dev
 ```
 
-Fill in `config.toml` with your enabled Duplex API credentials and Vertex AI credentials path, then open `http://localhost:5173`. The setup dialog identifies missing configuration. Follow the repository's README for configuration and checks.
+Fill in `config.toml` with your Fish Audio API key and Vertex AI credentials path, then open `http://localhost:5173`. The setup dialog identifies missing configuration. Follow the repository's README for configuration and checks.
 
 This is a reference application. Its menu, prices, and order state are sample data; confirming an order does not submit a real order or take payment. Production integrations need their own access controls, business systems, monitoring, and workflow testing.
 
@@ -141,7 +134,7 @@ Send audio continuously in real time in 20–100 ms chunks, including silence. T
 
 Set `audio.noise_cancellation: true` to request server-side denoising of caller audio. It is off by default in the API; the starter requests it by default. Check `session.started.noise_cancellation.on` to confirm it is active and `delay_ms` for the added listening delay. If the service does not offer denoising, the session continues with `on: false`. It does not change the agent's output audio or replace browser echo cancellation. Use the current field name: the old `audio.noise_cancel` spelling is rejected with `invalid_session_start` and close code `4400`.
 
-Read the negotiated input and output rates from `session.started.audio`, and configure playback using `output_sample_rate`. Use `session.started.limits` for the current message, text, held-reply, idle, and session limits. If you buffer speaker audio, set `playback.delay_ms` to reflect that delay so interruption alignment can account for it. See the [Converse reference](/api-reference/endpoint/websocket/duplex-api-converse) for all fields and supported audio formats.
+Read the negotiated input and output rates from `session.started.audio`, and configure playback using `output_sample_rate`. Use `session.started.limits` for the current message, text, held-reply, idle, and session limits. If you buffer speaker audio, set `playback.delay_ms` to reflect that delay so interruption alignment can account for it. You can also tune autonomous backchannels with `backchannel.strength` (`1`–`10`) or enable caller speech boundary events with `turns.speech_started: true`. See the [Converse reference](/api-reference/endpoint/websocket/duplex-api-converse) for all fields and supported audio formats.
 
 #### Apply the session's spoken-text rules
 
@@ -242,7 +235,7 @@ Choose a [voice](#choose-a-voice) in the same language, and instruct your LLM to
 
 ## Connection errors and recovery
 
-Handle an HTTP refusal during the WebSocket upgrade separately from a close after the connection opens. For a capacity-related `429`, honor `Retry-After` when supplied and retry with backoff and jitter.
+Handle an HTTP refusal during the WebSocket upgrade separately from a close after the connection opens: `401` indicates a missing or invalid API key, `402` indicates insufficient API credit or a key spend limit reached, `403` indicates a scoped API key missing the `realtime:write` scope, and `429` indicates a concurrency limit or server capacity refusal (honor `Retry-After` when supplied and retry with backoff and jitter).
 
 | WebSocket close code | Meaning and next step                                                                                                        |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -250,6 +243,7 @@ Handle an HTTP refusal during the WebSocket upgrade separately from a close afte
 | `1002` / `4400`      | Protocol or message error. Check binary MessagePack framing, fields, types, and the initial `session.start` before retrying. |
 | `1009`               | Message too large. Reduce frame sizes and respect the session limits.                                                        |
 | `1012`               | Server restarting. Release the old connection and reconnect with backoff.                                                    |
+| `4002`               | API key spend limit reached mid-session (`api_key_spend_limit_exceeded`). Raise or reset the key's spend limit before reconnecting. |
 | `4408`               | Startup or idle timeout. Check the startup sequence and continuous caller-audio clock.                                       |
 | `4409`               | Client is not reading fast enough. Drain incoming events/audio and check for a blocked event loop.                           |
 | `4413`               | Session limit reached. Finish local cleanup and start a new session when needed.                                             |
@@ -265,6 +259,12 @@ Track model time to first token, turn commit to first audio, tool duration, and 
 The browser example requests echo cancellation. Speakerphone results depend on the browser, operating system, and microphone/speaker setup; test the devices you plan to use.
 
 For an ambience bed, the starter mixes it into outbound agent audio on the backend and lowers its volume while the agent speaks. Keep that playback mix separate from caller input so it does not become audio submitted for transcription.
+
+## Pricing
+
+The Duplex API (`live-3`) costs **\$1.00 / session hour**, billed per session second from `session.started` until close (including silence and `listen.pause` time) and rounded up to the nearest second. Maximum session duration is 30 minutes (`1,800` seconds, or at most \$0.50 per session). Connections that fail or close before `session.started` are not billed.
+
+Each open Duplex WebSocket session holds one concurrency slot from the moment it opens until it closes, shared with your other API requests. See [Pricing & Rate Limits](/developer-guide/models-pricing/pricing-and-rate-limits#duplex-api) and [Concurrent Request Limits](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits).
 
 ## Protocol reference
 
