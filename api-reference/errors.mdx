@@ -31,14 +31,14 @@ Some endpoints add fields. For example, `transcribe-1-pro` and `transcribe-2-pro
 
 ## Retries
 
-Retry `429` and `5xx` with exponential backoff. Don't retry other `4xx` codes; they won't succeed without a change to the request. The JavaScript SDK retries by itself: `429` and `5xx` responses, and also `408`, twice by default (see [Request options](/api-reference/sdk/javascript/api-reference#request-options)). The Python SDK retries by itself only the reads of `client.agents`, its outbound call and `client.request()` with `GET` (since 1.13.0; see [Errors & Retries](/developer-guide/sdk-guide/python/errors#retries)), and the Go SDK does not retry; for the other Python calls, add a loop like this one:
+Retry `429` and `5xx` with exponential backoff. Don't retry other `4xx` codes; they won't succeed without a change to the request. The JavaScript SDK retries by itself: `429` and `5xx` responses, and also `408`, twice by default (see [Request options](/api-reference/sdk/javascript/api-reference#request-options)); of `fishAudio.agents`, it retries only the reads and the outbound call. The Python SDK retries by itself only the reads of `client.agents`, its outbound call and `client.request()` with `GET` (since 1.13.0; see [Errors & Retries](/developer-guide/sdk-guide/python/errors#retries)), and the Go SDK does not retry; for the other Python calls, add a loop like this one:
 
 Install the Python SDK first: `pip install fish-audio-sdk`.
 
 ```python
 import time
 from fishaudio import FishAudio
-from fishaudio.exceptions import RateLimitError, APIError
+from fishaudio.exceptions import APIError
 
 client = FishAudio()
 
@@ -46,13 +46,12 @@ for attempt in range(5):
     try:
         audio = client.tts.convert(text="Hello!")
         break
-    except RateLimitError:
-        time.sleep(2 ** attempt)            # 1s, 2s, 4s, ...
     except APIError as e:
-        if e.status >= 500:
-            time.sleep(2 ** attempt)
-        else:
-            raise                            # 4xx: fix the request
+        if e.status != 429 and e.status < 500:
+            raise                            # other 4xx: fix the request
+        if attempt == 4:
+            raise                            # out of attempts
+        time.sleep(2 ** attempt)             # 1s, 2s, 4s, 8s
 ```
 
 ## Handling errors in the SDKs

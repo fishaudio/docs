@@ -126,39 +126,52 @@ const nullable = text =>
 
 // --- text ----------------------------------------------------------------
 
-// The forms of an argument entry that pydoc-markdown's Google processor reads.
-const startsEntry = line =>
-  /^\S+:\s+\S/.test(line) ||
-  /^\S+\s+\([^)]+\):\s+\S/.test(line) ||
-  /^\S+\s+--\s+\S/.test(line);
+// The forms of an argument entry that pydoc-markdown's Google processor reads
+// (pydoc_markdown/contrib/processors/google.py, `_param_res`). Below a section
+// heading such as `Args:`, any line in one of these forms starts a new entry.
+const ENTRY_FORMS = [
+  /^\S+:\s+.+$/,
+  /^\S+\s+\([^)]+\):\s+.+$/,
+  /^\S+\s+--\s+.+$/,
+  /^\S+\s+\{\[\S+\]\}\s+--\s+.+$/,
+  /^\S+\s+\{\S+\}\s+--\s+.+$/,
+];
+export const startsEntry = line => ENTRY_FORMS.some(form => form.test(line));
 
-function wrap(text, width) {
+// Greedy wrap to `width`, except that no line after the first may read as an
+// entry: the line before gives it its last word, or, when that would leave the
+// line before with a single word (for an entry, its name alone), the line takes
+// the offending word up and runs past `width`.
+function wrapBlock(block, width) {
+  const words = block.split(/\s+/);
+  const breaks = new Set();
+  const joins = new Set();
+  for (;;) {
+    const lines = [[]];
+    words.forEach((word, i) => {
+      const line = lines.at(-1);
+      const full = line.join(" ").length + 1 + word.length > width;
+      if (line.length && !joins.has(i) && (breaks.has(i) || full))
+        lines.push([word]);
+      else line.push(word);
+    });
+    const text = lines.map(line => line.join(" "));
+    const bad = text.findIndex((line, i) => i > 0 && startsEntry(line));
+    if (bad < 0) return text.join("\n");
+    const start = lines.slice(0, bad).flat().length;
+    breaks.delete(start);
+    if (lines[bad - 1].length > 2) breaks.add(start - 1);
+    else joins.add(start);
+  }
+}
+
+export function wrap(text, width) {
   return text
     .trim()
     .split(/\n{2,}/)
-    .map(block => {
-      if (/^\s*([-*|]|\d+\.|```)/m.test(block)) return block;
-      // A line that reads as `name: text` starts a new argument in the reference
-      // (pydoc-markdown): break the line before it one word earlier.
-      const words = block.split(/\s+/);
-      const breaks = new Set();
-      for (;;) {
-        const lines = [[]];
-        words.forEach((word, i) => {
-          const line = lines.at(-1);
-          const length = line.join(" ").length;
-          if (line.length && (breaks.has(i) || length + 1 + word.length > width))
-            lines.push([word]);
-          else line.push(word);
-        });
-        const text = lines.map(line => line.join(" "));
-        const bad = text.findIndex((line, i) => i > 0 && startsEntry(line));
-        if (bad < 0 || lines[bad - 1].length < 2) return text.join("\n");
-        const start = lines.slice(0, bad).flat().length;
-        breaks.delete(start);
-        breaks.add(start - 1);
-      }
-    })
+    .map(block =>
+      /^\s*([-*|]|\d+\.|```)/m.test(block) ? block : wrapBlock(block, width)
+    )
     .join("\n\n");
 }
 const indent = (text, by) => text.replace(/^(?=.)/gm, " ".repeat(by));
@@ -172,8 +185,19 @@ function docstring(text, by) {
   return indent(oneLine ? `"""${body}"""` : `"""\n${body}\n"""`, by);
 }
 
-const entry = (name, text) => {
-  const body = wrap(`${name}: ${text.trim()}`, 72).replace(/\n\n/g, "\n");
+// One entry of an `Args:` section. Its paragraphs become lines of the entry, so
+// a paragraph that would start with a line in an entry form runs on from the
+// paragraph before.
+export const entry = (name, text) => {
+  const paragraphs = [];
+  for (const paragraph of `${name}: ${text.trim()}`.split(/\n{2,}/)) {
+    const prose = !/^\s*([-*|]|\d+\.|```)/m.test(paragraph);
+    const opening = paragraph.split(/\s+/).join(" ");
+    if (paragraphs.length && prose && startsEntry(opening))
+      paragraphs[paragraphs.length - 1] += ` ${paragraph}`;
+    else paragraphs.push(paragraph);
+  }
+  const body = wrap(paragraphs.join("\n\n"), 72).replace(/\n\n/g, "\n");
   return body.replace(/\n(?=.)/g, "\n    ");
 };
 
