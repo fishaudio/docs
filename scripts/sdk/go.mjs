@@ -496,11 +496,11 @@ function method(o, e) {
   let result, statements;
   if (response.kind === "none") {
     result = "error";
-    statements = `return s.client.send(ctx, ${literal}, opts, nil)`;
+    statements = `return s.client.sendOp(ctx, ${literal}, opts, nil)`;
   } else if (response.kind === "object") {
     result = `(*${response.type}, error)`;
     statements =
-      `var out ${response.type}\n\tif err := s.client.send(ctx, ${literal}, opts, &out); err != nil {\n` +
+      `var out ${response.type}\n\tif err := s.client.sendOp(ctx, ${literal}, opts, &out); err != nil {\n` +
       `\t\treturn nil, err\n\t}\n\treturn &out, nil`;
   } else {
     const item = e.type(response.item, paramsName(o).replace(/Params$/, ""), "item");
