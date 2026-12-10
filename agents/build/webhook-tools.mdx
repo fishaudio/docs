@@ -191,7 +191,7 @@ The same test is available over the API: [Test Tool](/api-reference/endpoint/age
 
 A webhook tool can sign its requests so your endpoint can check that they come from Fish Audio. Signing is off until you turn it on with `POST /v1/agent/tools/{tool_id}/signing-secret/rotate`, which returns the secret once. Signed requests carry the `X-Fish-Webhook-Signature` header of [post-call webhooks](/agents/monitor/webhooks#verify-the-signature).
 
-With the [Python](/api-reference/sdk/python/webhooks) or [JavaScript](/api-reference/sdk/javascript/api-reference#webhooks) SDK, `rotate_signing_secret()` or `rotateSigningSecret()` turns signing on, and `verify()` checks a request and returns its body: the parsed JSON, or the text when the content type is not JSON. A wrong signature, or one more than 5 minutes old, raises `WebhookSignatureError`. The signature covers the body only, so do not rely on a value in the tool's URL.
+With the [Python](/api-reference/sdk/python/webhooks), [JavaScript](/api-reference/sdk/javascript/api-reference#webhooks) or [Go](https://github.com/fishaudio/fish-audio-go/blob/main/docs/guide.md#webhooks-inbound-calls-and-tool-requests) SDK, `rotate_signing_secret()`, `rotateSigningSecret()` or `Tools.RotateSigningSecret` turns signing on, and `verify()` checks a request and returns its body: the parsed JSON, or the text when the content type is not JSON (Go's `webhooks.Verify` returns the body bytes to decode into your own type). A wrong signature, or one more than 5 minutes old, raises `WebhookSignatureError`. The signature covers the body only, so do not rely on a value in the tool's URL.
 
 <CodeGroup>
 
@@ -258,6 +258,45 @@ export async function POST(request) {
     );
   }
   return Response.json({ order_number, status: "shipped" });
+}
+```
+
+```go Go
+import (
+    "encoding/json"
+    "errors"
+    "io"
+    "net/http"
+    "os"
+
+    "github.com/fishaudio/fish-audio-go/webhooks"
+)
+
+// Once, on your side: signing on, and the secret to store.
+// resp, err := client.Agents.Tools.RotateSigningSecret(ctx, toolID)
+// resp.Secret
+
+func lookupOrder(w http.ResponseWriter, r *http.Request) {
+    body, err := io.ReadAll(r.Body)
+    if err != nil {
+        http.Error(w, "cannot read the body", http.StatusBadRequest)
+        return
+    }
+    verified, err := webhooks.Verify(body, r.Header, os.Getenv("FISH_TOOL_SECRET"))
+    var forged *webhooks.SignatureError
+    if errors.As(err, &forged) {
+        w.WriteHeader(http.StatusUnauthorized)
+        return
+    }
+    var args struct {
+        OrderNumber string `json:"order_number"`
+    }
+    if err != nil || json.Unmarshal(verified, &args) != nil || args.OrderNumber == "" {
+        http.Error(w, `{"error":"order_number is missing"}`, http.StatusBadRequest)
+        return
+    }
+    w.Header().Set("Content-Type", "application/json")
+    _ = json.NewEncoder(w).Encode(map[string]string{"order_number": args.OrderNumber, "status": "shipped"})
 }
 ```
 
