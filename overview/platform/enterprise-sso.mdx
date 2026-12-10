@@ -1,17 +1,17 @@
 ---
-title: "Enterprise SSO (SAML 2.0 & OIDC)"
-sidebarTitle: "Enterprise SSO"
-description: "Set up SAML 2.0 or OIDC single sign-on, domain verification, JIT provisioning, and SSO enforcement for your Fish Audio team"
+title: "Enterprise SSO & Directory Sync (SCIM)"
+sidebarTitle: "Enterprise SSO & SCIM"
+description: "Set up SAML 2.0 or OIDC single sign-on, domain verification, JIT provisioning, SSO enforcement, and SCIM 2.0 Directory Sync for your Fish Audio team"
 icon: "building-shield"
 ---
 
-Sign in to Fish Audio through your identity provider (IdP) with **SAML 2.0** or **OpenID Connect (OIDC)** — including Okta, Microsoft Entra ID, Google Workspace, or any standard SAML 2.0 / OIDC provider.
+Sign in to Fish Audio through your identity provider (IdP) with **SAML 2.0** or **OpenID Connect (OIDC)**, and automate member provisioning and offboarding with **SCIM 2.0 Directory Sync**. Fish Audio supports Okta, Microsoft Entra ID, Google Workspace, OneLogin, and any standard SAML 2.0, OIDC, or SCIM 2.0 provider.
 
-Configure SSO on your team's **Security** tab ([fish.audio/app/team/sso](https://fish.audio/app/team/sso)): **Account → Team → Security**, or in Creative mode **Account → Team Dashboard → Manage Team → Enterprise SSO**.
+Configure SSO and Directory Sync on your team's **Security** tab ([fish.audio/app/team/sso](https://fish.audio/app/team/sso)): **Account → Team → Security**, or in Creative mode **Account → Team Dashboard → Manage Team → Enterprise SSO**.
 
 ## Prerequisites
 
-- **Enterprise contract** with SSO enabled ([contact sales](https://fish.audio/contact-sales) if not yet enabled).
+- **Enterprise contract** with SSO (and SCIM, for Directory Sync) enabled ([contact sales](https://fish.audio/contact-sales) if not yet enabled).
 - **Owner** or **Admin** role on your Fish Audio team.
 - **DNS access** to publish a `TXT` verification record.
 - **IdP admin access** to configure an application and assign users.
@@ -50,7 +50,7 @@ Configure SSO on your team's **Security** tab ([fish.audio/app/team/sso](https:/
     Under **Access policy → User provisioning**, choose how verified-domain users join your team on SSO sign-in:
 
     - **Just-in-time** (default): Adds verified-domain users as **Member** with Basic access on their first SSO sign-in. Pending email invitations are applied automatically (including role, and a Creative seat if one is free). Disabled members are never auto-reactivated; removed members rejoin on their next SSO sign-in. To keep someone out, disable them instead of removing them, or unassign them in your IdP.
-    - **Invite only**: Users can sign in with SSO, but join your team only if they already hold an active membership or accept an invitation.
+    - **Invite only**: Users can sign in with SSO, but join your team on SSO sign-in only if they already hold an active membership or accept an invitation (if you also enable **Directory Sync (SCIM)**, directory provisioning still adds users automatically).
   </Step>
 
   <Step title="Test SSO sign-in">
@@ -87,11 +87,31 @@ Only IdP users whose email belongs to one of your team's verified domains can co
 | Team API keys (`sk-fish-`) | Unaffected |
 | Team OAuth, CLI, and MCP grants | Revoked for verified-domain members when enabled; re-authorize after SSO sign-in |
 
+## Directory Sync (SCIM 2.0)
+
+If your Enterprise contract includes **Directory Sync (SCIM)**, connect your directory so Fish Audio adds and removes team members as you assign, deactivate, or unassign users in your IdP:
+
+1. Verify every email domain your directory users use (see above), then scroll to **Directory Sync (SCIM)** on [fish.audio/app/team/sso](https://fish.audio/app/team/sso) and click **Configure Directory Sync** (you may be asked to verify your identity by email).
+2. Choose your directory provider and follow the portal's steps: for Okta, Microsoft Entra ID, OneLogin, or generic SCIM 2.0, copy the generated endpoint URL and bearer token into your IdP and assign the users or groups to sync; for Google Workspace, sign in with a Google Workspace admin account to authorize access.
+3. Return to Fish Audio (or use the **Refresh SSO status** icon next to the page title) until the **Directory Sync (SCIM)** status shows **Active** with your directory name.
+
+### What Directory Sync manages
+
+Directory Sync acts only on users whose email is on one of your verified domains, and only when your IdP sends a change. Users it skips (unverified domain, member limit reached, or Directory Sync suspended) are not retried; they sync on their next directory update.
+
+- **Provisioning**: Users who are active in your directory join as **Member** with Basic access, up to your team's member limit, even when **User provisioning** is set to **Invite only**. Fish Audio creates their account if they don't have one. Pending email invitations apply automatically (including role, and a Creative seat if one is free).
+- **Disabled and removed members**: Disabled members are never reactivated. Members you remove in Fish Audio rejoin on their next directory update; to keep someone out, disable them or unassign them in your IdP.
+- **Offboarding**: Deactivating or unassigning a user in your IdP removes them from your team and its workspaces, signs them out of Fish Audio on all devices, and revokes their team OAuth/CLI/MCP grants. Their Fish Audio account and other team memberships remain, and team API keys (`sk-fish-`) keep working, including keys they created. Members on other domains are not affected; remove them manually.
+- **Email changes**: Fish Audio doesn't rename accounts. Changing a user's primary email in your IdP offboards the old address and adds the new one as a separate account with **Member** Basic access. Reassign their role afterwards.
+- **Sole-owner guard**: Directory Sync never removes your team's only active Owner or revokes their sessions. Make someone else an Owner first; a skipped removal isn't retried, so remove that member manually.
+- **Pair with Require SSO**: Directory Sync matches members by their current Fish Audio email. Turn on **Require SSO** so members on verified domains cannot change their account email away from your domain.
+
 ## Recovery, lifecycle, and audit logs
 
 - **Break-glass disable**: If your IdP is unavailable while **Require SSO** is on, any team Owner or Admin who can still sign in (with an active session, or with an email outside your verified domains) can turn off **Require SSO** at [fish.audio/app/team/sso](https://fish.audio/app/team/sso). Turning it off never requires SSO or email verification. Keep at least one Owner or Admin on a non-verified domain as a fallback.
-- **Contract end**: If your contract ends or no longer includes Enterprise SSO, **Require SSO** stops applying right away (so standard sign-in methods re-open), and SSO sign-in stops within about an hour. A billing pause does not affect SSO. If SSO is restored, your previous settings apply again; if not restored within 14 days, Fish Audio deletes your IdP connection while keeping your verified domains and access policy so you only need to reconnect your IdP.
-- **Audit trail**: Your team's [Audit Logs](https://fish.audio/app/team/audit-logs) record SSO setting changes (`team.sso.update`), setup portal links (`team.sso.portal_link`), JIT member joins (`team.member.join` with `metadata.via` set to `sso_jit`), and JIT joins blocked by your member limit (`team.sso.jit_blocked`). You can also query them via the [Audit Logs API](/api-reference/endpoint/audit-logs/list-audit-events).
+- **Contract end**: If your contract ends or no longer includes Enterprise SSO, **Require SSO** stops applying right away (standard sign-in methods re-open) and SSO sign-in stops within about an hour. If it ends or no longer includes SSO or Directory Sync, Directory Sync stops adding users right away but keeps removing offboarded users for 14 days. A billing pause affects neither. Restore within 14 days and your settings resume; users added or renamed in your IdP meanwhile join on their next directory update. After 14 days, Fish Audio deletes the SSO connection or directory that lost coverage but keeps your members, verified domains, and access policy, so you only need to reconnect.
+- **Deleting a directory**: If you delete your directory under **Manage Directory Sync**, Fish Audio stops syncing and keeps existing members. Remove leavers manually from then on.
+- **Audit trail**: Your team's [Audit Logs](https://fish.audio/app/team/audit-logs) record SSO setting changes (`team.sso.update`), setup portal links (`team.sso.portal_link`), SSO and Directory Sync joins (`team.member.join`), Directory Sync removals (`team.member.remove`), and joins blocked by your member limit (`team.sso.jit_blocked`). Directory Sync events set `metadata.via` to `scim` (SSO just-in-time events use `sso_jit`) and show the actor **Directory Sync (SCIM)**. A refused removal of your only Owner is logged as a failed `team.member.remove` with `error_code` `last_owner`. You can also query them via the [Audit Logs API](/api-reference/endpoint/audit-logs/list-audit-events).
 
 ## Troubleshooting
 
@@ -111,5 +131,11 @@ Only IdP users whose email belongs to one of your team's verified domains can co
     - *"You are signed in, but this organization requires an invitation before you can join."* — **User provisioning** is set to **Invite only**. Send the user a team invitation or switch to **Just-in-time**.
     - *"You are signed in, but your organization has reached its seat limit. Ask an admin to free or add a seat."* — Your team's member limit (including pending invitations) is full. Remove or disable inactive members, revoke pending invitations, or [contact sales](https://fish.audio/contact-sales) to raise the limit.
     - *"You are signed in, but your membership in this organization is disabled. Contact a team admin."* — Click **Activate** in the member's actions menu to re-enable them.
+  </Accordion>
+
+  <Accordion title="Directory users are not syncing">
+    - **Unverified domain**: Directory Sync only adds or removes users whose email is on a verified domain. Verify the domain first, then trigger an update in your IdP (for example, edit a profile attribute; unassigning and reassigning removes and re-adds existing members as **Member**).
+    - **Member limit reached**: Check [Audit Logs](https://fish.audio/app/team/audit-logs) for `team.sso.jit_blocked` (`metadata.via` = `scim`). Free a spot or [contact sales](https://fish.audio/contact-sales) to raise your limit, then update the user in your IdP (skipped events are not retried automatically).
+    - **Directory Sync suspended or invalid credentials**: If the badge shows **Suspended**, your contract no longer covers SSO or Directory Sync (new users are not added; offboarding continues for up to 14 days, after which the directory is deleted). If **Active** shows but changes stop arriving, open **Manage Directory Sync** to verify your IdP credentials and sync status.
   </Accordion>
 </AccordionGroup>
