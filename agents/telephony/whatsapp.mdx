@@ -25,7 +25,7 @@ Compared with phone calls, a WhatsApp call has no telephone-network leg, so:
 - A Meta app with the **WhatsApp** product added, and access to its App Dashboard. You need the app's **App ID** and **App secret**.
 - A WhatsApp Business Account (WABA) with a phone number registered for the Cloud API: its **Messaging account ID** and the number's **Phone number ID**. Messaging account ID is the name Meta now shows for the WhatsApp Business Account ID (WABA ID); the value is the same. Find it in the App Dashboard under **Use cases** → **Customize** (on the Connect on WhatsApp use case) → **API Setup**, or in Meta Business Suite under **Settings** → **Accounts** → **Messaging accounts**, where selecting the account shows its ID.
 - A **System User access token** for that app with the `whatsapp_business_management` and `whatsapp_business_messaging` permissions.
-- Calling enabled on the number. The import turns it on for you; Meta grants it once the business has completed Business Verification. A number Meta declines still connects, with calling off and Meta's reason kept on the number (shown on its status badge, and as `status_detail` over the API).
+- Calling enabled on the number. The import turns it on for you; Meta grants it once the business has completed Business Verification. A number Meta declines still connects, with calling off: its status reads **Calling off**, and Meta's reason is on the status card and in `status_detail` over the API. See [Number status](#number-status) for how to turn calling on later.
 
 ## Connect the number
 
@@ -100,6 +100,22 @@ The badge on the panel reads **Pending** until Meta's verification reaches the p
 Bind an agent to the number from its row menu, the same way as for any phone number. The agent must be [published](/agents/deploy/versions-publishing). A call is declined, and no session is created, when the number has no agent, the agent is unpublished, calling is off on the number, the number is not active, or the team has no credit left.
 
 Callers see the call ring and get answered within a few seconds. The session's `caller_number` is the caller's WhatsApp number in E.164 format and `dialed_number` is your business number, so [dynamic variables](/agents/build/dynamic-variables), the inbound call webhook, and your own records all line up.
+
+## Number status
+
+The **Status** column says whether the number can take calls. Anything other than **Active** opens a card with what happened, what to do next, and the fix:
+
+| Status            | What it means                                                                                                 | Fix                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| **Calling off**   | Meta has calling turned off for the number, so WhatsApp shows no call button and calls do not arrive.         | **Turn on calling**, once the business qualifies.                                              |
+| **No webhook**    | Meta has not reached the callback of the number's account yet, so the webhook setup is likely unfinished.     | **Verify configuration**, then finish [the webhook setup](#point-your-meta-app-at-fish-audio). |
+| **Account error** | Meta no longer accepts the access token saved for the account, so calls to its numbers go unanswered.         | **Update credentials**.                                                                        |
+
+The same actions are in the number's row menu.
+
+**Turn on calling** asks Meta again. Meta turns calling on once the business has completed Business Verification, and may decline until your app is subscribed to the `calls` webhook field. A refusal answers `422` with Meta's reason, which also replaces the one on the status card. After calling is on, WhatsApp can take up to 7 days to show the call button to everyone, though most people see it much sooner.
+
+**Update credentials** replaces the System User access token, the App secret, or both, without releasing the number: its agent and the webhook setup stay as they are. Leave a field empty to keep the saved value. The new token must belong to the same Meta app; the platform checks it against the app and subscribes the app to the account again before saving. Use it after rotating a token or a secret too, not only once the account is in error.
 
 ## Manage the number
 
@@ -241,8 +257,9 @@ The response is the updated number, with `whatsapp_settings` showing all four sw
 | Import returns `422`                              | The App secret matches the App ID, the token was issued for this app, and the token has `whatsapp_business_management` and `whatsapp_business_messaging`.                                                                                                                  |
 | Import returns `409`                              | The number is already connected, or the WhatsApp Business Account is connected to another workspace. Release it there first.                                                                                                                                                |
 | The badge stays **Pending**                       | Meta has not verified the callback yet: check the callback URL and the verify token in your Meta app and click **Verify and save** again. A first call verifies the account as well.                                                                                       |
-| Calls are declined or never ring the agent        | The number has an agent bound and the agent is published; calling is on for the number (Meta refuses it on businesses without Business Verification); your Meta app is subscribed to the `calls` webhook field; the team has credit.                                       |
-| The WhatsApp app shows no call button for the number | Meta declined to enable calling when the number was connected; the reason is on the number's status badge. Calling needs a business that has completed Business Verification.                                                                                     |
+| Calls are declined or never ring the agent        | The number's status is **Active** (see [Number status](#number-status)); it has an agent bound and the agent is published; your Meta app is subscribed to the `calls` webhook field; the team has credit.                                                                  |
+| The WhatsApp app shows no call button for the number | The number's status reads **Calling off**: Meta declined to enable calling, and the reason is on the status card. Calling needs a business that has completed Business Verification. Once it has, choose **Turn on calling**; the button can take up to 7 days to appear for everyone. |
+| The number's status reads **Account error**       | Meta stopped accepting the saved access token, usually because it was revoked or rotated. Choose **Update credentials** and enter a current System User token for the same app.                                                                                           |
 
 ## Going further
 
