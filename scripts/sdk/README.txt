@@ -25,7 +25,9 @@ repr=False and APIModel shows it masked in repr and str; TypeScript gets the
 field's paths in the response (`sensitive` on the operation) and hides them
 from util.inspect (console.log). A logger that reads the fields or the JSON
 itself still sees the value. The check refuses a mark the SDKs cannot honour:
-inside a field, beside a list's items, or in a type that holds itself.
+inside a field, beside a list's items, in a type that holds itself, or
+anywhere it ends up in no operation's response (a whole response, a paging
+field, an alias a field does not reach).
 
 What is generated: one thin method per operation, the types (WebhookPayload is
 any webhook, told apart by `event`; not with --only), and

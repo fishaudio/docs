@@ -79,6 +79,36 @@ const CASES = {
       ].schema.properties.download_link = { type: "string", "x-sensitive": true }),
     /agents\.sessions\.list: a credential beside the items \(download_link\)/,
   ],
+  "a credential mark on a whole response": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema["x-sensitive"] = true),
+    /preview\/get\/responses\/200\/content\/application\/json\/schema: x-sensitive here is not hidden/,
+  ],
+  "a credential mark on a paging field": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/sessions"].get.responses["200"].content[
+        "application/json"
+      ].schema.properties.next_cursor["x-sensitive"] = true),
+    /next_cursor: x-sensitive here is not hidden/,
+  ],
+  "a credential mark on an alias inside a list": [
+    ({ spec }) => {
+      spec.components.schemas.PlainLink = { type: "string" };
+      spec.components.schemas.SecretLink = {
+        $ref: "#/components/schemas/PlainLink",
+        "x-sensitive": true,
+      };
+      spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.mirrors = {
+        type: "array",
+        items: { $ref: "#/components/schemas/SecretLink" },
+      };
+    },
+    /SecretLink: x-sensitive here is not hidden/,
+  ],
   "a credential in a type that holds itself": [
     ({ spec }) =>
       (spec.components.schemas.AgentSessionRecordingTrackEntity.properties.next = {
