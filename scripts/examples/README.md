@@ -1,7 +1,7 @@
 # Docs examples
 
 `run-examples.mjs` runs the code examples in these docs pages and in the
-README of each SDK against the real Fish Audio API, the way a developer who
+README of each SDK (and its `docs/guide.md`, where it has one) against the real Fish Audio API, the way a developer who
 copies them would. The [Examples workflow](../../.github/workflows/examples.yaml)
 runs it every day and on pull requests that change a page in scope, so an
 example that a change in the API or an SDK breaks turns CI red that day.
