@@ -17,10 +17,17 @@ const HEADER =
   "// Code generated from the Fish Audio API specification. DO NOT EDIT.\n\npackage fishaudio\n";
 // Upper case in a Go name, as Go spells them (AgentID, not AgentId).
 const INITIALISMS = new Set(
-  "api asr http https id ids ip json llm sip sms ttft tts uri url uuid".split(
+  "api asr http https id ids ip json llm sip sms tcp tls ttft tts udp uri url usd uuid".split(
     " "
   )
 );
+// Words Go spells in mixed case.
+const SPELLED = { ids: "IDs", whatsapp: "WhatsApp" };
+const goWord = w =>
+  SPELLED[w.toLowerCase()] ??
+  (INITIALISMS.has(w.toLowerCase())
+    ? w.toUpperCase()
+    : w[0].toUpperCase() + w.slice(1));
 // Characters of an enum value that a constant spells out.
 const SYMBOLS = { "#": "hash", "*": "star", "+": "plus" };
 // Names a generated type cannot use for a field: its own methods.
@@ -40,13 +47,7 @@ const goName = name =>
     .replace(/^_+/, "")
     .split(/[._\-\s]+/)
     .filter(Boolean)
-    .map(w =>
-      w.toLowerCase() === "ids"
-        ? "IDs"
-        : INITIALISMS.has(w.toLowerCase())
-          ? w.toUpperCase()
-          : w[0].toUpperCase() + w.slice(1)
-    )
+    .map(goWord)
     .join("");
 const lower = name => {
   const go = goName(name);
@@ -321,10 +322,14 @@ ${fields}
 // RawJSON returns the object as the API sent it.
 func (u ${name}) RawJSON() json.RawMessage { return u.raw }
 
-// MarshalJSON writes the member that is set.
+// MarshalJSON writes the member that is set, or else the object as the API
+// sent it, for a member this version of the SDK does not know.
 func (u ${name}) MarshalJSON() ([]byte, error) {
 \tswitch {
 ${sends}\t}
+\tif u.raw != nil {
+\t\treturn u.raw, nil
+\t}
 \treturn nil, errors.New("fishaudio: ${name} has no member set")
 }
 
@@ -343,7 +348,32 @@ ${cases}\t}
   }
 }
 
-export function go(model, { taken = [] } = {}) {
+// A type of the API under its Go name: AgentSessionLlmFallback ->
+// AgentSessionLLMFallback.
+const typeName = name => words(name).map(goWord).join("");
+
+// The model with every type under its Go name.
+function goTypes(model) {
+  const walk = v => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== "object") return v;
+    const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    if (v.kind === "ref") out.name = typeName(v.name);
+    return out;
+  };
+  const renamed = walk(model);
+  for (const t of renamed.types) t.name = typeName(t.name);
+  for (const o of renamed.operations) {
+    if (o.body?.type) o.body.type = typeName(o.body.type);
+    for (const variant of o.body?.variants ?? []) variant.type = typeName(variant.type);
+    if (o.response.type) o.response.type = typeName(o.response.type);
+  }
+  unique(renamed.types.map(t => t.name), "Go type names");
+  return renamed;
+}
+
+export function go(source, { taken = [] } = {}) {
+  const model = goTypes(source);
   const e = new Emitter(model, taken);
   const sent = model.operations.flatMap(({ query, body }) => [
     ...[...query, ...(body?.fields ?? [])].flatMap(f => refs(f.type)),
