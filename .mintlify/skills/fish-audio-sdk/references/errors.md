@@ -56,8 +56,8 @@ except FishAudioError as e:
 
 ### Retries & timeouts (Python)
 
-- **Most calls are sent once.** Text to speech, speech to text, voices, account and the writes of `client.agents` make a single request and raise on failure. Implement your own retry loop if you need one (e.g. back off on `RateLimitError`, `ServerError` and, from 1.10.0, `APIConnectionError`).
-- **Some calls retry by themselves (1.13.0+):** the reads of `client.agents` (every get and list), `client.agents.calls.create()` (with the same `Idempotency-Key` on every attempt, so the call is placed once) and `client.request()` with `GET`. They are sent again after a failed connection, a 408, a 429 or a 5xx, up to `RequestOptions(max_retries=...)` times (2 by default; `0` turns it off) with exponential backoff, and wait for a `Retry-After` of up to 60 s. A timeout is not retried. Before 1.13.0, `max_retries` was a no-op.
+- **Most calls are sent once.** Text to speech, speech to text, voices, account, the writes of `client.agents` and `client.request()` with any method but `GET` make a single request and raise on failure. For text to speech, speech to text and the reads, implement your own retry loop if you need one (e.g. back off on `RateLimitError`, `ServerError` and, from 1.10.0, `APIConnectionError`). Do not resend an agent write blindly: after `APITimeoutError` or `APIConnectionError` it may have been done, so look first (the `list` beside the `create`).
+- **Some calls retry by themselves (1.13.0+):** the reads of `client.agents` (every get and list), `client.request("GET", ...)`, and `client.agents.calls.create()`, which sends the same `Idempotency-Key` on each of its own attempts. Each new `calls.create()` call makes a new key unless you pass one, so a call you repeat yourself can place a second phone call: pass your own `idempotency_key` and reuse it when you repeat the call. They are sent again after a failed connection, a 408, a 429 or a 5xx, up to `RequestOptions(max_retries=...)` times (2 by default; `0` turns it off) with exponential backoff, and wait for a `Retry-After` of up to 60 s. A timeout is not retried. Before 1.13.0, `max_retries` was a no-op.
 - **Timeout** is set on the client: `FishAudio(timeout=240.0)` (seconds, default 240).
 - `RequestOptions(timeout=..., additional_headers=...)` works per request:
 
@@ -93,7 +93,7 @@ try {
     // errors, when present: e.g. [{ field: "page_size", in: "query", code: "out_of_range", ... }]
     console.error("422 validation:", body?.errors || body?.message || err.body || err.message);
   } else if (err instanceof FishAudioTimeoutError) {
-    console.error("timeout:", err.message); // no response within timeoutInSeconds
+    console.error("timeout:", err.message); // no full response within timeoutInSeconds
   } else if (err instanceof FishAudioError) {
     if (err.statusCode === undefined) {
       console.error("no status:", err.message); // a network error or an abort
@@ -116,7 +116,7 @@ What the JS client actually throws for ordinary HTTP requests (`convert`, `voice
 | `TooEarlyError`                                       | 425, not retried (0.6.0+)                                                                    |
 | `TooManyRequestsError` / `ServerError`                | 429 / 500–599, after the SDK's own retries (0.6.0+)                                         |
 | `FishAudioError`                                      | any other non-2xx status; base of every class here; read `.statusCode`, `.body`, `.rawResponse` |
-| `FishAudioTimeoutError` (extends `FishAudioError`)    | no response headers within `timeoutInSeconds`; no `statusCode` (0.6.0+)                     |
+| `FishAudioTimeoutError` (extends `FishAudioError`)    | `timeoutInSeconds` ran out before the response arrived; no `statusCode` (0.6.0+). From 0.11.0 it also covers reading a body that is read whole (`voices.*`, `speechToText.convert`, `user.*`); for `textToSpeech.convert`, which returns a stream, it ends at the response headers. An error response whose body stalls still throws the error for its status, with the timeout as `cause` |
 | `FishAudioError` with no `statusCode`                 | no usable response: the network failed, or your `abortSignal` aborted the request           |
 
 > Every class above extends `FishAudioError`. `instanceof` does not hold between the package's CommonJS and ES module builds, so check `err.statusCode` when an error can cross that boundary.
@@ -133,7 +133,7 @@ All of these extend `FishAudioError`. `err.statusCode` is set when the handshake
 
 ### Retries & timeouts (JavaScript)
 
-- **Automatic retries are built in.** The client retries `408`, `429`, and `>= 500` with exponential backoff (≈1 s base, 60 s cap) plus jitter, honoring `Retry-After`. You don't need to hand-roll a 429 loop. `client.agents` (0.11.0+) retries only its reads and `agents.calls.create()` (with an `Idempotency-Key`); its other writes are sent once.
+- **Automatic retries are built in** for `textToSpeech.convert`, `speechToText.convert`, `voices.*` and `user.*`: the client retries `408`, `429`, and `>= 500` with exponential backoff (≈1 s base, 60 s cap) plus jitter, honoring `Retry-After`. You don't need to hand-roll a 429 loop there. `client.agents` and `client.request()` (0.11.0+) retry only reads (`client.request("GET", ...)` included) and `agents.calls.create()`, which sends one `Idempotency-Key` on all of its own attempts; their other writes are sent once. To repeat `agents.calls.create()` yourself, pass your own `idempotencyKey` and reuse it, or a second phone call can be placed.
 - Tune per call via `requestOptions` (the trailing argument on every HTTP method; `speechToText.convertRealtime` takes `abortSignal`, `timeoutInSeconds` and `headers`, and `textToSpeech.convertRealtime` takes `headers`, `timeoutInSeconds` (0.10.0+, opening the connection) and `autoFlush` (0.8.0+); headers are sent on the WebSocket handshake; see `https://docs.fish.audio/api-reference/sdk/javascript/api-reference#request-options`):
 
 ```ts

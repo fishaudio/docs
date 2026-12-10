@@ -62,7 +62,7 @@ There is no client-level `max_retries` or `default_headers` option in Python. Pe
 
 The `play()` helper is for local/desktop use and shells out to a system tool:
 
-- **Python:** needs `ffmpeg` (or pass `use_ffmpeg=False` to try `mpv`). Install the `[utils]` extra. Missing tools raise `DependencyError` with the install command.
+- **Python:** plays with `ffplay` from ffmpeg by default; `play(audio, use_ffmpeg=False)` plays with sounddevice and soundfile from the `[utils]` extra instead. A missing tool or package raises `DependencyError` with the install command.
 - **JavaScript:** spawns `ffplay` (from ffmpeg) and is **Node-only**.
 
 Install ffmpeg:
