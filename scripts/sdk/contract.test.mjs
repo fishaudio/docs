@@ -240,7 +240,7 @@ test("each credential is found where the response holds it", () => {
   });
 });
 
-test("a credential can be any nullable string, or a $ref to a marked field", () => {
+test("a credential can be any nullable string, a $ref to a marked field, or a marked $ref", () => {
   const spec = JSON.parse(FILES[0]);
   const preview =
     spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses["200"]
@@ -253,12 +253,27 @@ test("a credential can be any nullable string, or a $ref to a marked field", () 
     oneOf: [{ type: "string" }, { type: "null" }],
     "x-sensitive": true,
   };
+  spec.components.schemas.PlainLink = { type: "string" };
+  preview.properties.beside = {
+    $ref: "#/components/schemas/PlainLink",
+    "x-sensitive": true,
+  };
+  preview.properties.wrapped = {
+    allOf: [{ $ref: "#/components/schemas/PlainLink" }],
+    "x-sensitive": true,
+  };
   const found = [];
   applyOverlay(spec, YAML.parse(FILES[1]), found);
   const model = buildModel(spec, YAML.parse(FILES[2]), found);
   assert.deepEqual(found, []);
   const op = model.operations.find(o => o.name === "agents.background_sounds.get_preview");
-  assert.deepEqual(op.response.sensitive, [["url"], ["mirror"], ["other"]]);
+  assert.deepEqual(op.response.sensitive, [
+    ["url"],
+    ["mirror"],
+    ["other"],
+    ["beside"],
+    ["wrapped"],
+  ]);
 });
 
 // A new operation is named in the overlay first, and in the API later.

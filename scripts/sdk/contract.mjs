@@ -501,9 +501,16 @@ class TypeTable {
 
   // A credential in a response: kept for the caller, hidden when printed.
   // A field can also be a $ref to a marked field of another schema.
+  // The mark counts wherever it is on the way: beside a $ref, on an allOf
+  // wrapper, or on the schema at the end.
   sensitive(schema, direction, where) {
     const own = schema.$ref || schema.allOf ? this.resolve(schema) : schema;
-    if (!own["x-sensitive"]) return false;
+    let marked = false;
+    for (let node = schema; node; ) {
+      marked ||= Boolean(node["x-sensitive"]);
+      node = node.$ref ? this.pointer(node.$ref) : node.allOf?.[0];
+    }
+    if (!marked) return false;
     const options =
       own.anyOf ??
       own.oneOf ??
