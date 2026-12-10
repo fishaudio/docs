@@ -323,12 +323,17 @@ ${fields}
 func (u ${name}) RawJSON() json.RawMessage { return u.raw }
 
 // MarshalJSON writes the member that is set, or else the object as the API
-// sent it, for a member this version of the SDK does not know.
+// sent it, for a member this version of the SDK does not know. A member it
+// knows that the caller took out is not sent again.
 func (u ${name}) MarshalJSON() ([]byte, error) {
 \tswitch {
 ${sends}\t}
 \tif u.raw != nil {
-\t\treturn u.raw, nil
+\t\tswitch tag, _ := unionTag(u.raw, ${JSON.stringify(tag)}); tag {
+\t\tcase ${values.map(v => JSON.stringify(v)).join(", ")}:
+\t\tdefault:
+\t\t\treturn u.raw, nil
+\t\t}
 \t}
 \treturn nil, errors.New("fishaudio: ${name} has no member set")
 }
