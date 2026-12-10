@@ -412,6 +412,7 @@ function serviceFile({ path, children, operations }, e) {
   const usesContext = operations.length > 0;
   const imports = [
     ...(usesContext ? ["context"] : []),
+    "fmt",
     ...(methods.includes("strconv.Itoa(") ? ["strconv"] : []),
     ...(methods.includes(" * time.Second") ? ["time"] : []),
   ];
@@ -425,6 +426,9 @@ func new${name}(c *Client) *${name} {
 \t\tclient: c,
 ${build}\t}
 }
+
+// Format prints the service without the client's API key.
+func (s ${name}) Format(f fmt.State, _ rune) { formatService(f, "${name}", s.client) }
 ${methods ? `\n${methods}` : ""}`;
 }
 
