@@ -52,6 +52,8 @@ test("an entry is read as exactly that one argument", () => {
     "First paragraph.\n\nExample: live calls only.",
     // Several in a row.
     `${"a: b ".repeat(40)}`,
+    "https://example.org/specifications/voice-tool-schema/v4/reference Note: default: pending",
+    `${"https://example.org/a/very/long/path/segment ".repeat(3)}Note: default: pending x: y`,
   ];
   for (const text of cases)
     for (let shift = 0; shift < 12; shift++) {
@@ -78,6 +80,16 @@ test("wrapping keeps every word in order", () => {
     const text = words.join(" ");
     const body = entry("name", text);
     assert.equal(body.split(/\s+/).join(" "), `name: ${text}`);
+    assert.deepEqual(entries(body), ["name"], body);
+  }
+});
+
+test("wrapping ends on long words followed by entry-like words", () => {
+  for (let n = 0; n < 300; n++) {
+    const words = Array.from({ length: 30 }, (_, i) =>
+      (n + i) % 3 === 0 ? `k${i}:` : (n * i) % 4 === 0 ? "w".repeat(60 + (i % 20)) : word(((n + i) * 7) % 9 + 1)
+    );
+    const body = entry("name", words.join(" "));
     assert.deepEqual(entries(body), ["name"], body);
   }
 });

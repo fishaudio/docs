@@ -139,30 +139,35 @@ const ENTRY_FORMS = [
 export const startsEntry = line => ENTRY_FORMS.some(form => form.test(line));
 
 // Greedy wrap to `width`, except that no line after the first may read as an
-// entry: the line before gives it its last word, or, when that would leave the
-// line before with a single word (for an entry, its name alone), the line takes
-// the offending word up and runs past `width`.
+// entry. Reading as an entry only gets more likely as a line grows, so a break
+// before word `s` is safe when the whole rest of the block from `s` does not
+// read as one. At a full line, break at the latest safe word that leaves the
+// line at least two words (for an entry, not its name alone); with none, the
+// line runs past `width`. Every break moves the line start forward, so this ends.
 function wrapBlock(block, width) {
   const words = block.split(/\s+/);
-  const breaks = new Set();
-  const joins = new Set();
-  for (;;) {
-    const lines = [[]];
-    words.forEach((word, i) => {
-      const line = lines.at(-1);
-      const full = line.join(" ").length + 1 + word.length > width;
-      if (line.length && !joins.has(i) && (breaks.has(i) || full))
-        lines.push([word]);
-      else line.push(word);
-    });
-    const text = lines.map(line => line.join(" "));
-    const bad = text.findIndex((line, i) => i > 0 && startsEntry(line));
-    if (bad < 0) return text.join("\n");
-    const start = lines.slice(0, bad).flat().length;
-    breaks.delete(start);
-    if (lines[bad - 1].length > 2) breaks.add(start - 1);
-    else joins.add(start);
+  const safe = s => !startsEntry(words.slice(s).join(" "));
+  const lines = [];
+  let start = 0;
+  let length = words[0].length;
+  for (let i = 1; i < words.length; i++) {
+    if (length + 1 + words[i].length <= width) {
+      length += 1 + words[i].length;
+      continue;
+    }
+    let s = i;
+    while (s >= start + 2 && !safe(s)) s--;
+    if (s < start + 2 && !(s === start + 1 && i === start + 1 && safe(s))) {
+      length += 1 + words[i].length;
+      continue;
+    }
+    lines.push(words.slice(start, s).join(" "));
+    start = s;
+    i = s;
+    length = words[s].length;
   }
+  lines.push(words.slice(start).join(" "));
+  return lines.join("\n");
 }
 
 export function wrap(text, width) {
