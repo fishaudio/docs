@@ -325,13 +325,11 @@ ${sends}\t}
 // UnmarshalJSON sets the member that the ${JSON.stringify(tag)} field names.
 func (u *${name}) UnmarshalJSON(data []byte) error {
 \t*u = ${name}{raw: append(json.RawMessage(nil), data...)}
-\tvar head struct {
-\t\tTag string \`json:${JSON.stringify(tag)}\`
-\t}
-\tif json.Unmarshal(data, &head) != nil {
+\ttag, ok := unionTag(data, ${JSON.stringify(tag)})
+\tif !ok {
 \t\treturn nil
 \t}
-\tswitch head.Tag {
+\tswitch tag {
 ${cases}\t}
 \treturn nil
 }
