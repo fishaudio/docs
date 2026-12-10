@@ -58,6 +58,13 @@ const CASES = {
       )),
     /(GET|POST) \/v1\/agent\/new: no operationId/,
   ],
+  "a credential marked in a request": [
+    ({ spec }) =>
+      (spec.components.schemas.AgentTransferDestinationPatch.properties.auth_password[
+        "x-sensitive"
+      ] = true),
+    /auth_password: x-sensitive is for a string in a response/,
+  ],
   "an operation without a row": [
     ({ rows }) => delete rows["agents.sessions.end"],
     /agents\.sessions\.end: no row/,
@@ -191,6 +198,26 @@ for (const [name, [change, expected]] of Object.entries(CASES)) {
     assert.match(problems(change).join("\n"), expected);
   });
 }
+
+test("each credential is found where the response holds it", () => {
+  const spec = JSON.parse(FILES[0]);
+  const found = [];
+  applyOverlay(spec, YAML.parse(FILES[1]), found);
+  const model = buildModel(spec, YAML.parse(FILES[2]), found);
+  assert.deepEqual(found, []);
+  const paths = Object.fromEntries(
+    model.operations
+      .filter(o => o.response.sensitive?.length)
+      .map(o => [o.name, o.response.sensitive.map(p => p.join("."))])
+  );
+  assert.deepEqual(paths, {
+    "agents.tools.rotate_signing_secret": ["secret"],
+    "agents.sessions.create": ["token"],
+    "agents.sessions.listen": ["token"],
+    "agents.sessions.get_recording": ["tracks.*.url", "transfers.*.tracks.*.url"],
+    "agents.background_sounds.get_preview": ["url"],
+  });
+});
 
 // A new operation is named in the overlay first, and in the API later.
 test("some names can be in the spec and the others in the overlay", () => {

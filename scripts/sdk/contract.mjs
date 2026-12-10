@@ -78,7 +78,7 @@ function merge(into, from) {
 // What a schema may say. Anything else could change what an SDK must send, so it
 // is an error until the generator knows it, and never skipped.
 const NOTES =
-  "title description default examples example deprecated discriminator".split(
+  "title description default examples example deprecated discriminator x-sensitive".split(
     " "
   );
 const LIMITS =
@@ -149,7 +149,48 @@ export function buildModel(spec, rows, problems) {
       types.use(jsonSchema(item.post.responses["200"]), "request", event),
   }));
 
-  return { operations, webhooks, types: types.all() };
+  const all = types.all();
+  const byName = new Map(all.map(t => [t.name, t]));
+  for (const { response } of operations) {
+    if (response.kind === "object") {
+      response.sensitive = sensitivePaths({ kind: "ref", name: response.type }, byName);
+    } else if (response.kind === "page" && response.item) {
+      response.sensitive = [
+        ...sensitivePaths(response.item, byName).map(p => [response.items, "*", ...p]),
+        ...response.extra.flatMap(f =>
+          f.sensitive ? [[f.name]] : sensitivePaths(f.type, byName).map(p => [f.name, ...p])
+        ),
+      ];
+    }
+  }
+  return { operations, webhooks, types: all };
+}
+
+// Where the credentials are in a response: a path of field names, "*" for
+// every item of a list or value of a map. A language whose objects cannot hide
+// a field themselves uses it to find them.
+function sensitivePaths(type, byName, seen = new Set()) {
+  switch (type.kind) {
+    case "ref": {
+      if (seen.has(type.name)) return [];
+      const inner = new Set([...seen, type.name]);
+      return (byName.get(type.name)?.fields ?? []).flatMap(f =>
+        f.sensitive
+          ? [[f.name]]
+          : sensitivePaths(f.type, byName, inner).map(p => [f.name, ...p])
+      );
+    }
+    case "array":
+      return sensitivePaths(type.items, byName, seen).map(p => ["*", ...p]);
+    case "map":
+      return sensitivePaths(type.values, byName, seen).map(p => ["*", ...p]);
+    case "union": {
+      const paths = type.of.flatMap(t => sensitivePaths(t, byName, seen));
+      return [...new Map(paths.map(p => [p.join("."), p])).values()];
+    }
+    default:
+      return [];
+  }
 }
 
 const jsonSchema = node => node?.content?.["application/json"]?.schema;
@@ -438,7 +479,20 @@ class TypeTable {
       required: object.required?.includes(name) ?? false,
       description: schema.description ?? "",
       deprecated: Boolean(schema.deprecated),
+      sensitive: this.sensitive(schema, direction, `${where}.${name}`),
     }));
+  }
+
+  // A credential in a response: kept for the caller, hidden when printed.
+  sensitive(schema, direction, where) {
+    if (!schema["x-sensitive"]) return false;
+    const strings = (schema.anyOf ?? [schema]).every(s =>
+      ["string", "null"].includes(s.type)
+    );
+    if (direction !== "response" || !strings) {
+      this.problems.push(`${where}: x-sensitive is for a string in a response`);
+    }
+    return true;
   }
 
   known(schema, where) {
