@@ -54,9 +54,9 @@ Never hardcode a key in source. If neither the argument nor `FISH_API_KEY` is se
 | Request timeout    | `timeout=240.0` (seconds)           | per-call `requestOptions.timeoutInSeconds` |
 | Custom HTTP client | `httpx_client=`                     | (not exposed)                              |
 
-> Python caveat: if you pass your own `httpx_client`, your `base_url` and `timeout` are **not** applied to it. Pre-configure those on the client you inject. The SDK still adds the `Authorization` header to every request.
+> Python caveat: if you pass your own `httpx_client`, your `timeout` is **not** applied to it (it keeps its own; httpx defaults to 5 s), and `base_url` is used only when that client has no base URL of its own. Pre-configure the timeout on the client you inject. The SDK still adds the `Authorization` header to every request.
 
-There is no client-level `max_retries` or `default_headers` option in Python. Per-request headers go through `request_options`. See [errors.md](errors.md) for retry/timeout behavior.
+There is no client-level `max_retries` or `default_headers` option in Python. Per-request headers and `max_retries` go through `request_options`. See [errors.md](errors.md) for retry/timeout behavior.
 
 ## Local audio playback
 

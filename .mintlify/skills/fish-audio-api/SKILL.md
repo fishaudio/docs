@@ -534,9 +534,9 @@ releases use `extra_headers=` or import from `websockets.legacy.client`.
 
 This example sends all of its text before it reads. For text that arrives while
 audio is playing, such as an LLM stream, use the SDK:
-`https://docs.fish.audio/features/text-to-speech/realtime`. The released Python
-SDK (`fish-audio-sdk` 1.8.1) does not yet raise on a standalone `error` event: it
-keeps waiting. This is fixed in the SDK repository and ships with the next release.
+`https://docs.fish.audio/features/text-to-speech/realtime`. The Python SDK raises
+`WebSocketError` on a standalone `error` event from `fish-audio-sdk` 1.9.0; 1.8.1
+and earlier keep waiting.
 
 ```python
 import asyncio, os, msgpack, websockets
