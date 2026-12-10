@@ -151,16 +151,25 @@ export function buildModel(spec, rows, problems) {
 
   const all = types.all();
   const byName = new Map(all.map(t => [t.name, t]));
-  for (const { response } of operations) {
+  for (const { name, response } of operations) {
+    const fail = message => problems.push(`${name}: ${message}`);
     if (response.kind === "object") {
-      response.sensitive = sensitivePaths({ kind: "ref", name: response.type }, byName);
+      response.sensitive = sensitivePaths(
+        { kind: "ref", name: response.type },
+        byName,
+        fail
+      );
     } else if (response.kind === "page" && response.item) {
-      response.sensitive = [
-        ...sensitivePaths(response.item, byName).map(p => [response.items, "*", ...p]),
-        ...response.extra.flatMap(f =>
-          f.sensitive ? [[f.name]] : sensitivePaths(f.type, byName).map(p => [f.name, ...p])
-        ),
-      ];
+      response.sensitive = sensitivePaths(response.item, byName, fail).map(
+        p => [response.items, "*", ...p]
+      );
+      // A page is built anew from the response, so only its items keep a mark.
+      const beside = response.extra.filter(
+        f => f.sensitive || sensitivePaths(f.type, byName, fail).length
+      );
+      if (beside.length) {
+        fail(`a credential beside the items (${beside.map(f => f.name)}) is not hidden`);
+      }
     }
   }
   return { operations, webhooks, types: all };
@@ -169,23 +178,30 @@ export function buildModel(spec, rows, problems) {
 // Where the credentials are in a response: a path of field names, "*" for
 // every item of a list or value of a map. A language whose objects cannot hide
 // a field themselves uses it to find them.
-function sensitivePaths(type, byName, seen = new Set()) {
+const quiet = () => {};
+function sensitivePaths(type, byName, fail, seen = new Set()) {
   switch (type.kind) {
     case "ref": {
-      if (seen.has(type.name)) return [];
+      if (seen.has(type.name)) {
+        // A type within itself has no end of paths.
+        if (fail !== quiet && sensitivePaths(type, byName, quiet).length) {
+          fail(`a credential in ${type.name}, which holds itself, is not hidden`);
+        }
+        return [];
+      }
       const inner = new Set([...seen, type.name]);
       return (byName.get(type.name)?.fields ?? []).flatMap(f =>
         f.sensitive
           ? [[f.name]]
-          : sensitivePaths(f.type, byName, inner).map(p => [f.name, ...p])
+          : sensitivePaths(f.type, byName, fail, inner).map(p => [f.name, ...p])
       );
     }
     case "array":
-      return sensitivePaths(type.items, byName, seen).map(p => ["*", ...p]);
+      return sensitivePaths(type.items, byName, fail, seen).map(p => ["*", ...p]);
     case "map":
-      return sensitivePaths(type.values, byName, seen).map(p => ["*", ...p]);
+      return sensitivePaths(type.values, byName, fail, seen).map(p => ["*", ...p]);
     case "union": {
-      const paths = type.of.flatMap(t => sensitivePaths(t, byName, seen));
+      const paths = type.of.flatMap(t => sensitivePaths(t, byName, fail, seen));
       return [...new Map(paths.map(p => [p.join("."), p])).values()];
     }
     default:
@@ -475,7 +491,7 @@ class TypeTable {
     if (odd) this.problems.push(`${where}: ${odd} cannot be a field`);
     return Object.entries(object.properties ?? {}).map(([name, schema]) => ({
       name,
-      type: this.type(schema, direction, `${where}.${name}`),
+      type: this.type(schema, direction, `${where}.${name}`, true),
       required: object.required?.includes(name) ?? false,
       description: schema.description ?? "",
       deprecated: Boolean(schema.deprecated),
@@ -484,10 +500,16 @@ class TypeTable {
   }
 
   // A credential in a response: kept for the caller, hidden when printed.
+  // A field can also be a $ref to a marked field of another schema.
   sensitive(schema, direction, where) {
-    if (!schema["x-sensitive"]) return false;
-    const strings = (schema.anyOf ?? [schema]).every(s =>
-      ["string", "null"].includes(s.type)
+    const own = schema.$ref || schema.allOf ? this.resolve(schema) : schema;
+    if (!own["x-sensitive"]) return false;
+    const options =
+      own.anyOf ??
+      own.oneOf ??
+      (Array.isArray(own.type) ? own.type.map(type => ({ type })) : [own]);
+    const strings = options.every(s =>
+      ["string", "null"].includes(this.resolve(s).type)
     );
     if (direction !== "response" || !strings) {
       this.problems.push(`${where}: x-sensitive is for a string in a response`);
@@ -508,18 +530,24 @@ class TypeTable {
     }
   }
 
-  type(schema, direction, where) {
+  // `field`: the schema is a field's own, where x-sensitive is read.
+  type(schema, direction, where, field = false) {
+    if (schema["x-sensitive"] && !field) {
+      this.problems.push(
+        `${where}: x-sensitive is read only on a field of an object`
+      );
+    }
     if (schema.$ref) {
       const target = this.resolve(schema);
       // A $ref into another schema's property is that property's type.
       if (schema.$ref.split("/").length === 4 && target.properties) {
         return this.use(schema, direction, where);
       }
-      return this.type(target, direction, where);
+      return this.type(target, direction, where, field);
     }
     if (schema.allOf) {
       this.resolve(schema);
-      return this.type(schema.allOf[0], direction, where);
+      return this.type(schema.allOf[0], direction, where, field);
     }
     this.known(schema, where);
     const options = schema.anyOf ?? schema.oneOf;
@@ -529,7 +557,7 @@ class TypeTable {
     if (Array.isArray(schema.type)) {
       return union(
         schema.type.map(type =>
-          this.type({ ...schema, type }, direction, where)
+          this.type({ ...schema, type }, direction, where, field)
         )
       );
     }

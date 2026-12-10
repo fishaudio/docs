@@ -65,6 +65,27 @@ const CASES = {
       ] = true),
     /auth_password: x-sensitive is for a string in a response/,
   ],
+  "a credential marked inside a field": [
+    ({ spec }) =>
+      (spec.components.schemas.AgentSessionRecordingTrackEntity.properties.url.anyOf[0][
+        "x-sensitive"
+      ] = true),
+    /x-sensitive is read only on a field of an object/,
+  ],
+  "a credential beside the items of a list": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/sessions"].get.responses["200"].content[
+        "application/json"
+      ].schema.properties.download_link = { type: "string", "x-sensitive": true }),
+    /agents\.sessions\.list: a credential beside the items \(download_link\)/,
+  ],
+  "a credential in a type that holds itself": [
+    ({ spec }) =>
+      (spec.components.schemas.AgentSessionRecordingTrackEntity.properties.next = {
+        $ref: "#/components/schemas/AgentSessionRecordingTrackEntity",
+      }),
+    /a credential in AgentSessionRecordingTrack, which holds itself/,
+  ],
   "an operation without a row": [
     ({ rows }) => delete rows["agents.sessions.end"],
     /agents\.sessions\.end: no row/,
@@ -217,6 +238,27 @@ test("each credential is found where the response holds it", () => {
     "agents.sessions.get_recording": ["tracks.*.url", "transfers.*.tracks.*.url"],
     "agents.background_sounds.get_preview": ["url"],
   });
+});
+
+test("a credential can be any nullable string, or a $ref to a marked field", () => {
+  const spec = JSON.parse(FILES[0]);
+  const preview =
+    spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses["200"]
+      .content["application/json"].schema;
+  preview.properties.url.type = ["string", "null"];
+  preview.properties.mirror = {
+    $ref: "#/components/schemas/AgentSessionRecordingTrackEntity/properties/url",
+  };
+  preview.properties.other = {
+    oneOf: [{ type: "string" }, { type: "null" }],
+    "x-sensitive": true,
+  };
+  const found = [];
+  applyOverlay(spec, YAML.parse(FILES[1]), found);
+  const model = buildModel(spec, YAML.parse(FILES[2]), found);
+  assert.deepEqual(found, []);
+  const op = model.operations.find(o => o.name === "agents.background_sounds.get_preview");
+  assert.deepEqual(op.response.sensitive, [["url"], ["mirror"], ["other"]]);
 });
 
 // A new operation is named in the overlay first, and in the API later.

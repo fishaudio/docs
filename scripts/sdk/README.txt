@@ -20,9 +20,12 @@ The API has a new operation: the check names it. Give it a name in overlay.yaml
 and a row in sdk.yaml, then generate both SDKs. A name is public once released.
 
 x-sensitive (a signed URL, a token, a secret): the SDKs keep the value for the
-caller and mask it when the object is printed. Python declares the field with
-repr=False and APIModel shows it masked; TypeScript gets the field's paths in
-the response (`sensitive` on the operation) and hides them from util.inspect.
+caller and mask it in the object's text form. Python declares the field with
+repr=False and APIModel shows it masked in repr and str; TypeScript gets the
+field's paths in the response (`sensitive` on the operation) and hides them
+from util.inspect (console.log). A logger that reads the fields or the JSON
+itself still sees the value. The check refuses a mark the SDKs cannot honour:
+inside a field, beside a list's items, or in a type that holds itself.
 
 What is generated: one thin method per operation, the types (WebhookPayload is
 any webhook, told apart by `event`; not with --only), and
