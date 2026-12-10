@@ -1,5 +1,5 @@
 // Writes the generated part of one SDK into its checkout:
-//   node generate.mjs typescript|python <checkout> [--only name,name]
+//   node generate.mjs typescript|python|go <checkout> [--only name,name]
 
 import { execFileSync } from "node:child_process";
 import {
@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -17,10 +18,13 @@ import { dirname, join } from "node:path";
 import { loadContract, sha256 } from "./contract.mjs";
 import { slice } from "./emit.mjs";
 import * as fixtures from "./fixtures.mjs";
+import { go } from "./go.mjs";
 import { python } from "./python.mjs";
 import { typescript } from "./typescript.mjs";
 
-const EMITTERS = { python, typescript };
+const EMITTERS = { python, typescript, go };
+// Go keeps test data where its tools skip it; the file is the same.
+const FIXTURES = { go: "testdata/agents.json" };
 // In the format of sha256sum, so a checkout verifies itself:
 //   shasum -a 256 -c generated.sha256
 const MANIFEST = "generated.sha256";
@@ -32,7 +36,7 @@ if (
   (flag && (flag !== "--only" || !only))
 ) {
   console.error(
-    "usage: generate.mjs typescript|python <checkout> [--only name,name]"
+    "usage: generate.mjs typescript|python|go <checkout> [--only name,name]"
   );
   process.exit(2);
 }
@@ -43,11 +47,18 @@ if (problems.length) {
 }
 
 const at = path => join(checkout, path);
-const part = only ? slice(model, only.split(",")) : model;
+const fixturesPath = FIXTURES[language] ?? fixtures.PATH;
+// Go's webhook verifier returns the payload types, so they come with any slice.
+const part = only
+  ? {
+      ...slice(model, only.split(",")),
+      ...(language === "go" ? { webhooks: model.webhooks } : {}),
+    }
+  : model;
 // --only is for a checkout that has no more than that: the types and the list of
 // files are written as a whole, so every other operation would be lost.
-if (only && existsSync(at(fixtures.PATH))) {
-  const lost = JSON.parse(readFileSync(at(fixtures.PATH), "utf8"))
+if (only && existsSync(at(fixturesPath))) {
+  const lost = JSON.parse(readFileSync(at(fixturesPath), "utf8"))
     .map(call => call.name)
     .filter(name => !part.operations.some(o => o.name === name));
   if (lost.length) {
@@ -58,11 +69,12 @@ if (only && existsSync(at(fixtures.PATH))) {
     process.exit(1);
   }
 }
-const files = EMITTERS[language](part).set(
-  fixtures.PATH,
+const files = EMITTERS[language](part, { taken: goNames() }).set(
+  fixturesPath,
   fixtures.fixtures(part)
 );
 if (language === "python") layOut(files);
+if (language === "go") gofmt(files);
 
 // Nothing is written before all of it is known to be fine: a file that is there
 // must be one this generator wrote, or already be what it would write.
@@ -130,5 +142,34 @@ function layOut(files) {
     }
   } finally {
     rmSync(dir, { recursive: true });
+  }
+}
+
+// The exported names of the Go checkout's own code, which a generated name
+// must not take.
+function goNames() {
+  if (language !== "go") return [];
+  const generated = existsSync(at(MANIFEST))
+    ? readFileSync(at(MANIFEST), "utf8")
+    : "";
+  const names = new Set();
+  for (const file of readdirSync(checkout)) {
+    if (!file.endsWith(".go") || file.endsWith("_test.go")) continue;
+    if (generated.includes(`  ${file}\n`)) continue;
+    const text = readFileSync(at(file), "utf8");
+    for (const m of text.matchAll(/^(?:type|func|var|const)\s+([A-Z]\w*)/gm))
+      names.add(m[1]);
+    for (const m of text.matchAll(/^\t([A-Z]\w*)(?:\s+[\w.[\]]+)?\s+=/gm)) names.add(m[1]);
+  }
+  return [...names];
+}
+
+function gofmt(files) {
+  for (const [path, text] of files) {
+    if (!path.endsWith(".go")) continue;
+    files.set(
+      path,
+      execFileSync("gofmt", [], { input: text, encoding: "utf8", cwd: checkout })
+    );
   }
 }

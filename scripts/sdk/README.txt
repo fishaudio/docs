@@ -1,4 +1,4 @@
-The Agent part of the Python and TypeScript SDKs is generated from here.
+The Agent part of the Python, TypeScript and Go SDKs is generated from here.
 
   api-reference/openapi.json   the API, synced from production; never edited
   api-reference/overlay.yaml   what the SDKs need and the spec does not say: a
@@ -14,18 +14,22 @@ None of it is a page of the docs: .mintignore keeps these files out of the site.
   npm test --prefix scripts/sdk           the check catches what it must
   npm run generate --prefix scripts/sdk -- python <fish-audio-python checkout>
   npm run generate --prefix scripts/sdk -- typescript <fish-audio-typescript checkout>
+  npm run generate --prefix scripts/sdk -- go <fish-audio-go checkout>
 
 The API has a new operation: the check names it. Give it a name in overlay.yaml
-and a row in sdk.yaml, then generate both SDKs. A name is public once released.
+and a row in sdk.yaml, then generate the three SDKs. A name is public once released.
 
 What is generated: one thin method per operation, the types (WebhookPayload is
 any webhook, told apart by `event`; not with --only), and
-tests/fixtures/agents.json, which is the same file in both SDKs. Requests,
+tests/fixtures/agents.json (testdata/agents.json in Go), which is the same file in
+the three SDKs. Requests,
 retries, errors and pages are hand-written in each SDK, and so is
 agents.tests.batches.wait (CUSTOM in typescript.mjs, BASE in python.mjs). generated.sha256 in the
 SDK lists the generated files; the generator does not overwrite one that was
 edited by hand, and `shasum -a 256 -c generated.sha256` finds it.
 
 contract.mjs reads the three files into a model with nothing language-specific;
-typescript.mjs and python.mjs write it out. Python is laid out by the ruff of
-the Python checkout.
+typescript.mjs, python.mjs and go.mjs write it out. Python is laid out by the
+ruff of the Python checkout, Go by gofmt. Go's generated names are checked
+against the names the Go checkout already declares, and --only keeps the
+webhook types for Go.
