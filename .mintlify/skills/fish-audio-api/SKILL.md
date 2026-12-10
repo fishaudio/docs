@@ -288,7 +288,7 @@ Response fields:
 ```bash
 curl --request POST https://api.fish.audio/v1/asr \
   --header "Authorization: Bearer $FISH_API_KEY" \
-  --header "model: transcribe-1-pro" \
+  --header "model: transcribe-2-pro" \
   --form "audio=@input.wav" \
   --form "ignore_timestamps=false"
 ```
@@ -303,7 +303,7 @@ with open("input.wav", "rb") as f:
         "https://api.fish.audio/v1/asr",
         headers={
             "Authorization": f"Bearer {os.environ['FISH_API_KEY']}",
-            "model": "transcribe-1-pro",
+            "model": "transcribe-2-pro",
         },
         files={"audio": f},
         data={"ignore_timestamps": "false"},
@@ -312,7 +312,7 @@ with open("input.wav", "rb") as f:
     )
 if r.is_error:
     try:
-        err = r.json()  # {status, message}; transcribe-1-pro adds code, request_id
+        err = r.json()  # {status, message}; the Pro models add code, request_id
     except ValueError:
         err = {"status": r.status_code, "message": r.text}  # edge errors may not be JSON
     raise RuntimeError(f"ASR failed: {err}")
@@ -342,7 +342,7 @@ const res = await fetch("https://api.fish.audio/v1/asr", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.FISH_API_KEY}`,
-    model: "transcribe-1-pro",
+    model: "transcribe-2-pro",
   },
   body: form,
   signal: AbortSignal.timeout(900_000),
@@ -355,7 +355,7 @@ for (const turn of result.speaker_turns ?? []) {
 }
 ```
 
-MessagePack instead of multipart: send `msgpack.packb({"audio": audio_bytes, "ignore_timestamps": False}, use_bin_type=True)` with `Content-Type: application/msgpack` and the same `model: transcribe-1-pro` header; values are typed (booleans, integers), and `audio` must be raw bytes (`bin`).
+MessagePack instead of multipart: send `msgpack.packb({"audio": audio_bytes, "ignore_timestamps": False}, use_bin_type=True)` with `Content-Type: application/msgpack` and the same `model: transcribe-2-pro` header; values are typed (booleans, integers), and `audio` must be raw bytes (`bin`).
 
 ### If you use `transcribe-2-pro`
 
@@ -375,8 +375,8 @@ Send `model: transcribe-2-pro`. Everything above applies, including the response
 - Fields: send only `audio`, `language`, and `ignore_timestamps`. The other fields apply to the Pro models; send them only with `model: transcribe-1-pro` or `model: transcribe-2-pro`.
 - Response: `text`, `duration`, `segments`, and, when the language is known, `language` and `language_code`. Speaker markers, `speaker_turns`, and `request_id` are Pro model features.
 - Errors: rely only on `status` and `message`.
-- Limits: up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. A request over the size limit returns 413 or 400. For recordings longer than a few minutes, use `transcribe-1-pro`. A long request can fail with 503 when it exceeds the processing-time limit; retry, and if it keeps failing, use `transcribe-1-pro` or split the audio.
-- Formats: WAV, MP3, AAC (including M4A/MP4), FLAC, and Ogg (Opus or Vorbis). Convert WebM recordings (for example, from a browser's MediaRecorder) to Ogg/Opus, MP3, or WAV first, or use `transcribe-1-pro`.
+- Limits: up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. A request over the size limit returns 413 or 400. For recordings longer than a few minutes, use `transcribe-2-pro`. A long request can fail with 503 when it exceeds the processing-time limit; retry, and if it keeps failing, use `transcribe-1-pro` or split the audio.
+- Formats: WAV, MP3, AAC (including M4A/MP4), FLAC, and Ogg (Opus or Vorbis). Convert WebM recordings (for example, from a browser's MediaRecorder) to Ogg/Opus, MP3, or WAV first, or use `transcribe-2-pro`.
 
 ## Voice Design: `POST /v1/voice-design`
 
@@ -534,9 +534,9 @@ releases use `extra_headers=` or import from `websockets.legacy.client`.
 
 This example sends all of its text before it reads. For text that arrives while
 audio is playing, such as an LLM stream, use the SDK:
-`https://docs.fish.audio/features/text-to-speech/realtime`. The released Python
-SDK (`fish-audio-sdk` 1.8.1) does not yet raise on a standalone `error` event: it
-keeps waiting. This is fixed in the SDK repository and ships with the next release.
+`https://docs.fish.audio/features/text-to-speech/realtime`. The Python SDK raises
+`WebSocketError` on a standalone `error` event from `fish-audio-sdk` 1.9.0; 1.8.1
+and earlier keep waiting.
 
 ```python
 import asyncio, os, msgpack, websockets
@@ -654,4 +654,4 @@ S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags i
 - User wants dialogue between multiple speakers → `POST /v1/tts` on `s3-pro` with `reference_id` array and `<|speaker:N|>` tags.
 - User is streaming tokens from an LLM and wants speech to play as it arrives → WebSocket `/v1/tts/live`.
 - User wants a persistent custom voice they can reuse → `POST /model` first, then reuse the returned `_id` as `reference_id`.
-- User wants a transcript → `POST /v1/asr` with the `model: transcribe-1-pro` header (send it on every request; without it, the request runs on `transcribe-1`).
+- User wants a transcript → `POST /v1/asr` with the `model: transcribe-2-pro` header (send it on every request; without it, the request runs on `transcribe-1`).
