@@ -1,0 +1,51 @@
+---
+openapi: get /v1/agent/billing/charge-records
+title: "List Voice Agent Charge Records"
+sidebarTitle: "List Charge Records"
+description: "List every agent charge of your team, newest first: what each fee was for, its quantity and rate, and which credit paid it"
+icon: "receipt"
+iconType: "solid"
+---
+
+Each record is one fee: the minutes, phone surcharge, LLM tokens, or transferred call time of a session, the rent of a phone number, or a Simulation test run. Records cover every workspace of your team.
+
+- **One session:** pass `session_id`. The `cost` of its records adds up to the session's `cost` in [Get Voice Agent Session](/api-reference/endpoint/agent/get-agent-session).
+- **A range of days:** pass `from`, `to`, and `timezone` together. Both days count, the range is at most 90 days, and `to` can't be later than today in `timezone`. Leave all three out to list every record. Passing only some of them returns `422`.
+- **New kinds:** more `kind` values may be added. Treat one you don't recognize as another fee.
+
+## Cost
+
+Sessions, charge records, and [Get Voice Agent Usage](/api-reference/endpoint/agent/get-agent-usage) all report money in the same `cost` object:
+
+| Field                     | What it is                                              |
+| ------------------------- | ------------------------------------------------------- |
+| `total_usd`               | The whole cost                                          |
+| `trial_credit_usd`        | The part trial credit paid                              |
+| `subscription_credit_usd` | The part subscription credit paid                       |
+| `api_credit_usd`          | The part API credit paid                                |
+| `overage_usd`             | The part billed as overage under an Enterprise contract |
+
+- The four parts never overlap and add up to `total_usd`, so you can sum them across sessions, days, and records.
+- Amounts are decimal strings in USD, such as `"0.0315"`. Parse them as decimals, not floats, to keep sums exact.
+- A refund is a record with a negative `quantity` and a negative `cost`.
+- Some charges, such as LLM tokens, are recorded a few minutes after a session ends, so a session's `cost` can still grow for a few minutes after it ends. To reconcile, use the charge records.
+
+For what trial credit, subscription credit, and API credit are and how to read their balances, see [Get API Credit](/api-reference/endpoint/wallet/get-api-credit#credit-balances).
+
+## Pagination
+
+Records come newest first, up to `page_size` per page (default 30, at most 100). While `has_more` is `true`, call again with `cursor` set to the `next_cursor` you received.
+
+## Authentication
+
+Requires an API key with the `agents:read` scope. Classic keys have it. See [API keys and scopes](/developer-guide/getting-started/api-keys-and-scopes).
+
+## Errors
+
+| Status | Cause                                                                                                                                                                                                    |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `cursor` is not a `next_cursor` from this endpoint                                                                                                                                                       |
+| `401`  | Missing, invalid, or revoked API key                                                                                                                                                                     |
+| `403`  | The key doesn't have the `agents:read` scope                                                                                                                                                             |
+| `422`  | `page_size` is not between 1 and 100, only some of `from`, `to`, and `timezone` were passed, or the range is invalid (see [Get Voice Agent Usage](/api-reference/endpoint/agent/get-agent-usage#errors)) |
+| `503`  | Billing is under maintenance, or the request took too long. Retry in a few minutes, or with a shorter range.                                                                                             |

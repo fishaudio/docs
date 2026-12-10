@@ -2353,6 +2353,18 @@
                       "description": "What the silence rate took off the session's bill, in USD as a decimal string with six decimals, for example `0.066500`: the price of silence_duration_seconds at the session's own agent minute, less what they were billed. Null whenever silence_duration_seconds is null.",
                       "title": "Silence Saved Amount"
                     },
+                    "cost": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/Cost"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "What the session cost so far and which money paid it: the sum of the session's charge records, all zero until the first charge. Some charges, such as LLM tokens, arrive late, so the cost can still grow for a few minutes after the session ends; reconcile against the charge records. Null while billing is under maintenance or otherwise unavailable."
+                    },
                     "participant_identity": {
                       "anyOf": [
                         {
@@ -27213,6 +27225,626 @@
         ]
       }
     },
+    "/v1/agent/billing/charge-records": {
+      "get": {
+        "summary": "List Charge Records",
+        "description": "List your team's agent charges across every workspace, newest first: one\nrow per fee of a session, a rented phone number or a test run, with its\nquantity, rate, the LLM for token rows, and what it cost by the money\nthat paid it. Filter to one session with `session_id`, whose rows add up\nto the session's `cost`; a session's token fees can arrive a few minutes\nafter it ends. Filter to a day range with `from`, `to` and `timezone`\ntogether (both days included, at most 90 days). Paginate with `cursor`,\nfollowing `next_cursor` while `has_more` is true.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "session_id",
+            "description": "Only the rows that charge this session.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Session Id"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "description": "First day, YYYY-MM-DD in `timezone`. Takes effect only with `to` and `timezone`.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "From"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "description": "Last day, YYYY-MM-DD in `timezone`, at most 90 days after `from` and not after today. Takes effect only with `from` and `timezone`.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "To"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "timezone",
+            "description": "IANA timezone the days are read in, e.g. `America/New_York`. Takes effect only with `from` and `to`.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Timezone"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "description": "The `next_cursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Cursor"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "description": "",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "charge_records": {
+                      "items": {
+                        "$ref": "#/components/schemas/PublicAgentChargeRecord"
+                      },
+                      "title": "Charge Records",
+                      "type": "array"
+                    },
+                    "has_more": {
+                      "title": "Has More",
+                      "type": "boolean"
+                    },
+                    "next_cursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Next Cursor"
+                    }
+                  },
+                  "required": [
+                    "charge_records",
+                    "has_more"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request forbidden -- authorization will not help",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agent Billing"
+        ]
+      }
+    },
+    "/v1/agent/billing/usage": {
+      "get": {
+        "summary": "Get Agent Usage",
+        "description": "Read your team's agent calls, billed minutes and cost per day, for daily\nreconciliation and spend alerts. Every workspace of the team counts, so\nthe numbers can differ from the console Home, which shows the default\nworkspace only. A charge falls on the day it was recorded in `timezone`. Some\ncharges, such as LLM tokens, are recorded a few minutes after a session\nends, so a recent day can still grow. Answers 503 while billing is under\nmaintenance.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "description": "The first day, `YYYY-MM-DD` in `timezone`.",
+            "required": true,
+            "schema": {
+              "title": "From",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "description": "The last day, `YYYY-MM-DD` in `timezone`, included. At most 90 days after `from`, and not after today.",
+            "required": true,
+            "schema": {
+              "title": "To",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "timezone",
+            "description": "An IANA timezone, such as `Asia/Shanghai`, that splits the days.",
+            "required": true,
+            "schema": {
+              "title": "Timezone",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "bucket",
+            "description": "Only `day`.",
+            "required": false,
+            "schema": {
+              "const": "day",
+              "default": "day",
+              "title": "Bucket",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "from": {
+                      "description": "As requested.",
+                      "format": "date",
+                      "title": "From",
+                      "type": "string"
+                    },
+                    "to": {
+                      "description": "As requested.",
+                      "format": "date",
+                      "title": "To",
+                      "type": "string"
+                    },
+                    "timezone": {
+                      "description": "As requested.",
+                      "title": "Timezone",
+                      "type": "string"
+                    },
+                    "bucket": {
+                      "const": "day",
+                      "description": "As requested.",
+                      "title": "Bucket",
+                      "type": "string"
+                    },
+                    "total": {
+                      "$ref": "#/components/schemas/PublicAgentUsageBucket",
+                      "description": "The whole range: each field is the sum of the buckets'."
+                    },
+                    "buckets": {
+                      "description": "One per day of the range in order, zero on a day without usage.",
+                      "items": {
+                        "$ref": "#/components/schemas/PublicAgentUsageBucket"
+                      },
+                      "title": "Buckets",
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to",
+                    "timezone",
+                    "bucket",
+                    "total",
+                    "buckets"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request forbidden -- authorization will not help",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot process the request due to a high load",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agent Billing"
+        ]
+      }
+    },
     "/v1/agent/llm-models": {
       "get": {
         "summary": "List LLM Models",
@@ -39245,6 +39877,18 @@
             "description": "What the silence rate took off the session's bill, in USD as a decimal string with six decimals, for example `0.066500`: the price of silence_duration_seconds at the session's own agent minute, less what they were billed. Null whenever silence_duration_seconds is null.",
             "title": "Silence Saved Amount"
           },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cost"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the session cost so far and which money paid it: the sum of the session's charge records, all zero until the first charge. Some charges, such as LLM tokens, arrive late, so the cost can still grow for a few minutes after the session ends; reconcile against the charge records. Null while billing is under maintenance or otherwise unavailable."
+          },
           "participant_identity": {
             "anyOf": [
               {
@@ -39322,6 +39966,45 @@
           "created_at"
         ],
         "title": "AgentSessionSummary",
+        "type": "object"
+      },
+      "Cost": {
+        "description": "The amounts are USD as decimal strings. The four parts never overlap\nand add up to total_usd.",
+        "properties": {
+          "total_usd": {
+            "description": "The whole cost, in USD.",
+            "title": "Total Usd",
+            "type": "string"
+          },
+          "trial_credit_usd": {
+            "description": "The part trial credit paid, in USD.",
+            "title": "Trial Credit Usd",
+            "type": "string"
+          },
+          "subscription_credit_usd": {
+            "description": "The part subscription credit paid, in USD, an Enterprise contract's included usage among it.",
+            "title": "Subscription Credit Usd",
+            "type": "string"
+          },
+          "api_credit_usd": {
+            "description": "The part API credit paid, in USD.",
+            "title": "Api Credit Usd",
+            "type": "string"
+          },
+          "overage_usd": {
+            "description": "The part billed as Enterprise contract overage, in USD.",
+            "title": "Overage Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "total_usd",
+          "trial_credit_usd",
+          "subscription_credit_usd",
+          "api_credit_usd",
+          "overage_usd"
+        ],
+        "title": "Cost",
         "type": "object"
       },
       "JsonValue": {},
@@ -51801,6 +52484,225 @@
           "created_at"
         ],
         "title": "AgentBackgroundSoundEntity",
+        "type": "object"
+      },
+      "PublicAgentChargeRecord": {
+        "properties": {
+          "charge_record_id": {
+            "title": "Charge Record Id",
+            "type": "string"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What the row charges for: `agent_minutes` (a session's seconds), `phone_surcharge` (a phone session's seconds on top), `llm_tokens` (a session's LLM tokens), `warm_transfer` and `cold_transfer` (seconds of a transferred call), `llm_surcharge` (a retired per-minute LLM fee, on old rows only), `number_rental` (days of a rented phone number, a refund negative) or `simulation_runs` (one test run: a fee per agent reply and its tokens). More kinds may be added; treat an unknown one as another fee.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The session charged, on the kinds a session pays for.",
+            "title": "Session Id"
+          },
+          "test_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The test run charged, on `simulation_runs` rows.",
+            "title": "Test Run Id"
+          },
+          "phone_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The rented number in E.164, on `number_rental` rows; null when the number no longer exists.",
+            "title": "Phone Number"
+          },
+          "quantity": {
+            "description": "How much of `unit` the row charges: seconds, tokens, rental days or agent replies. Negative on a refund.",
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Unit"
+          },
+          "rate": {
+            "description": "The price of one `unit`, in USD.",
+            "title": "Rate",
+            "type": "string"
+          },
+          "rate_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The version of the token rates the row was priced at; null on other rows and where `model` is `platform`.",
+            "title": "Rate Version"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Token rows: the LLM, as an `llm.model` id, or `platform` for a model the platform runs on its own (a simulated user's, a judge's). Null on other rows.",
+            "title": "Model"
+          },
+          "token_category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "input",
+                  "cache_read",
+                  "cache_write_5m",
+                  "cache_write_1h",
+                  "output"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Token Category"
+          },
+          "participant": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "simulated_user",
+                  "judge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Token rows of a test run: whose tokens they are.",
+            "title": "Participant"
+          },
+          "silence": {
+            "default": false,
+            "description": "`agent_minutes` rows: the seconds billed at the silence rate, both sides quiet. The session's other `agent_minutes` row holds the seconds at the full rate.",
+            "title": "Silence",
+            "type": "boolean"
+          },
+          "silence_saved_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Silence rows: what the silence rate took off the row, in USD. Null on every other row.",
+            "title": "Silence Saved Amount"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Cost",
+            "description": "What the row cost and which money paid it; negative on a refund."
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "charge_record_id",
+          "workspace_id",
+          "kind",
+          "quantity",
+          "rate",
+          "cost",
+          "created_at"
+        ],
+        "title": "PublicAgentChargeRecord",
+        "type": "object"
+      },
+      "PublicAgentUsageBucket": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day in the request timezone, `YYYY-MM-DD`. Null on `total`, which covers the whole range.",
+            "title": "Date"
+          },
+          "calls": {
+            "description": "Completed and active sessions whose conversation started on the day. Agent previews in the console are not calls.",
+            "title": "Calls",
+            "type": "integer"
+          },
+          "billed_minutes": {
+            "description": "Billed agent minutes, as a decimal string rounded to four places. The day's call minutes from the charge records, divided by 60.",
+            "title": "Billed Minutes",
+            "type": "string"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Cost",
+            "description": "Every agent charge recorded on the day, a phone number's monthly rent and test runs included."
+          }
+        },
+        "required": [
+          "date",
+          "calls",
+          "billed_minutes",
+          "cost"
+        ],
+        "title": "PublicAgentUsageBucket",
         "type": "object"
       },
       "PublicLLMLongContextRates": {
