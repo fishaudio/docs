@@ -78,7 +78,7 @@ function merge(into, from) {
 // What a schema may say. Anything else could change what an SDK must send, so it
 // is an error until the generator knows it, and never skipped.
 const NOTES =
-  "title description default examples example deprecated discriminator".split(
+  "title description default examples example deprecated discriminator x-sensitive".split(
     " "
   );
 const LIMITS =
@@ -149,7 +149,88 @@ export function buildModel(spec, rows, problems) {
       types.use(jsonSchema(item.post.responses["200"]), "request", event),
   }));
 
-  return { operations, webhooks, types: types.all() };
+  const all = types.all();
+  const byName = new Map(all.map(t => [t.name, t]));
+  for (const { name, response } of operations) {
+    const fail = message => problems.push(`${name}: ${message}`);
+    if (response.kind === "object") {
+      response.sensitive = sensitivePaths(
+        { kind: "ref", name: response.type },
+        byName,
+        fail
+      );
+    } else if (response.kind === "page" && response.item) {
+      response.sensitive = sensitivePaths(response.item, byName, fail).map(
+        p => [response.items, "*", ...p]
+      );
+      // A page is built anew from the response, so only its items keep a mark.
+      const beside = response.extra.filter(
+        f => f.sensitive || sensitivePaths(f.type, byName, fail).length
+      );
+      if (beside.length) {
+        fail(`a credential beside the items (${beside.map(f => f.name)}) is not hidden`);
+      }
+    }
+  }
+  // A mark the SDKs do not act on would leave the credential shown, so every
+  // mark has to end up in an operation's paths: not on a response itself, a
+  // paging field, a webhook, a request, or an alias the field does not reach.
+  for (const where of unhonoured(spec)) {
+    problems.push(`${where}: x-sensitive here is not hidden by the SDKs`);
+  }
+  return { operations, webhooks, types: all };
+}
+
+function unhonoured(spec) {
+  const found = [];
+  const seen = new Set();
+  const walk = (node, where) => {
+    if (!node || typeof node !== "object" || seen.has(node)) return;
+    seen.add(node);
+    if (node["x-sensitive"] && !HONOURED.has(node)) found.push(where);
+    for (const [key, value] of Object.entries(node)) walk(value, `${where}/${key}`);
+  };
+  for (const part of ["paths", "components", "webhooks"]) walk(spec[part], `#/${part}`);
+  return found;
+}
+
+// Where the credentials are in a response: a path of field names, "*" for
+// every item of a list or value of a map. A language whose objects cannot hide
+// a field themselves uses it to find them.
+const quiet = () => {};
+// Which field a mark is on, and which marks end up in an operation's paths.
+const MARKS = new WeakMap();
+const HONOURED = new WeakSet();
+function sensitivePaths(type, byName, fail, seen = new Set()) {
+  switch (type.kind) {
+    case "ref": {
+      if (seen.has(type.name)) {
+        // A type within itself has no end of paths.
+        if (fail !== quiet && sensitivePaths(type, byName, quiet).length) {
+          fail(`a credential in ${type.name}, which holds itself, is not hidden`);
+        }
+        return [];
+      }
+      const inner = new Set([...seen, type.name]);
+      return (byName.get(type.name)?.fields ?? []).flatMap(f => {
+        if (!f.sensitive) {
+          return sensitivePaths(f.type, byName, fail, inner).map(p => [f.name, ...p]);
+        }
+        if (fail !== quiet) for (const node of MARKS.get(f) ?? []) HONOURED.add(node);
+        return [[f.name]];
+      });
+    }
+    case "array":
+      return sensitivePaths(type.items, byName, fail, seen).map(p => ["*", ...p]);
+    case "map":
+      return sensitivePaths(type.values, byName, fail, seen).map(p => ["*", ...p]);
+    case "union": {
+      const paths = type.of.flatMap(t => sensitivePaths(t, byName, fail, seen));
+      return [...new Map(paths.map(p => [p.join("."), p])).values()];
+    }
+    default:
+      return [];
+  }
 }
 
 const jsonSchema = node => node?.content?.["application/json"]?.schema;
@@ -432,13 +513,48 @@ class TypeTable {
       name => !/^[A-Za-z_]\w*$/.test(name)
     );
     if (odd) this.problems.push(`${where}: ${odd} cannot be a field`);
-    return Object.entries(object.properties ?? {}).map(([name, schema]) => ({
-      name,
-      type: this.type(schema, direction, `${where}.${name}`),
-      required: object.required?.includes(name) ?? false,
-      description: schema.description ?? "",
-      deprecated: Boolean(schema.deprecated),
-    }));
+    return Object.entries(object.properties ?? {}).map(([name, schema]) => {
+      const field = {
+        name,
+        type: this.type(schema, direction, `${where}.${name}`, true),
+        required: object.required?.includes(name) ?? false,
+        description: schema.description ?? "",
+        deprecated: Boolean(schema.deprecated),
+        sensitive: this.sensitive(schema, direction, `${where}.${name}`),
+      };
+      if (field.sensitive) MARKS.set(field, this.marks(schema));
+      return field;
+    });
+  }
+
+  // A credential in a response: kept for the caller, hidden when printed.
+  // A field can also be a $ref to a marked field of another schema.
+  // The mark counts wherever it is on the way: beside a $ref, on an allOf
+  // wrapper, or on the schema at the end.
+  sensitive(schema, direction, where) {
+    const own = schema.$ref || schema.allOf ? this.resolve(schema) : schema;
+    if (!this.marks(schema).length) return false;
+    const options =
+      own.anyOf ??
+      own.oneOf ??
+      (Array.isArray(own.type) ? own.type.map(type => ({ type })) : [own]);
+    const strings = options.every(s =>
+      ["string", "null"].includes(this.resolve(s).type)
+    );
+    if (direction !== "response" || !strings) {
+      this.problems.push(`${where}: x-sensitive is for a string in a response`);
+    }
+    return true;
+  }
+
+  // The schemas on the way from a field to its type that carry the mark.
+  marks(schema) {
+    const found = [];
+    for (let node = schema; node; ) {
+      if (node["x-sensitive"]) found.push(node);
+      node = node.$ref ? this.pointer(node.$ref) : node.allOf?.[0];
+    }
+    return found;
   }
 
   known(schema, where) {
@@ -454,18 +570,24 @@ class TypeTable {
     }
   }
 
-  type(schema, direction, where) {
+  // `field`: the schema is a field's own, where x-sensitive is read.
+  type(schema, direction, where, field = false) {
+    if (schema["x-sensitive"] && !field) {
+      this.problems.push(
+        `${where}: x-sensitive is read only on a field of an object`
+      );
+    }
     if (schema.$ref) {
       const target = this.resolve(schema);
       // A $ref into another schema's property is that property's type.
       if (schema.$ref.split("/").length === 4 && target.properties) {
         return this.use(schema, direction, where);
       }
-      return this.type(target, direction, where);
+      return this.type(target, direction, where, field);
     }
     if (schema.allOf) {
       this.resolve(schema);
-      return this.type(schema.allOf[0], direction, where);
+      return this.type(schema.allOf[0], direction, where, field);
     }
     this.known(schema, where);
     const options = schema.anyOf ?? schema.oneOf;
@@ -475,7 +597,7 @@ class TypeTable {
     if (Array.isArray(schema.type)) {
       return union(
         schema.type.map(type =>
-          this.type({ ...schema, type }, direction, where)
+          this.type({ ...schema, type }, direction, where, field)
         )
       );
     }

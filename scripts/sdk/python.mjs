@@ -219,12 +219,18 @@ function responseModel(type, types) {
     const name = attribute(f.name);
     let text = typeText(f.type, "response", types);
     if (!f.required) text = nullable(text);
-    const alias = name === f.name ? "" : `alias=${str(f.name)}`;
-    const value = alias
-      ? ` = Field(${f.required ? "" : "default=None, "}${alias})`
-      : f.required
-        ? ""
-        : " = None";
+    // repr=False: APIModel shows a credential masked (core/models.py).
+    const args = [
+      !f.required && "default=None",
+      name !== f.name && `alias=${str(f.name)}`,
+      f.sensitive && "repr=False",
+    ].filter(Boolean);
+    const value =
+      args.length > (f.required ? 0 : 1)
+        ? ` = Field(${args.join(", ")})`
+        : f.required
+          ? ""
+          : " = None";
     return `    ${name}: ${text}${value}${describe(f)}`;
   });
   const doc = type.description ? `${docstring(type.description, 4)}\n\n` : "";
