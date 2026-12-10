@@ -41,9 +41,11 @@ const goName = name =>
     .split(/[._\-\s]+/)
     .filter(Boolean)
     .map(w =>
-      INITIALISMS.has(w.toLowerCase())
-        ? w.toUpperCase()
-        : w[0].toUpperCase() + w.slice(1)
+      w.toLowerCase() === "ids"
+        ? "IDs"
+        : INITIALISMS.has(w.toLowerCase())
+          ? w.toUpperCase()
+          : w[0].toUpperCase() + w.slice(1)
     )
     .join("");
 const lower = name => {
@@ -190,6 +192,10 @@ class Emitter {
       case "ref":
         return base.name;
       case "enum":
+        // An enum of other values than text, such as `all: true`.
+        if (base.values.every(v => typeof v === "boolean")) return "bool";
+        if (base.values.every(v => Number.isInteger(v))) return "int";
+        if (base.values.every(v => typeof v === "number")) return "float64";
         if (isTag(base)) return "string";
         return this.enumType(owner + goName(field), base.values, where);
       case "array":
@@ -406,6 +412,7 @@ function serviceFile({ path, children, operations }, e) {
   const usesContext = operations.length > 0;
   const imports = [
     ...(usesContext ? ["context"] : []),
+    ...(methods.includes("strconv.Itoa(") ? ["strconv"] : []),
     ...(methods.includes(" * time.Second") ? ["time"] : []),
   ];
   return `${HEADER}${imports.length ? `\nimport (\n${imports.map(i => `\t"${i}"\n`).join("")})\n` : ""}
@@ -457,16 +464,24 @@ function method(o, e) {
   }
   const ids = pathParams.map(p => lower(p.name));
   unique(["ctx", "params", "opts", "out", ...ids], o.name);
+  // A path id is a string, or an int (an agent's version_number).
+  const idTypes = pathParams.map(p => {
+    const t = e.type(p.type, goName(o.name), p.name);
+    if (t !== "string" && t !== "int") throw new Error(`${o.name}: path parameter ${p.name} is ${t}`);
+    return t;
+  });
   const args = [
     "ctx context.Context",
-    ...ids.map(id => `${id} string`),
+    ...ids.map((id, i) => `${id} ${idTypes[i]}`),
     ...(params ? [`params ${body?.variants ? "" : "*"}${params}`] : []),
     "opts ...RequestOptions",
   ];
   const op = [
     `method: "${o.method}"`,
     `path: "${o.path}"`,
-    ...(ids.length ? [`pathParams: []string{${ids.join(", ")}}`] : []),
+    ...(ids.length
+      ? [`pathParams: []string{${ids.map((id, i) => (idTypes[i] === "int" ? `strconv.Itoa(${id})` : id)).join(", ")}}`]
+      : []),
     ...(params ? ["params: params"] : []),
     ...(body ? [`body: "${body.encoding}"`] : []),
     `retry: retry${pascal(retry)}`,

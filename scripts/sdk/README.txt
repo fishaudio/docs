@@ -32,4 +32,5 @@ contract.mjs reads the three files into a model with nothing language-specific;
 typescript.mjs, python.mjs and go.mjs write it out. Python is laid out by the
 ruff of the Python checkout, Go by gofmt. Go's generated names are checked
 against the names the Go checkout already declares, and --only keeps the
-webhook types for Go.
+webhook types for Go. In the Go checkout every generated file is agents_*.go
+and no hand-written one is (its codecov.yml leaves agents_*.go out).
