@@ -126,20 +126,57 @@ const nullable = text =>
 
 // --- text ----------------------------------------------------------------
 
-function wrap(text, width) {
+// The forms of an argument entry that pydoc-markdown's Google processor reads
+// (pydoc_markdown/contrib/processors/google.py, `_param_res`). Below a section
+// heading such as `Args:`, any line in one of these forms starts a new entry.
+const ENTRY_FORMS = [
+  /^\S+:\s+.+$/,
+  /^\S+\s+\([^)]+\):\s+.+$/,
+  /^\S+\s+--\s+.+$/,
+  /^\S+\s+\{\[\S+\]\}\s+--\s+.+$/,
+  /^\S+\s+\{\S+\}\s+--\s+.+$/,
+];
+export const startsEntry = line => ENTRY_FORMS.some(form => form.test(line));
+
+// Greedy wrap to `width`, except that no line after the first may read as an
+// entry. Reading as an entry only gets more likely as a line grows, so a break
+// before word `s` is safe when the whole rest of the block from `s` does not
+// read as one. At a full line, break at the latest safe word that leaves the
+// line at least two words (for an entry, not its name alone); with none, the
+// line runs past `width`. Every break moves the line start forward, so this ends.
+function wrapBlock(block, width) {
+  const words = block.split(/\s+/);
+  const safe = s => !startsEntry(words.slice(s).join(" "));
+  const lines = [];
+  let start = 0;
+  let length = words[0].length;
+  for (let i = 1; i < words.length; i++) {
+    if (length + 1 + words[i].length <= width) {
+      length += 1 + words[i].length;
+      continue;
+    }
+    let s = i;
+    while (s >= start + 2 && !safe(s)) s--;
+    if (s < start + 2 && !(s === start + 1 && i === start + 1 && safe(s))) {
+      length += 1 + words[i].length;
+      continue;
+    }
+    lines.push(words.slice(start, s).join(" "));
+    start = s;
+    i = s;
+    length = words[s].length;
+  }
+  lines.push(words.slice(start).join(" "));
+  return lines.join("\n");
+}
+
+export function wrap(text, width) {
   return text
     .trim()
     .split(/\n{2,}/)
-    .map(block => {
-      if (/^\s*([-*|]|\d+\.|```)/m.test(block)) return block;
-      const lines = [""];
-      for (const word of block.split(/\s+/)) {
-        const line = lines.at(-1);
-        if (line && line.length + 1 + word.length > width) lines.push(word);
-        else lines[lines.length - 1] = line ? `${line} ${word}` : word;
-      }
-      return lines.join("\n");
-    })
+    .map(block =>
+      /^\s*([-*|]|\d+\.|```)/m.test(block) ? block : wrapBlock(block, width)
+    )
     .join("\n\n");
 }
 const indent = (text, by) => text.replace(/^(?=.)/gm, " ".repeat(by));
@@ -153,8 +190,19 @@ function docstring(text, by) {
   return indent(oneLine ? `"""${body}"""` : `"""\n${body}\n"""`, by);
 }
 
-const entry = (name, text) => {
-  const body = wrap(`${name}: ${text.trim()}`, 72).replace(/\n\n/g, "\n");
+// One entry of an `Args:` section. Its paragraphs become lines of the entry, so
+// a paragraph that would start with a line in an entry form runs on from the
+// paragraph before.
+export const entry = (name, text) => {
+  const paragraphs = [];
+  for (const paragraph of `${name}: ${text.trim()}`.split(/\n{2,}/)) {
+    const prose = !/^\s*([-*|]|\d+\.|```)/m.test(paragraph);
+    const opening = paragraph.split(/\s+/).join(" ");
+    if (paragraphs.length && prose && startsEntry(opening))
+      paragraphs[paragraphs.length - 1] += ` ${paragraph}`;
+    else paragraphs.push(paragraph);
+  }
+  const body = wrap(paragraphs.join("\n\n"), 72).replace(/\n\n/g, "\n");
   return body.replace(/\n(?=.)/g, "\n    ");
 };
 

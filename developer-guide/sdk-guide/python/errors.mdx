@@ -144,7 +144,15 @@ On 1.8.0 to 1.9.x, only an `APIError` has them, in its response headers: `e.head
 
 ## Retries
 
-The Python client does **not** retry automatically. Add your own backoff where it matters, typically around `RateLimitError`, `ServerError` and, since 1.10.0, `APIConnectionError` (which includes timeouts):
+Since 1.13.0, the client sends some calls again by itself:
+
+- **What:** the reads of `client.agents` (every get and list), the outbound call `client.agents.calls.create()`, and `client.request()` with `GET`. The outbound call keeps the same `Idempotency-Key` on every attempt, so it is placed once.
+- **When:** after a failed connection, a `408`, a `429` or a `5xx`. The outbound call is also sent again after a `409` that says its first attempt is still in progress.
+- **How often:** up to `max_retries` times (2 by default), with exponential backoff. A `Retry-After` of up to 60 seconds is waited for; a longer one is raised, with the wait in `error.retry_after`.
+- **Not retried:** a timeout.
+- **Turn it off:** set `max_retries` in `RequestOptions`; `0` turns it off.
+
+Every other call, such as text-to-speech, speech-to-text, voices and the writes of `client.agents`, is sent once. For a call that is safe to repeat, such as text-to-speech, add your own backoff, typically around `RateLimitError`, `ServerError` and `APIConnectionError` (which includes timeouts):
 
 ```python
 import time
@@ -164,9 +172,11 @@ def convert_with_retry(text: str, max_retries: int = 3) -> bytes:
     raise RuntimeError("unreachable")
 ```
 
+Do not repeat a write of `client.agents` after a timeout or a failed connection the same way: the API may have carried it out before the error, so repeating `agents.create()` can create a second agent. Check first whether it took effect. To place an outbound call again, pass the same `idempotency_key` and the same arguments to `agents.calls.create()` on every attempt, so the call is placed once (see [Outbound calls](/agents/telephony/outbound-calls#retry-safely-with-an-idempotency-key)).
+
 <Note>
-  `RequestOptions` accepts a `max_retries` field, but the current client does
-  not act on it. Use an explicit loop like the one above.
+  Before 1.13.0, the client sent every call once and did not act on
+  `max_retries`.
 </Note>
 
 ## Timeouts
