@@ -69,3 +69,36 @@ test("every generated struct and union prints through formatObject or formatUnio
     assert.ok(union.includes(`u.${member}`), member);
   }
 });
+
+test("every type that holds a credential, at any depth, has LogValue, and no other", () => {
+  // What each struct names in its fields, and each union in its members,
+  // read from the generated text.
+  const uses = new Map();
+  const secret = new Set();
+  for (const [, name, body] of types.matchAll(/^type (\w+) struct \{\n([\s\S]*?)^\}/gm)) {
+    const names = new Set();
+    for (const [, go, tags] of body.matchAll(/^\t\w+ (\S+) `([^`]*)`/gm)) {
+      for (const n of go.match(/\b[A-Z]\w*/g) ?? []) names.add(n);
+      if (tags.includes('fishaudio:"sensitive"')) secret.add(name);
+    }
+    for (const [, member] of body.matchAll(/^\tOf\w+ \*(\w+)$/gm)) names.add(member);
+    uses.set(name, names);
+  }
+  const holders = new Set(secret);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [name, names] of uses)
+      if (!holders.has(name) && [...names].some(n => holders.has(n))) {
+        holders.add(name);
+        grew = true;
+      }
+  }
+  const logged = [...types.matchAll(/^func \((\w) (\w+)\) LogValue\(\) slog\.Value \{ return slog\.StringValue\(fmt\.Sprintf\("%\+v", \1\)\) \}$/gm)].map(
+    m => m[2]
+  );
+  assert.deepEqual(logged.toSorted(), [...holders].toSorted());
+  // Nested in a slice (Tracks) and in an Opt of a slice (Transfers).
+  for (const name of ["AgentSessionRecording", "AgentSessionTransferRecording", "AgentSessionToken"])
+    assert.ok(holders.has(name), name);
+  assert.equal([...all.matchAll(/\) LogValue\(\)/g)].length, logged.length);
+});
