@@ -240,7 +240,7 @@ Done when: you have reported the session's status and what was said.
 
 ## Errors
 
-Errors come back as JSON `{ "status": ..., "message": ... }`. A `422` adds `errors`, a list of field errors. Full reference: `api-reference/agent-errors`.
+Errors come back as JSON `{ "status": ..., "message": ... }`. A `422` from field validation adds `errors`, a list of field errors; other `422`s, such as a refused phone call, have no `errors`, so read `message` (and `reason` where present). Full reference: `api-reference/agent-errors`.
 
 | Status | Message or cause | What to do |
 | --- | --- | --- |
