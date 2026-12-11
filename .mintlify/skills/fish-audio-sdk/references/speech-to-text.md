@@ -70,7 +70,7 @@ Segment text has no punctuation, speaker markers, or cues, and can be normalized
 `fish-audio-sdk` 1.4.0 and later return these response fields on `ASRResponse`, each `None` when the API does not send it. In 1.3.0 and earlier, `ASRResponse` keeps only `text`, `duration`, and `segments` and silently drops them:
 
 - `speaker_turns` (the Pro models, when timestamps are requested);
-- `request_id`, also sent as the `x-request-id` header;
+- `request_id` (the Pro models), also sent as the `x-request-id` header;
 - `language` (English name, such as `English`) and `language_code` (ISO 639-1, such as `en`), returned when the language is known.
 
 From `fish-audio-sdk` 1.9.0, `asr.transcribe()` also sends the Pro model fields `tag_audio_events`, `diarize`, `num_speakers`, `min_speakers`, and `max_speakers`, and the `transcribe-2-pro` fields `text_format`, `verbatim`, and `keyterms`, as keyword arguments. Options left as `None` are not sent; the API ignores those a model does not use. Field semantics are in the `fish-audio-api` skill (`POST /v1/asr`).
@@ -90,7 +90,7 @@ for turn in result.speaker_turns or []:  # with timestamps, unless diarize=False
 
 ### Errors (Python)
 
-`asr.transcribe()` raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx) with `.status`, `.message`, and `.body` (the raw response text). Error bodies from the models also carry `code` and `request_id` (from 1.13.0 parsed for you as `e.reason` and `e.request_id`, `None` when absent):
+`asr.transcribe()` raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx) with `.status`, `.message`, and `.body` (the raw response text). On the Pro models, error bodies also carry `code` and `request_id` (from 1.13.0 parsed for you as `e.reason` and `e.request_id`, `None` when absent):
 
 ```python
 from fishaudio.exceptions import APIError
@@ -105,7 +105,7 @@ except APIError as e:
     raise
 ```
 
-Branch on `code` or the HTTP status, never on `message`. Retry 429 and 5xx with exponential backoff (the Python SDK sends `asr.transcribe()` once); do not retry other 4xx responses. See the `fish-audio-api` skill for the status and `code` list. 
+Branch on `code` or the HTTP status, never on `message`. Retry 429 and 5xx with exponential backoff (the Python SDK sends `asr.transcribe()` once); do not retry other 4xx responses. See the `fish-audio-api` skill for the status and `code` list. If you use `transcribe-1`, rely only on `status` and `message`.
 
 ## JavaScript: `client.speechToText.convert`
 
@@ -265,5 +265,5 @@ for await (const event of stream) {
 
 - The Pro models (`transcribe-2-pro`, `transcribe-1-pro`) accept recordings up to 60 minutes (longer returns 400 `audio_too_long`). Send long recordings as compressed audio (MP3, Opus, or AAC); a request that is too large returns 413. Send a whole conversation as one file: speaker labels are consistent within one response, not across requests.
 - Processing time grows with the length of the recording, and long Pro model requests can take several minutes. Raise the SDK timeout for long recordings (the examples use 900 s; the defaults are in [errors](errors.md)), and in Node.js also raise the `fetch` header limit shown above.
-- Every model accepts WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings, and uses the first audio track of a video file. AIFF, CAF, WMA, AMR, AC-3, and raw (headerless) PCM return 400.
-- If you use `transcribe-1`: it accepts recordings up to 10 minutes long (longer returns 400 `audio_too_long`) and up to 50 MiB per request (larger returns 413). For longer recordings, use `transcribe-2-pro`.
+- The Pro models accept WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings, and use the first audio track of a video file. AIFF, CAF, WMA, AMR, AC-3, and raw (headerless) PCM return 400.
+- If you use `transcribe-1`: it is designed for short recordings, up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. For recordings longer than a few minutes, use `transcribe-2-pro`. It accepts WAV, MP3, AAC (including M4A/MP4), FLAC, and Ogg (Opus or Vorbis); convert browser WebM recordings to Ogg/Opus, MP3, or WAV first, or use `transcribe-2-pro`.

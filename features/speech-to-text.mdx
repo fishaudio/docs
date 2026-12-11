@@ -139,7 +139,7 @@ console.log(result.text);
 
 </CodeGroup>
 
-The response contains `text`, `duration` (seconds), `segments`, and `request_id`, plus [`speaker_turns`](#speaker-turns) when timestamps are requested, and `language_code` and `language` when the language is known. Do not depend on the order of keys in the JSON. `transcribe-1` returns the same fields, but its `text` has no speaker markers or cues.
+The response contains `text`, `duration` (seconds), `segments`, and `request_id`, plus [`speaker_turns`](#speaker-turns) when timestamps are requested, and `language_code` and `language` when the language is known. Do not depend on the order of keys in the JSON. If you use `transcribe-1`, rely on `text`, `duration`, `segments`, and the language fields.
 
 The Python SDK returns these fields on the result, for example `result.request_id` and `result.language_code` (`fish-audio-sdk` 1.4.0 or later; earlier versions keep only `text`, `duration`, and `segments`).
 
@@ -493,8 +493,6 @@ If the language cannot be determined (for example, very short audio), `language_
 
 `transcribe-2-pro` recognizes hints for these languages: Albanian, Arabic, Armenian, Assamese, Azerbaijani, Bengali, Bosnian/Croatian/Serbian, Chinese, Czech, Danish, Dutch, English, French, German, Greek, Gujarati, Hebrew, Hindi, Indonesian, Italian, Japanese, Kannada, Korean, Malayalam, Marathi, Odia, Persian, Polish, Portuguese, Punjabi, Russian, Sinhala, Spanish, Tagalog (Filipino), Tamil, Telugu, Thai, Turkish, Urdu, Uzbek, and Vietnamese.
 
-Every Chinese locale, such as `zh-CN`, `zh-TW`, `zh-HK`, or `zh-Hant`, is the same hint as `zh`: Chinese. It does not select a regional variety or a script. Cantonese has no hint of its own: `yue` and `Cantonese` are ignored.
-
 <CodeGroup>
 
 ```python Python
@@ -521,11 +519,13 @@ curl --request POST https://api.fish.audio/v1/asr \
 
 ### Input audio
 
-Every model accepts WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings, and uses the first audio track of a video file. Send the original file bytes; no conversion is needed.
+The Pro models accept WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings, and use the first audio track of a video file. Send the original file bytes; no conversion is needed.
 
 Not supported: AIFF, CAF, WMA, AMR, AC-3, and raw (headerless) PCM. These return 400.
 
 Send audio as `multipart/form-data` (a file upload, shown above) or `application/msgpack` (see [Direct API](#direct-api-messagepack)). Base64-encoded audio in a JSON body is not supported.
+
+If you use `transcribe-1`, send WAV, MP3, AAC (including M4A/MP4), FLAC, or Ogg (Opus or Vorbis), and convert WebM recordings (for example, from a browser's MediaRecorder) to Ogg/Opus, MP3, or WAV first, or use `transcribe-1-pro`.
 
 ### Limits
 
@@ -535,13 +535,13 @@ These limits apply to `transcribe-1-pro` and `transcribe-2-pro`:
 - For long recordings, send compressed audio such as MP3, Opus, or AAC. An hour of 128 kbps MP3 is about 55 MiB. A request that is too large returns 413.
 - Very short clips (under about 0.08 seconds) return 400 `audio_too_short`.
 
-If you use `transcribe-1`, send recordings up to 10 minutes long and up to 50 MiB per request. Longer audio returns 400 `audio_too_long`, and a larger request returns 413. For longer recordings, use `transcribe-2-pro`.
+If you use `transcribe-1`, send up to 50 MiB per request and keep MP3 and Opus files under 25 MiB; a request that exceeds the size limit returns 413 or 400. `transcribe-1` is designed for short recordings; for recordings longer than a few minutes, use `transcribe-1-pro`. A long request can fail with 503 if it exceeds the processing-time limit. Retry, and if it keeps failing, use `transcribe-1-pro` or split the audio.
 
 ### Long recordings
 
 With `transcribe-1-pro` or `transcribe-2-pro`, send the whole recording, up to 60 minutes, in one request. Timestamps and speaker labels cover the whole recording. Do not split conversations: speaker labels are consistent only within one response. Long recordings can take several minutes, so raise your [client timeout](#processing-time-and-timeouts) and retry on 5xx errors. You are billed for the full duration of the recording once.
 
-If you use `transcribe-1`, each request can be up to 10 minutes long. For a longer recording, use `transcribe-2-pro`, or split the audio into shorter clips, transcribe each, and offset each clip's `start`/`end` by where it began in the full recording. Check that each response covers the complete clip before combining transcripts.
+If you use `transcribe-1`, keep each request short. For a long recording, use `transcribe-2-pro`, or split the audio into shorter clips, transcribe each, and offset each clip's `start`/`end` by where it began in the full recording. Check that each response covers the complete clip before combining transcripts.
 
 ### Processing time and timeouts
 
@@ -588,13 +588,13 @@ These values are examples, not a server guarantee. If a long request fails with 
 
 ### Request IDs
 
-Every model returns a unique `request_id` in the response body, both on success and on its own errors, and the same value in the `x-request-id` response header. Platform and network-edge errors do not carry it. Log it, and include it when you contact support. The Python SDK returns it as `result.request_id` (`fish-audio-sdk` 1.4.0 or later); on an error, read it from the error body as shown in [Errors](#errors).
+The Pro models return a unique `request_id` in the response body, both on success and on their own errors, and the same value in the `x-request-id` response header. Platform and network-edge errors do not carry it. Log it, and include it when you contact support. The Python SDK returns it as `result.request_id` (`fish-audio-sdk` 1.4.0 or later); on an error, read it from the error body as shown in [Errors](#errors).
 
 ### Errors
 
 The error body depends on where the error comes from:
 
-- Model errors, from `transcribe-2-pro`, `transcribe-1-pro`, and `transcribe-1`, are JSON with `status`, `message`, `code`, and `request_id`. Branch on `code`, not on `message`.
+- Pro model errors, from `transcribe-1-pro` and `transcribe-2-pro`, are JSON with `status`, `message`, `code`, and `request_id`. Branch on `code`, not on `message`.
 - Platform errors, such as a missing or invalid API key (401), insufficient API credit (402), or the concurrency limit (429), are JSON with `status` and `message`.
 - Errors from the network edge in front of the API, such as some 413 and 5xx responses, may not have a JSON body.
 
@@ -610,7 +610,7 @@ The error body depends on where the error comes from:
 
 Retry 429 and 5xx responses with exponential backoff; 429 responses have no `Retry-After` header. Do not retry other 4xx responses; change the request first. New `code` values may be added; handle unknown codes by HTTP status. See the [API reference](/api-reference/endpoint/openapi-v1/speech-to-text#errors) for every status and code.
 
-With the Python SDK, a failed request raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx; since `fish-audio-sdk` 1.10.0 also `BadRequestError` for 400, and `e.trace_id` and `e.error_code` for support). A request that gets no response raises `APIConnectionError` since 1.10.0 (httpx's own error before). `e.status` is the HTTP status, and `e.body` is the raw response body, where model errors carry `code` and `request_id`:
+With the Python SDK, a failed request raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx; since `fish-audio-sdk` 1.10.0 also `BadRequestError` for 400, and `e.trace_id` and `e.error_code` for support). A request that gets no response raises `APIConnectionError` since 1.10.0 (httpx's own error before). `e.status` is the HTTP status, and `e.body` is the raw response body, where Pro model errors carry `code` and `request_id`:
 
 ```python
 import json
@@ -627,6 +627,8 @@ except APIError as e:
     print(e.status, error.get("code"), error.get("request_id"))
     raise
 ```
+
+If you use `transcribe-1`, its errors are JSON with `status` and `message`; rely only on these two fields.
 
 ### Async transcription
 
