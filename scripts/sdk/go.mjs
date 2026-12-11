@@ -67,8 +67,17 @@ const paramsName = operation => {
 // Words of a Go name: AgentSessionToolCallItem -> Agent Session Tool Call Item
 const words = name => name.match(/[A-Z]+(?![a-z])|[A-Z][a-z0-9]*/g) ?? [name];
 
-function comment(text, indent = "") {
-  const clean = text.trim();
+// Go doc comments have no code spans: pkg.go.dev would show the backticks of
+// `GET /v1/agent/templates`, so the text keeps only what is inside them.
+// A fenced block, if a description had one, is left as it is.
+export const plainCode = text =>
+  text
+    .split(/(^```[^\n]*\n[\s\S]*?^```[^\n]*$)/m)
+    .map((part, i) => (i % 2 ? part : part.replace(/`([^`\n]+)`/g, "$1")))
+    .join("");
+
+export function comment(text, indent = "") {
+  const clean = plainCode(text).trim();
   if (!clean) return "";
   const out = [];
   for (const paragraph of clean.split(/\n\s*\n/)) {
