@@ -6,7 +6,7 @@ Both SDKs wrap `POST /v1/asr`: one audio file per request, and the response arri
 
 - `transcribe-2-pro` (recommended): recordings up to 60 minutes, including multi-speaker conversations. `text` contains inline `<|speaker:N|>` markers and bracketed emotion or vocal-event cues such as `[laughter]` or `[高兴]`, and the API returns structured `speaker_turns` when you request timestamps. It adds the request fields `text_format` (written or spoken numbers), `verbatim`, and `keyterms`, and the `language` hint is passed to the model. Both SDKs send those three fields: Python `asr.transcribe()` from `fish-audio-sdk` 1.9.0, JS `speechToText.convert()` from `fish-audio` 0.6.0.
 - `transcribe-1-pro`: the previous Pro model, with the same response format. It ignores `text_format`, `verbatim`, and `keyterms`, and its language hint does not steer the transcript.
-- `transcribe-1`: general transcription of short recordings. It serves every request whose `model` header is missing or not an exact match. It is deprecated and will be retired on December 31, 2026; after that date, those requests are served by `transcribe-2-pro`. Both SDKs warn when a transcription names no model.
+- `transcribe-1`: general transcription of short recordings. It serves every request whose `model` header is missing or not an exact match. It is deprecated and will be retired on December 31, 2026; after that date, those requests are served by `transcribe-2-pro`. Both SDKs warn when a transcription names no model (Python `fish-audio-sdk` 1.9.0+, JS `fish-audio` 0.6.0+).
 
 Select `transcribe-2-pro` with the `model` header (select `transcribe-1-pro` the same way):
 
