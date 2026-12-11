@@ -5,27 +5,42 @@ description: "Get an HTTP POST when a call ends and when its analysis settles, a
 icon: "bell"
 ---
 
-Point your agent at one or more endpoints on your server and Fish Audio calls them when things happen: `call.ended` the moment a session reaches a terminal state, `call.analyzed` with the transcript once [post-call analysis](/agents/monitor/post-call-analysis) settles, and, on [outbound phone calls](/agents/telephony/outbound-calls), `phone_call.dial_finished` as soon as the dial attempt resolves. Use them to write results into your CRM, ticketing system, or data warehouse without polling the sessions API.
+Point your agent at one or more endpoints on your server to receive HTTP POST webhooks as calls happen.
+
+- `call.ended` fires when a session ends.
+- `call.analyzed` fires with the transcript after [post-call analysis](/agents/monitor/post-call-analysis) settles.
+- `phone_call.dial_finished` fires when an [outbound phone call](/agents/telephony/outbound-calls) dial resolves.
+- `call.llm_fallback` fires mid-call when a reply switches models.
+
+Use these events to sync results to your CRM, ticketing system, or data warehouse without polling the sessions API.
 
 Inbound phone calls also have an [inbound call webhook](#inbound-call-webhook) that runs before the agent answers, so your server can look up the caller and hand back the values for the prompt's `{{placeholders}}`.
 
 ## Events
 
-| Event                      | Fires                                                                                           | Payload                                                               |
-| -------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `call.ended`               | When a session reaches a terminal state: every real call, whether or not analysis is configured | Session facts plus the reason the call ended                          |
-| `call.analyzed`            | After the transcript is complete and post-call analysis settles: completed, skipped, or error   | Session facts, the full `analysis` entity, and the transcript `items` |
-| `phone_call.dial_finished` | When an outbound call's dial attempt resolves: answered, busy, no answer, or failed             | Session facts plus `dial_status`, `dial_sip_status`, `dial_sip_reason` and `answered_by` |
-
-For a given session, `call.ended` is sent first, and every answered production call produces both events. `call.ended` does not carry the transcript. `call.analyzed` is sent after the transcript is complete, and it carries the full timeline in `items`. It is sent even when no analysis is configured. When analysis has nothing to work with (the caller never spoke, or analysis is disabled) or fails, `call.analyzed` still arrives, with `analysis.status` set to `skipped` or `error` and empty result sections.
-
-`phone_call.dial_finished` fires only for outbound calls, and it fires whether or not anyone picks up. An answered outbound call produces all three events, `phone_call.dial_finished` first; an outbound call that is never answered (a `dial_status` of `busy`, `no_answer`, or `failed`) produces `phone_call.dial_finished` and nothing else. Unanswered calls are not billed and not analyzed.
+| Event                      | When it fires                                                                           | Does not fire on                                                        |
+| -------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `call.ended`               | When a connected session reaches a terminal state                                       | Never-connected calls, unanswered outbound dials, preview calls         |
+| `call.analyzed`            | After the transcript is complete and analysis settles (`completed`, `skipped`, `error`) | Never-connected calls, unanswered outbound dials, preview calls         |
+| `phone_call.dial_finished` | When an outbound dial resolves (`answered`, `busy`, `no_answer`, or `failed`)           | Inbound phone calls, web sessions, preview calls                        |
+| `call.llm_fallback`        | Mid-call, each time a reply switches to another model                                   | Calls with no model switch, preview calls, simulations, and agent tests |
 
 <Note>
   Only `call.analyzed` carries the transcript. To read it while the call is
   still running, or again later, use `GET /v1/agent/sessions/{session_id}`. See
   [conversation history](/agents/monitor/conversation-history).
 </Note>
+
+### Event sequences
+
+| Call                                                        | Events                                                        |
+| ----------------------------------------------------------- | ------------------------------------------------------------- |
+| Inbound phone call or web session                           | `call.ended` → `call.analyzed`                                |
+| Answered outbound call                                      | `phone_call.dial_finished` → `call.ended` → `call.analyzed`   |
+| Unanswered outbound call (`busy`, `no_answer`, or `failed`) | `phone_call.dial_finished` only (neither billed nor analyzed) |
+
+- `call.analyzed` fires even when analysis is off. If there is nothing to analyze or analysis fails, `analysis.status` is `skipped` or `error` with empty result sections.
+- `call.llm_fallback` can arrive at any time during a call. Most calls emit none. See [Model switch events](#model-switch-events).
 
 ## Configure the endpoint
 
@@ -94,9 +109,23 @@ The list is replaced as a whole on each update, so send every endpoint you want 
 
 ## Payload
 
-Every payload carries the `event` name, a unique `event_id`, and a `session` object with the session facts. `session_id`, `started_at` and `ended_at` use the same names and carry the same values as the [sessions API](/agents/monitor/conversation-history), apart from the time format described [below](#session-fields-and-the-sessions-api). `call.ended` adds `ended_reason`, `llm_endpoint_errors` and `engine_fallbacks`. `call.analyzed` adds the `analysis` entity and the transcript `items`. `phone_call.dial_finished` adds top-level `dial_status`, `dial_sip_status`, `dial_sip_reason` and `answered_by`. The `session` object is the same on every event. The `phone_call.dial_finished` example shows it in full, the others are shortened.
+Every post-call webhook sends these three top-level fields:
 
-<CodeGroup>
+| Field      | What it is                                                                                                                                                             |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event`    | Event name: `call.ended`, `call.analyzed`, `phone_call.dial_finished`, or `call.llm_fallback`.                                                                         |
+| `event_id` | `evt_` followed by 32 hex characters. Same across endpoints and retries, and mirrored in `X-Fish-Webhook-Id`. Use it to drop duplicates ([Idempotency](#idempotency)). |
+| `session`  | Snapshot of the session when the event was first sent. See [Session object](#session-object).                                                                          |
+
+Each event adds its own fields on top of this envelope.
+See [Call ended](#call-ended), [Call analyzed](#call-analyzed), [Outbound dial finished](#outbound-dial-finished), and [Model switch events](#model-switch-events).
+
+For full field schemas, see [`GET /v1/agent/sessions/{session_id}`](/api-reference/endpoint/agent/get-agent-session).
+
+## Call ended
+
+- **Fires when**: A session ends after at least one participant connected. This includes `failed` sessions for `agent_join_timeout` or a pre-greeting phone `user_hangup`.
+- **Does not fire on**: Never-connected calls (`room_join_timeout`, `cancelled`, `dial_failed`), unanswered outbound dials, or [preview calls](/agents/test/preview-calls).
 
 ```json call.ended
 {
@@ -122,9 +151,28 @@ Every payload carries the `event` name, a unique `event_id`, and a `session` obj
   },
   "ended_reason": "user_hangup",
   "llm_endpoint_errors": [],
+  "llm_fallbacks": [],
   "engine_fallbacks": []
 }
 ```
+
+| Added field           | What it is                                                                                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ended_reason`        | Same value as `session.end_reason` ([Status and end reason](/agents/monitor/conversation-history#status-and-end-reason)). New values may be added.                                                            |
+| `llm_endpoint_errors` | Failures of your [custom LLM](/agents/build/custom-llm#see-what-your-endpoint-returned) endpoint ([schema](/agents/monitor/conversation-history#llm-endpoint-errors)). `[]` on platform models.               |
+| `llm_fallbacks`       | Every model switch in the session, oldest first ([schema](/agents/monitor/conversation-history#llm-fallbacks)). Shares `occurred_at` with [`call.llm_fallback`](#model-switch-events). `[]` if none occurred. |
+| `engine_fallbacks`    | Each time the session did not speak with the speech engine or voice the agent is set up with, oldest first ([schema](/api-reference/endpoint/agent/get-agent-session)). `[]` if the session spoke as set up.   |
+
+### Edge cases
+
+- **Never-connected calls**: Query the [sessions API](/agents/monitor/conversation-history) with `status=failed` for `room_join_timeout`, `cancelled`, or `dial_failed`.
+- **Unknown values**: Treat unrecognized `ended_reason` values as informational instead of rejecting the event.
+- **Rare `null` values**: `ended_reason` can be `null` if unsettled at delivery time. If any of the three lists is `null`, fetch the [session](/api-reference/endpoint/agent/get-agent-session).
+
+## Call analyzed
+
+- **Fires when**: After the transcript completes and analysis settles (`completed`, `skipped`, or `error`), even with analysis off. Fires again with a new `event_id` on reruns.
+- **Does not fire on**: Never-connected calls, unanswered outbound dials, or [preview calls](/agents/test/preview-calls).
 
 ```json call.analyzed
 {
@@ -193,6 +241,41 @@ Every payload carries the `event` name, a unique `event_id`, and a `session` obj
 }
 ```
 
+| Added field | What it is                                                                                                                                                                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `analysis`  | Post-call analysis result defined by your [analysis configuration](/agents/monitor/post-call-analysis). See [Read the results](/agents/monitor/post-call-analysis#read-the-results) for stable fields.               |
+| `items`     | Conversation timeline of messages, tool calls, tool results, and transfers. See [Item types](/agents/monitor/conversation-history#item-types) and the [API reference](/api-reference/endpoint/agent/get-agent-session). |
+
+### Analysis status
+
+Check `analysis.status` before reading `summary`, `data`, or `criteria_results`:
+
+| `analysis.status` | Meaning                                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `completed`       | Analysis finished. If `output_limit_reached` is `true`, completed entries stay, unreached data fields are `null`, and unreached criteria are `unknown`. |
+| `skipped`         | Nothing to analyze (the caller never spoke, or analysis is off). `summary` is `null`, and `data` and `criteria_results` are empty.                      |
+| `error`           | Analysis failed. The cause is in `analysis.error`, `summary` is `null`, and `data` and `criteria_results` are empty.                                    |
+
+### Webhook-only fields and items
+
+The webhook's `analysis` object includes extra fields outside the stable contract:
+
+| Field                                                                                                                   | Status                                                |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `id`, `session_kind`, `model`, `config_hash`, `latency_ms`, `started_at`, `created_at`, `input_tokens`, `output_tokens` | Internal and may change. Do not build on them.        |
+| `session_id`, `agent_id`                                                                                                | Deprecated. Read these values from `session` instead. |
+
+Notes on `items`:
+
+- `items` is `[]` when session content was already deleted by data retention.
+- If `items` is `null`, the transcript could not be read at delivery time. Fetch it from [`GET /v1/agent/sessions/{session_id}`](/api-reference/endpoint/agent/get-agent-session).
+- Fetch the session with `include=turns` to get per-turn latency.
+
+## Outbound dial finished
+
+- **Fires when**: An outbound dial attempt resolves (`answered`, `busy`, `no_answer`, or `failed`), whether or not anyone answers.
+- **Does not fire on**: Inbound phone calls, web sessions, or [preview calls](/agents/test/preview-calls).
+
 ```json phone_call.dial_finished
 {
   "event": "phone_call.dial_finished",
@@ -232,42 +315,96 @@ Every payload carries the `event` name, a unique `event_id`, and a `session` obj
 }
 ```
 
-</CodeGroup>
+| Added field       | What it is                                                                                                                                                 |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dial_status`     | `answered`, `busy`, `no_answer`, or `failed` ([Why a call did not connect](/agents/telephony/outbound-calls#why-a-call-did-not-connect)).                  |
+| `dial_sip_status` | Final SIP response code when the call failed to connect. `null` on answered calls or when the carrier gave none.                                           |
+| `dial_sip_reason` | Reason text sent with `dial_sip_status`. `null` on answered calls or when the carrier gave none.                                                           |
+| `answered_by`     | Deprecated. Answering-machine detection was removed, so this is `unknown` once answered and `null` before (older events may carry `human` or `voicemail`). |
 
-`event_id` is `evt_` followed by 32 hex characters. It identifies one event. Every endpoint and every retry of that event gets the same value, and it is also sent in the `X-Fish-Webhook-Id` header. Use it to drop duplicates. See [Idempotency](#idempotency).
+These fields also appear on `session`. Because `session` is captured when the dial resolves, `ended_at` and `duration_seconds` stay `null` on answered calls until `call.ended` arrives.
 
-`items` on `call.analyzed` is the same timeline as `items` in [`GET /v1/agent/sessions/{session_id}`](/agents/monitor/conversation-history#get-a-session): messages, tool calls, tool results, and transfers, in the order they happened. See [Item types](/agents/monitor/conversation-history#item-types) for the fields. Times in `items` use the same format as the sessions API, for example `2026-07-23T12:01:13.210000+00:00`. Each `message` carries `interrupted` and `interrupted_by` (set when an agent reply was cut off before it finished, with what cut it off) and `started_at` and `ended_at` (when the message was said, as opposed to `created_at`, when it was written to the session record); see [Interrupted replies](/agents/monitor/conversation-history#interrupted-replies) and [Message times](/agents/monitor/conversation-history#message-times). Per-turn latency is not in the webhook: fetch the session with `include=turns` to get it. `items` is `[]` when the session's content was already deleted by data retention, and `null` when it could not be read. In that case, fetch the session from the sessions API.
+## Model switch events
 
-The `analysis` object on `call.analyzed` has the same fields as the `analysis` object in the [session detail](/agents/monitor/post-call-analysis#read-the-results), and these three mean the same thing in both:
+- **Fires when**: Mid-call, once per switch to another model (three models tried sends two events). See [LLM Fallback](/agents/build/llm-fallback).
+- **Does not fire on**: Calls with no switch, [preview calls](/agents/test/preview-calls), simulations, or [agent tests](/agents/test/agent-tests).
+- Delivered to the same `post_call` endpoints with the same signature and retry rules.
 
-| Field                   | What it is                                                                                                                                                                                  |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `error`                 | Why the analysis failed. It is set when `status` is `error` and `null` for every other status                                                                                               |
-| `transcript_incomplete` | `true` when the transcript still looked cut short after the analysis waited for it, so the summary, data and criteria may rest on an incomplete conversation. It can be `true` for `completed` and `skipped` |
-| `finished_at`           | When the analysis finished, as an RFC 3339 timestamp in UTC, for example `2026-07-20T06:05:07.250000Z`. `null` while it has not finished                                                    |
+```json call.llm_fallback
+{
+  "event": "call.llm_fallback",
+  "event_id": "evt_5b0e7c1d9a2f4e63b8c7d6e5f4a3b2c1",
+  "session": {
+    "id": "sess_5f3e…",
+    "session_id": "sess_5f3e…",
+    "agent_id": "a1b2…",
+    "branch_id": "b7d4…",
+    "source": "phone",
+    "status": "active",
+    "end_reason": null,
+    "conversation_started_at": "2026-07-23T12:01:12Z",
+    "conversation_ended_at": null,
+    "started_at": "2026-07-23T12:01:12Z",
+    "ended_at": null,
+    "duration_seconds": null,
+    "end_user_id": "customer-42",
+    "metadata": { "order_ref": "SO-1042" },
+    "agent_name": "Support agent",
+    "config_hash": "sha256:9c41…"
+  },
+  "fallback": {
+    "occurred_at": "2026-07-23T12:02:05.310000+00:00",
+    "turn_id": 2,
+    "from": {
+      "model": null,
+      "custom": {
+        "base_url": "https://llm.example.com/v1",
+        "model": "my-model"
+      }
+    },
+    "to": { "model": "google/gemini-3.5-flash-lite", "custom": null },
+    "reason": "error"
+  }
+}
+```
 
-The webhook's `analysis` also carries fields that the session detail does not. None of them is part of the stable contract:
+### Fallback fields
 
-| Field                                                                                | Status                                                                                                                          |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `id`, `session_kind`, `model`, `config_hash`, `latency_ms`, `started_at`, `created_at`, `input_tokens`, `output_tokens` | Internal, may change. They are still sent today, but do not build on them |
-| `session_id`, `agent_id`                                                             | Deprecated. They repeat what the `session` object already carries and are still sent. Read them from `session` instead          |
+`fallback` matches an item of `llm_fallbacks` in `call.ended` and the [sessions API](/agents/monitor/conversation-history#llm-fallbacks).
 
-`ended_reason` is the same value as `session.end_reason` and uses the [sessions API vocabulary](/agents/monitor/conversation-history#status-and-end-reason): `user_hangup`, `agent_hangup`, `escalated`, `conversation_timeout`, `heartbeat_timeout`, `agent_join_timeout`, `internal_error`, or `llm_endpoint_failure`. `call.ended` is only sent for sessions in which a participant connected, so the never-connected reasons (`room_join_timeout`, `cancelled`, `dial_failed`) do not appear here; query the sessions API with `status=failed` for those. A caller who connected and waited for an agent that never joined does produce `call.ended`, with `session.status` set to `failed` and `ended_reason` set to `agent_join_timeout`. So does a phone caller who hung up before the agent started, with `session.status` set to `failed` and `ended_reason` set to `user_hangup`. In the rare case the reason is not settled yet at delivery time, both fields are `null`. New values may be added; treat unrecognized values as informational rather than rejecting the event.
+| Field         | What it is                                                                                                                                                                               |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `occurred_at` | When the switch happened. Matches the same switch in `call.ended` and the sessions API.                                                                                                  |
+| `turn_id`     | Turn number matching `message` items. Can be `null`.                                                                                                                                     |
+| `from`, `to`  | Source and target models. Each sets either platform `model` or [custom LLM](/agents/build/custom-llm) `custom` (`base_url`, `model`), omitting your key.                                 |
+| `reason`      | Why the reply switched (`error`, `timeout`, `ttft_timeout`, `total_timeout`, `empty`, `refused`, or `kick_in`). See [LLM fallbacks](/agents/monitor/conversation-history#llm-fallbacks). |
 
-`call.ended` also carries `llm_endpoint_errors`. It lists the failures of your [custom LLM](/agents/build/custom-llm#see-what-your-endpoint-returned) endpoint during the session, in the same shape as the [sessions API](/agents/monitor/conversation-history#llm-endpoint-errors). It is empty on platform models. It is `null` in the rare case the list could not be read at delivery time.
+`session` is captured mid-call, so `status` is `pending` or `active`, and `ended_at`, `duration_seconds`, and `end_reason` are `null`. Final values arrive with `call.ended`.
 
-`call.ended` also carries `engine_fallbacks`. It lists each time the session did not speak with the speech engine or voice the agent is set up with, oldest first, in the same shape as `engine_fallbacks` in [Get Agent Session](/api-reference/endpoint/agent/get-agent-session). It is empty when the session spoke as the agent is set up, and `null` in the rare case the list could not be read at delivery time.
+### Receiver rules
 
-`dial_status` is `answered`, `busy`, `no_answer`, or `failed`. `dial_sip_status` is the final SIP response code of a call that did not connect and `dial_sip_reason` is the reason text sent with it. Both are `null` on answered calls and when the carrier gave none. See [Why a call did not connect](/agents/telephony/outbound-calls#why-a-call-did-not-connect). `answered_by` is deprecated: answering-machine detection has been removed, so it is `unknown` once the call is answered and `null` before (older events may carry `human` or `voicemail`). These facts also appear on the session, alongside `direction` (`inbound` or `outbound`) and `batch_call_id` (reserved, always `null` today). These session fields are present in every webhook payload, with the dial fields `null` on inbound sessions. The `phone_call.dial_finished` snapshot is taken when the dial resolves, so on an answered call `ended_at` and `duration_seconds` are still `null`. The final numbers arrive with `call.ended`.
+Each switch is delivered independently, so events can arrive out of order even on first attempts or within one turn.
 
-`caller_number`, `dialed_number` and `sip_call_id` carry the same values as on the [sessions API](/agents/monitor/conversation-history): the E.164 numbers of the call (person-centric on outbound calls, so `caller_number` is the party you dialed) and the SIP `Call-ID` of the call's INVITE. All three are empty strings on web sessions, and `sip_call_id` is also empty on an unanswered outbound dial. `caller_id_withheld` is `true` when the carrier hid the caller's number; `caller_number` is then an empty string. It is `false` on phone and WhatsApp sessions whose number was shown, on outbound calls, and on calls made before the field existed, and `null` on web and other non-call sessions. It is in every `call.ended`, `call.analyzed` and `phone_call.dial_finished` payload, even where the shortened examples leave it out. How to use it against your carrier's records: [Match calls with your SIP records](/agents/telephony/byo-sip#match-calls-with-your-sip-records).
+1. **Drop duplicates by `event_id`.** Every endpoint and retry gets the same `event_id`, also in `X-Fish-Webhook-Id`.
+2. **Order by `fallback.occurred_at`.** Parse it as a timestamp instead of relying on arrival order. Keep the newer switch.
+3. **Reconcile on `call.ended`.** `llm_fallbacks` on `call.ended` is authoritative. If it is `null`, fetch the [session](/api-reference/endpoint/agent/get-agent-session).
+4. **Protect final `session` state.** A late `call.llm_fallback` retry carries its mid-call snapshot. Ignore it once `call.ended` has settled the session.
 
-`call_sid` is the carrier's id of the call. Today that is Twilio's CallSid on an inbound call through a Twilio number. It is the same value the [inbound call webhook](#inbound-call-webhook) request carries, so you can join that request to the session. It is an empty string on web sessions, outbound calls, and calls through your own SIP trunk.
+## Session object
 
-`end_user_id` and `metadata` are echoed exactly as you set them when creating the session. Use them to correlate the event with records in your own system. `branch_id` is deprecated. It is an internal configuration-lineage identifier and is safe to ignore, and it is still sent. What lands in `summary`, `data`, and `criteria_results` is defined by your [analysis configuration](/agents/monitor/post-call-analysis).
+Every event carries the same `session` object. It is a snapshot from when the event was first sent, and retries reuse that snapshot. Most examples above shorten it.
 
-The example shows a `completed` analysis. `analysis.status` can also be `skipped` (nothing to analyze: the caller never spoke, or analysis is disabled) or `error` (the run failed, with the cause in `analysis.error`); both arrive with `summary: null` and empty `data` / `criteria_results`. Check the status before reading results. If a `completed` analysis reaches its output length limit, `analysis.output_limit_reached` is `true`. Completed entries are kept. Unreached data fields return `null`, and unreached criteria return `unknown`.
+For the full list of session fields, see [Conversation History](/agents/monitor/conversation-history) and [`GET /v1/agent/sessions/{session_id}`](/api-reference/endpoint/agent/get-agent-session).
+
+| Field                                | Webhook-specific behavior                                                                                                                                                     |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `end_user_id`, `metadata`            | Echoed as set when you created the session.                                                                                                                                   |
+| `direction`, `dial_*`, `answered_by` | `direction` is `inbound` or `outbound`. The four dial fields are `null` on inbound sessions.                                                                                  |
+| `caller_number`, `dialed_number`     | Empty strings (`""`) on web sessions (where the sessions API returns `null`). On outbound calls, `caller_number` is the dialed party. `caller_number` is `""` when withheld.  |
+| `caller_id_withheld`                 | `true` when hidden, `false` on shown phone/WhatsApp, outbound, and older calls, `null` on web and non-call sessions. Sent on `call.ended`, `call.analyzed`, and `phone_call.dial_finished`. |
+| `sip_call_id`                        | Empty string (`""`) on web sessions and unanswered outbound dials. See [Match calls with your SIP records](/agents/telephony/byo-sip#match-calls-with-your-sip-records).      |
+| `call_sid`                           | Matches the [inbound call webhook](#inbound-call-webhook) on Twilio inbound calls. Empty string (`""`) on web, outbound, and BYO SIP calls.                                   |
+| `batch_call_id`                      | Reserved field, always `null`.                                                                                                                                                |
 
 ### Session fields and the sessions API
 
@@ -532,7 +669,7 @@ One case has no time limit: when you [run the analysis again](/api-reference/end
 | Guarantee | At-least-once, per endpoint                                                                                                                                                                     |
 | Timeout   | 10 seconds per attempt                                                                                                                                                                          |
 | Retries   | Up to 6 after the first attempt (7 attempts total) per endpoint, after 30 seconds, 5 minutes, 30 minutes, 2 hours, 5 hours, and 10 hours. That is about 18 hours. Then that delivery is dropped |
-| Ordering  | First attempts go out as `phone_call.dial_finished` (outbound only), then `call.ended`, then `call.analyzed` for the same session. Retries can reorder them                                     |
+| Ordering  | First attempts go out as `phone_call.dial_finished` (outbound only), then `call.ended`, then `call.analyzed` for the same session. Retries can reorder them. `call.llm_fallback` fires during the call with no guaranteed order |
 
 Endpoints are delivered in parallel and independently: each gets its own attempts, its own retry budget, and its own signature keyed with its own secret. An endpoint that is down and exhausts all seven attempts has no effect on the others.
 
@@ -545,6 +682,8 @@ Respond with a `2xx` status within the timeout. Acknowledge first and process as
 | Any other `4xx`            | Not retried. That delivery is dropped |
 
 Deliveries can arrive more than once, and a retry can arrive after a later event for the same session. Don't assume `call.analyzed` arrives after `call.ended`.
+
+`call.llm_fallback` events can also arrive out of order on first attempts. See [Model switch events](#model-switch-events).
 
 <Note>
   [Preview calls](/agents/test/preview-calls) made from the Builder never
