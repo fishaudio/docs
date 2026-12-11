@@ -38,14 +38,22 @@ One connection is one conversation. Closing the socket ends the conversation; a 
 
 If the gateway refuses the connection, it answers the upgrade request with an HTTP error:
 
-| Status | Meaning                                                                                               |
-| ------ | ----------------------------------------------------------------------------------------------------- |
-| 401    | The API key is missing or invalid.                                                                    |
-| 402    | Not enough API credit, or the API key reached its spend limit.                                        |
-| 403    | The Scoped API key doesn't have the `realtime:write` scope (`x-fish-error-code: insufficient_scope`). |
-| 429    | Your team is at its concurrency limit.                                                                |
+| Status | Meaning                                                                                                                                                                                 |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | The request is malformed: for example, the `model` header and `?model=` disagree (`x-fish-error-code: conflicting_model`), or the `model` value is invalid (`invalid_model_parameter`). |
+| 401    | The API key is missing or invalid.                                                                                                                                                      |
+| 402    | Not enough API credit, or the API key reached its spend limit.                                                                                                                          |
+| 403    | The Scoped API key doesn't have the `realtime:write` scope (`x-fish-error-code: insufficient_scope`).                                                                                   |
+| 429    | Your team is at its concurrency limit.                                                                                                                                                  |
+| 503    | The service is temporarily unavailable. Retry later with backoff, and honor `Retry-After` when present.                                                                                 |
 
-After the upgrade, the server sends `session.created`. If no session can start, it sends an `error` event instead (`no_free_session` or `atd_unavailable`, see [Errors](#errors)) and closes the connection. When the service restarts, open connections close with WebSocket close code `1012`; reconnect to start a new conversation.
+After the upgrade, the server sends `session.created`. If no session can start, it sends an `error` event instead (`no_free_session` or `atd_unavailable`, see [Errors](#errors)) and closes the connection.
+
+A session can also end with one of these WebSocket close codes:
+
+- `1012`: the service is restarting. Reconnect to start a new conversation.
+- `4002`: the API key reached its USD spend limit during the session.
+- `4008`: the session was opened with an ephemeral `ek-fish-` token and reached the token's `max_session_duration_seconds`. See [Ephemeral tokens](/developer-guide/getting-started/ephemeral-tokens).
 
 ## Pricing
 
@@ -93,7 +101,8 @@ TOOLS = [
 
 
 def get_order_status(order_number):
-    # Replace with a lookup in your own system.
+    # Replace with a lookup in your own system. Run slow I/O with await or
+    # asyncio.to_thread, so it doesn't block the event loop and stop the audio.
     return {"order_number": order_number, "status": "shipped", "eta": "Friday"}
 
 
@@ -224,7 +233,8 @@ const tools = [
 ];
 
 function getOrderStatus(orderNumber) {
-  // Replace with a lookup in your own system.
+  // Replace with a lookup in your own system. Use asynchronous I/O, so a slow
+  // lookup doesn't block the timer that sends the audio.
   return { order_number: orderNumber, status: "shipped", eta: "Friday" };
 }
 
@@ -364,13 +374,15 @@ What the example does, in the order a real client needs it:
 
 1. It sends `session.update` before the first audio. The first `input_audio_buffer.append` fixes the input format for the rest of the session.
 2. It sends audio in 20 ms chunks at real-time pace, and keeps sending silence after the recording ends. Send audio continuously, silence included, for the whole call: the turn detector works on the stream.
-3. On `input_audio_buffer.speech_started`, a live client drops the agent audio it has buffered for playback, so an interrupted agent goes quiet at once.
+3. On `input_audio_buffer.speech_started`, a live client drops the agent audio it has buffered for playback, so an interrupted agent goes quiet at once. (With `interrupt_response: false`, keep playing: see [Turn detection](#turn-detection).)
 4. On `response.function_call_arguments.done`, it runs the tool and sends the result as a `function_call_output` item. The agent continues by itself.
 5. It stops at the first completed `response.done` that contains no function call: the agent's answer.
 
 ## Session configuration
 
 The server sends `session.created` with the defaults when you connect. Send `session.update` with the fields you want to change, before the first audio. Each `session.update` changes only the fields it contains, and the server answers with `session.updated`, which shows the whole session. The `fish` settings are not shown in it.
+
+An object you send replaces the previous one as a whole. A `turn_detection` object without `eagerness`, `create_response`, or `interrupt_response` sets the missing fields back to their defaults, a `transcription` object replaces the previous transcription settings, and an `audio/pcm` format without `rate` means 24000 Hz.
 
 ```json
 {
@@ -406,17 +418,17 @@ The server sends `session.created` with the defaults when you connect. Send `ses
 }
 ```
 
-| Field                        | Default                                                                                              | Description                                                                                                                                                                                                                                                                                                                          |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `instructions`               | A short general-assistant prompt                                                                     | The system prompt. An empty string keeps the current instructions.                                                                                                                                                                                                                                                                   |
-| `tools`                      | `[]`                                                                                                 | Function tools: `type: "function"`, `name`, `description`, and a JSON Schema `parameters` object. Sending `tools` replaces the whole list. Tools of any other type are dropped. See [Tool calls](#tool-calls).                                                                                                                       |
-| `audio.input.format`         | `{"type": "audio/pcm", "rate": 24000}`                                                               | The format of the audio you send. See [Audio formats](#audio-formats). Fixed by the first `input_audio_buffer.append`: later changes are ignored.                                                                                                                                                                                    |
-| `audio.output.format`        | `{"type": "audio/pcm", "rate": 24000}`                                                               | The format of the agent's audio.                                                                                                                                                                                                                                                                                                     |
-| `audio.output.voice`         | Reese                                                                                                | The ID of a Fish Audio voice from the [Voice Library](/overview/platform): 32 lowercase hexadecimal characters. Any other value, such as an OpenAI voice name like `alloy`, is ignored and the current voice stays. Without a voice, the agent speaks as Reese, a female American English voice, and `session.updated` shows `null`. |
-| `audio.input.turn_detection` | `{"type": "semantic_vad", "eagerness": "auto", "create_response": true, "interrupt_response": true}` | Who decides when the caller's turn ends. See [Turn detection](#turn-detection).                                                                                                                                                                                                                                                      |
-| `audio.input.transcription`  | `null`                                                                                               | Transcripts of the caller's turns. See [Caller transcripts](#caller-transcripts).                                                                                                                                                                                                                                                    |
-| `fish.language`              | `"auto"`                                                                                             | The language the agent speaks in. See [Language](#language).                                                                                                                                                                                                                                                                         |
-| `fish.clock`                 | `"wall"`                                                                                             | How the session keeps time. `"wall"` follows real time and suits every live client, including one that pauses sending while the agent talks. `"input"` follows the amount of audio received; use it only for tests that stream recorded audio continuously and faster than real time.                                                |
+| Field                        | Default                                                                                              | Description                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `instructions`               | A short general-assistant prompt                                                                     | The system prompt. An empty string keeps the current instructions.                                                                                                                                                                                                                                                                                                                                     |
+| `tools`                      | `[]`                                                                                                 | Function tools: `type: "function"`, `name`, `description`, and a JSON Schema `parameters` object. Sending `tools` replaces the whole list. Tools of any other type are dropped. See [Tool calls](#tool-calls).                                                                                                                                                                                         |
+| `audio.input.format`         | `{"type": "audio/pcm", "rate": 24000}`                                                               | The format of the audio you send. See [Audio formats](#audio-formats). Fixed by the first `input_audio_buffer.append`: later changes are ignored.                                                                                                                                                                                                                                                      |
+| `audio.output.format`        | `{"type": "audio/pcm", "rate": 24000}`                                                               | The format of the agent's audio.                                                                                                                                                                                                                                                                                                                                                                       |
+| `audio.output.voice`         | Reese                                                                                                | The ID of a Fish Audio voice from the [Voice Library](/overview/platform): 32 lowercase hexadecimal characters. Any other value, such as an OpenAI voice name like `alloy`, is ignored and the current voice stays. Without a voice, the agent speaks as Reese, a female American English voice (`2321552f1b0d4120b89e59a108bfa9d7`, the ID in the example above), and `session.updated` shows `null`. |
+| `audio.input.turn_detection` | `{"type": "semantic_vad", "eagerness": "auto", "create_response": true, "interrupt_response": true}` | Who decides when the caller's turn ends. See [Turn detection](#turn-detection).                                                                                                                                                                                                                                                                                                                        |
+| `audio.input.transcription`  | `null`                                                                                               | Transcripts of the caller's turns. See [Caller transcripts](#caller-transcripts).                                                                                                                                                                                                                                                                                                                      |
+| `fish.language`              | `"auto"`                                                                                             | The language the agent speaks in. See [Language](#language).                                                                                                                                                                                                                                                                                                                                           |
+| `fish.clock`                 | `"wall"`                                                                                             | How the session keeps time. `"wall"` follows real time and suits every live client, including one that pauses sending while the agent talks. `"input"` follows the amount of audio received; use it only for tests that stream recorded audio continuously and faster than real time.                                                                                                                  |
 
 The older positions also work: `voice`, `turn_detection`, `input_audio_transcription`, `input_audio_format`, and `output_audio_format` at the top level of `session`.
 
@@ -440,11 +452,11 @@ The strings `"pcm16"`, `"g711_ulaw"`, and `"g711_alaw"` work in place of these o
 
 **An object** (the default): Fish Audio's turn detector takes the turns, whatever `type` you send (`semantic_vad`, `server_vad`, or another), and `session.updated` shows it as `semantic_vad`. These fields apply; others, such as `threshold` or `silence_duration_ms`, are ignored:
 
-| Field                | Default  | Description                                                                                                                                                                |
-| -------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `eagerness`          | `"auto"` | `"auto"`, `"medium"`, and `"high"`: the agent answers as soon as the turn detector decides the caller has finished. `"low"`: patient mode, described below.                |
-| `create_response`    | `true`   | `false`: the server still marks and commits the caller's turns, but the agent doesn't answer until you send `response.create`.                                             |
-| `interrupt_response` | `true`   | `false`: the caller can't interrupt the agent. A turn the caller finishes while the agent is talking is added to the conversation without starting a new automatic answer. |
+| Field                | Default  | Description                                                                                                                                                                                                                                                                                                                                   |
+| -------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `eagerness`          | `"auto"` | `"auto"`, `"medium"`, and `"high"`: the agent answers as soon as the turn detector decides the caller has finished. `"low"`: patient mode, described below.                                                                                                                                                                                   |
+| `create_response`    | `true`   | `false`: the server still marks and commits the caller's turns, but the agent doesn't answer until you send `response.create`.                                                                                                                                                                                                                |
+| `interrupt_response` | `true`   | `false`: the caller can't interrupt the agent. A turn the caller finishes while the agent is talking is added to the conversation without starting a new automatic answer. The server still sends `input_audio_buffer.speech_started` when the caller starts speaking, but the agent keeps talking, so don't drop your playback buffer on it. |
 
 Patient mode (`eagerness: "low"`) suits callers who pause mid-thought. The agent's first audio waits until the caller has been quiet for at least 1.2 seconds (1.3 seconds after a caller turn of 6 seconds or more), and waits again if the caller starts speaking. It doesn't wait more than about 3 seconds, or 6 seconds while the caller is still talking. `response.created` arrives before the wait.
 
@@ -473,7 +485,7 @@ The object takes one optional field, `language`: a two-letter ISO 639-1 code suc
 - `"auto"` (the default): the language of each sentence is detected when it is spoken.
 - A BCP-47 language tag of up to 35 characters, such as `"en"`, `"zh"`, `"zh-TW"`, `"ja"`, or `"es-MX"`: the agent's speech uses that language. The regional tags `en-US`, `en-GB`, `es-MX`, `fr-CA`, `pt-BR`, and Traditional Chinese tags such as `zh-TW` are kept; other tags are reduced to their language (`de-DE` becomes `de`). A value that isn't a valid tag is ignored.
 
-When the agent calls a tool before saying anything, or its reply is slow to start, it says a short holding phrase, such as "One moment.", in the session's voice. Holding phrases are part of the audio and the transcript, but not of the conversation history. They exist in 19 languages: English, Chinese (Simplified), Chinese (Traditional), Japanese, Korean, Spanish, French, German, Portuguese, Italian, Russian, Arabic, Hindi, Dutch, Polish, Turkish, Vietnamese, Indonesian, and Thai. With `"auto"`, they follow the language of the agent's replies; before the first reply, the language of the instructions; and English when neither is known. With a set language that isn't in this list, the agent says no holding phrases.
+When the agent calls a tool before saying anything, or its reply is slow to start, it says a short holding phrase, such as "One moment.", in the session's voice. During a long chain of tool calls, it says another one now and then, so the caller knows it is still working. The service tells from each tool's name and description what the tool does: a tool that only takes notes or ends the call gets no holding phrase. Holding phrases are part of the audio and the transcript, but not of the conversation history. They exist in 19 languages: English, Chinese (Simplified), Chinese (Traditional), Japanese, Korean, Spanish, French, German, Portuguese, Italian, Russian, Arabic, Hindi, Dutch, Polish, Turkish, Vietnamese, Indonesian, and Thai. With `"auto"`, they follow the language of the agent's replies; before the first reply, the language of the instructions; and English when neither is known. With a set language that isn't in this list, the agent says no holding phrases.
 
 If the caller speaks a language other than English while your instructions are in English, set `fish.language`. Realtime1-Mini and its turn detection have been evaluated on English calls only.
 
@@ -575,7 +587,7 @@ response.output_audio.delta             repeated
 response.output_audio.done
 response.output_audio_transcript.done
 response.content_part.done
-response.output_item.done               status "completed", or "incomplete" if cancelled
+response.output_item.done               status "completed", or "incomplete" if cancelled or failed
 conversation.item.done
 response.done
 ```
@@ -583,7 +595,7 @@ response.done
 `response.done` carries the `response` object with:
 
 - `status`: `completed`, `cancelled`, or `failed`.
-- `status_details`: for `cancelled`, `type: "cancelled"` and a `reason` of `turn_detected` (the caller interrupted) or `client_cancelled` (`response.cancel`); there is no `reason` when the server restarts a reply that stalled. For `failed`, `type: "failed"` and an `error` object (`code: "response_failed"`).
+- `status_details`: for `cancelled`, `type: "cancelled"` and a `reason` of `turn_detected` (the caller took the turn: they interrupted, or with manual turns a `response.create` for newly committed audio stopped the agent) or `client_cancelled` (`response.cancel`); there is no `reason` when the server restarts a reply that stalled. For `failed`, `type: "failed"` and an `error` object (`code: "response_failed"`).
 - `output`: the items of the response.
 - `usage`: `total_tokens`, `input_tokens`, and `output_tokens` of the model since the previous `response.done`, including work started before the caller's turn was committed. It is for information only: billing is per session second.
 - `metadata`: the `response.metadata` of your `response.create`, if you sent one.
@@ -604,25 +616,25 @@ An `error` event looks like this, and the session stays open unless the table sa
 }
 ```
 
-| Code                              | Meaning                                                                                                                                                                  |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `no_free_session`                 | Sent instead of `session.created`: every session was busy for 10 seconds. The connection closes and is not billed. Retry later with backoff.                             |
-| `atd_unavailable`                 | Sent instead of `session.created`: turn detection is unavailable. The connection closes and is not billed. Retry later.                                                  |
-| `engine_failed`                   | Turn detection failed during the session. The server closes the connection; start a new one.                                                                             |
-| `session_too_large`               | The `session.updated` answer to your `session.update` would exceed 240 KiB, so nothing was changed. Shorten the instructions or tools.                                   |
-| `item_too_large`                  | The `conversation.item.added` answer to your `conversation.item.create` would exceed 240 KiB, so the item was not added. A tool call keeps waiting for a shorter result. |
-| `frame_too_large`                 | Another server event exceeded 240 KiB and was replaced by this error.                                                                                                    |
-| `input_audio_buffer_commit_empty` | Manual turns: the commit had less than 100 ms of audio.                                                                                                                  |
-| `item_delete_in_progress`         | The item belongs to a response in progress or to a tool call that is waiting for its result.                                                                             |
-| `item_delete_invalid_item_id`     | `item_id` is missing, or no item has that ID.                                                                                                                            |
-| `dispatch_failed`                 | The server couldn't process a client event: for example, it wasn't valid JSON, or a `session.update` named an unsupported audio format.                                  |
+| Code                              | Meaning                                                                                                                                                                                                                                                   |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no_free_session`                 | Sent instead of `session.created`: every session was busy for 10 seconds. The connection closes and is not billed. Retry later with backoff.                                                                                                              |
+| `atd_unavailable`                 | Sent instead of `session.created`: turn detection is unavailable. The connection closes and is not billed. Retry later.                                                                                                                                   |
+| `engine_failed`                   | Turn detection failed during the session. The code is `engine_failed` or the turn detector's own code, such as `closed`, `ws_error`, `gateway_error`, or `protocol_violation`. Whatever the code, the server then closes the connection; start a new one. |
+| `session_too_large`               | The `session.updated` answer to your `session.update` would exceed 240 KiB, so nothing was changed. Shorten the instructions or tools.                                                                                                                    |
+| `item_too_large`                  | The `conversation.item.added` answer to your `conversation.item.create` would exceed 240 KiB, so the item was not added. A tool call keeps waiting for a shorter result.                                                                                  |
+| `frame_too_large`                 | Another server event exceeded 240 KiB and was replaced by this error.                                                                                                                                                                                     |
+| `input_audio_buffer_commit_empty` | Manual turns: the commit had less than 100 ms of audio.                                                                                                                                                                                                   |
+| `item_delete_in_progress`         | The item belongs to a response in progress or to a tool call that is waiting for its result.                                                                                                                                                              |
+| `item_delete_invalid_item_id`     | `item_id` is missing, or no item has that ID.                                                                                                                                                                                                             |
+| `dispatch_failed`                 | The server couldn't process a client event: for example, it wasn't valid JSON, or a `session.update` named an unsupported audio format.                                                                                                                   |
 
 Codes that come in other events:
 
 - `conversation.item.input_audio_transcription.failed`: `asr_unavailable` when transcription is not available, `transcription_failed` or another code when a turn's transcription failed.
 - `response.done` with `status: "failed"`: `response_failed` in `status_details.error`.
 
-Errors don't refer to the `event_id` of the client event that caused them.
+Errors don't refer to the `event_id` of the client event that caused them, and the `no_free_session` and `atd_unavailable` errors have no `event_id` of their own.
 
 ## Limits
 
@@ -646,7 +658,7 @@ Errors don't refer to the `event_id` of the client event that caused them.
 
 ## Data retention
 
-If your team has zero data retention (ZDR), the Realtime API keeps no audio, transcripts, instructions, or tool arguments from your sessions: only counts and timings. ZDR is available under an enterprise agreement; contact [support@fish.audio](mailto:support@fish.audio).
+If your team has zero data retention (ZDR), the Realtime service's call records and session logs keep no audio, transcripts, instructions, or tool arguments from your sessions: only counts and timings. ZDR is available under an enterprise agreement; contact [support@fish.audio](mailto:support@fish.audio).
 
 ## Related
 
