@@ -1,10 +1,7 @@
 ---
-title: "API Reference"
-description: "Complete reference for Fish Audio Go SDK"
-icon: "book"
+title: "Client"
+description: "The Go client, text-to-speech, speech-to-text, voices and account"
 ---
-
-
 
 # fishaudio
 
@@ -12,10 +9,34 @@ icon: "book"
 import "github.com/fishaudio/fish-audio-go"
 ```
 
+Package fishaudio is the official Go library for the Fish Audio API: text\-to\-speech, speech\-to\-text, voice cloning and voice agents.
+
+Create a client \(it reads the API key from FISH\_API\_KEY\) and generate audio:
+
+```
+client := fishaudio.NewClient()
+defer client.Close()
+
+audio, err := client.TTS.Convert(ctx, &fishaudio.ConvertParams{
+	Text: "Hello, world!",
+})
+if err != nil {
+	return err
+}
+return os.WriteFile("output.mp3", audio, 0644)
+```
+
+The default model, s3\-pro, is billed. With no API credit, set Model: fishaudio.ModelS3ProFree, the same model at $0 under fair\-use limits.
+
+The services are client.TTS \(text\-to\-speech, also over a WebSocket\), client.ASR \(speech\-to\-text, also realtime\), client.Voices \(voice models\), client.Account \(API credit\) and client.Agents \(voice agents; package webhooks checks the requests they send to your server\).
+
+An HTTP error response, including a refused WebSocket connection, is an \*APIError, or a typed error such as \*PaymentRequiredError that wraps it. An error the server sends on an open WebSocket stream is a \*WebSocketError \(text\-to\-speech\) or an \*ASRRealtimeError \(realtime transcription\). Match them with errors.As.
+
+The guide with usage examples is https://github.com/fishaudio/fish-audio-go/blob/main/docs/guide.md and the API documentation is https://docs.fish.audio.
 
 ## Constants
 
-<a name="DefaultBaseURL"></a>
+<a id="DefaultBaseURL"></a>
 
 ```go
 const (
@@ -23,24 +44,29 @@ const (
     DefaultBaseURL = "https://api.fish.audio"
 
     // DefaultTimeout is the time limit of each HTTP request when WithTimeout
-    // is not given. It covers the whole request, the response body
-    // included, so audio from TTS.Stream or TTS.Convert that takes longer
-    // to arrive is cut with a timeout error. For longer audio, use
-    // WithTimeout(0) and a deadline on the call's context.
+    // is not given. It covers the whole request, the response body included,
+    // except for text to speech over HTTP (TTS.Stream, TTS.Convert): there
+    // the response headers must arrive within DefaultTimeout, and then the
+    // SDK cancels the request only when one Read or Close of the audio has
+    // not returned within DefaultTimeout. Each read that returns starts a fresh
+    // limit and there is no limit on the total, which the call's context
+    // bounds; a stream whose reads keep returning is not cut, however long.
+    // With a context type of your own that passes its deadline on late, this
+    // limit's timeout may be reported before the context's error.
     DefaultTimeout = 240 * time.Second
 
     // Version is the SDK version.
-    Version = "1.7.0" // x-release-please-version
+    Version = "1.8.2" // x-release-please-version
 )
 ```
 
-<a name="Flush"></a>Flush, sent on the text channel of StreamWebSocket, makes the server synthesize the text it has buffered now instead of waiting for more. It keeps its place among the text chunks: text sent before it is in what the server synthesizes, text sent after it is not. It is never sent as text.
+<a id="Flush"></a>Flush, sent on the text channel of StreamWebSocket, makes the server synthesize the text it has buffered now instead of waiting for more. It keeps its place among the text chunks: text sent before it is in what the server synthesizes, text sent after it is not. It is never sent as text.
 
 ```go
 const Flush = "\x00fishaudio:flush\x00"
 ```
 
-<a name="Bool"></a>
+<a id="Bool"></a>
 ## func Bool
 
 ```go
@@ -49,7 +75,7 @@ func Bool(v bool) *bool
 
 Bool returns a pointer to v. Optional boolean settings are pointers so that "not set" \(nil, the server default applies\) differs from false.
 
-<a name="Strings"></a>
+<a id="Strings"></a>
 ## func Strings
 
 ```go
@@ -58,40 +84,7 @@ func Strings(v ...string) *[]string
 
 Strings returns a pointer to a slice of the given strings, for optional list settings such as ASRRealtimeParams.LanguageHints. Such a setting is a pointer so that the parameter struct stays comparable with ==.
 
-<a name="APIError"></a>
-## type APIError
-
-APIError is raised when the API returns an error response.
-
-```go
-type APIError struct {
-    StatusCode int
-    Message    string
-    Body       string
-    // Header holds the headers of the error response.
-    Header http.Header `json:"-"`
-}
-```
-
-<a name="APIError.Error"></a>
-### func \(\*APIError\) Error
-
-```go
-func (e *APIError) Error() string
-```
-
-
-
-<a name="APIError.IsFishAudioError"></a>
-### func \(\*APIError\) IsFishAudioError
-
-```go
-func (e *APIError) IsFishAudioError()
-```
-
-
-
-<a name="ASRCommittedEvent"></a>
+<a id="ASRCommittedEvent"></a>
 ## type ASRCommittedEvent
 
 ASRCommittedEvent is the final transcript of a turn. Every turn has exactly one.
@@ -127,16 +120,14 @@ type ASRCommittedEvent struct {
 }
 ```
 
-<a name="ASRCommittedEvent.EventType"></a>
+<a id="ASRCommittedEvent.EventType"></a>
 ### func \(\*ASRCommittedEvent\) EventType
 
 ```go
 func (*ASRCommittedEvent) EventType() string
 ```
 
-
-
-<a name="ASRConfigureParams"></a>
+<a id="ASRConfigureParams"></a>
 ## type ASRConfigureParams
 
 ASRConfigureParams changes settings during a session. Everything left out keeps its current value.
@@ -154,7 +145,7 @@ type ASRConfigureParams struct {
 }
 ```
 
-<a name="ASRConfiguredEvent"></a>
+<a id="ASRConfiguredEvent"></a>
 ## type ASRConfiguredEvent
 
 ASRConfiguredEvent is the reply to ASRRealtimeStream.Configure.
@@ -171,16 +162,14 @@ type ASRConfiguredEvent struct {
 }
 ```
 
-<a name="ASRConfiguredEvent.EventType"></a>
+<a id="ASRConfiguredEvent.EventType"></a>
 ### func \(\*ASRConfiguredEvent\) EventType
 
 ```go
 func (*ASRConfiguredEvent) EventType() string
 ```
 
-
-
-<a name="ASRContext"></a>
+<a id="ASRContext"></a>
 ## type ASRContext
 
 ASRContext gives the model context when a session starts.
@@ -195,7 +184,7 @@ type ASRContext struct {
 }
 ```
 
-<a name="ASRContextItem"></a>
+<a id="ASRContextItem"></a>
 ## type ASRContextItem
 
 ASRContextItem is one line of conversation, used as context for recognition.
@@ -209,7 +198,7 @@ type ASRContextItem struct {
 }
 ```
 
-<a name="ASRContextRole"></a>
+<a id="ASRContextRole"></a>
 ## type ASRContextRole
 
 ASRContextRole is the speaker of an ASRContextItem.
@@ -218,7 +207,7 @@ ASRContextRole is the speaker of an ASRContextItem.
 type ASRContextRole string
 ```
 
-<a name="ASRContextRoleUser"></a>
+<a id="ASRContextRoleUser"></a>
 
 ```go
 const (
@@ -227,7 +216,7 @@ const (
 )
 ```
 
-<a name="ASRDraftEvent"></a>
+<a id="ASRDraftEvent"></a>
 ## type ASRDraftEvent
 
 ASRDraftEvent is a live draft of the open turn, sent when Results.Drafts is on. It is not final: take the final text from ASRCommittedEvent.
@@ -253,16 +242,14 @@ type ASRDraftEvent struct {
 }
 ```
 
-<a name="ASRDraftEvent.EventType"></a>
+<a id="ASRDraftEvent.EventType"></a>
 ### func \(\*ASRDraftEvent\) EventType
 
 ```go
 func (*ASRDraftEvent) EventType() string
 ```
 
-
-
-<a name="ASREOTProbEvent"></a>
+<a id="ASREOTProbEvent"></a>
 ## type ASREOTProbEvent
 
 ASREOTProbEvent reports the end\-of\-turn likelihood, sent when Results.EOTEvents is on.
@@ -277,16 +264,14 @@ type ASREOTProbEvent struct {
 }
 ```
 
-<a name="ASREOTProbEvent.EventType"></a>
+<a id="ASREOTProbEvent.EventType"></a>
 ### func \(\*ASREOTProbEvent\) EventType
 
 ```go
 func (*ASREOTProbEvent) EventType() string
 ```
 
-
-
-<a name="ASREagerEndOfTurnEvent"></a>
+<a id="ASREagerEndOfTurnEvent"></a>
 ## type ASREagerEndOfTurnEvent
 
 ASREagerEndOfTurnEvent says the turn has probably ended, sent when TurnDetection.Eager is on. Start preparing a response; ASRTurnResumedEvent cancels it.
@@ -304,16 +289,14 @@ type ASREagerEndOfTurnEvent struct {
 }
 ```
 
-<a name="ASREagerEndOfTurnEvent.EventType"></a>
+<a id="ASREagerEndOfTurnEvent.EventType"></a>
 ### func \(\*ASREagerEndOfTurnEvent\) EventType
 
 ```go
 func (*ASREagerEndOfTurnEvent) EventType() string
 ```
 
-
-
-<a name="ASRErrorEvent"></a>
+<a id="ASRErrorEvent"></a>
 ## type ASRErrorEvent
 
 ASRErrorEvent is an error the session survived \(Recoverable is true\), for example an audio message that was dropped. An error that ends the session is not delivered as an event: it is returned by ASRRealtimeStream.Err as an \*ASRRealtimeError.
@@ -335,16 +318,14 @@ type ASRErrorEvent struct {
 }
 ```
 
-<a name="ASRErrorEvent.EventType"></a>
+<a id="ASRErrorEvent.EventType"></a>
 ### func \(\*ASRErrorEvent\) EventType
 
 ```go
 func (*ASRErrorEvent) EventType() string
 ```
 
-
-
-<a name="ASREvent"></a>
+<a id="ASREvent"></a>
 ## type ASREvent
 
 ASREvent is a message from the server in a realtime speech\-to\-text session. Use a type switch on the concrete event types:
@@ -367,7 +348,7 @@ type ASREvent interface {
 }
 ```
 
-<a name="ASRLimits"></a>
+<a id="ASRLimits"></a>
 ## type ASRLimits
 
 ASRLimits are the limits of a session.
@@ -383,7 +364,7 @@ type ASRLimits struct {
 }
 ```
 
-<a name="ASRModel"></a>
+<a id="ASRModel"></a>
 ## type ASRModel
 
 ASRModel specifies a speech\-to\-text model.
@@ -392,7 +373,7 @@ ASRModel specifies a speech\-to\-text model.
 type ASRModel string
 ```
 
-<a name="ASRModelTranscribe1"></a>
+<a id="ASRModelTranscribe1"></a>
 
 ```go
 const (
@@ -418,7 +399,7 @@ const (
 )
 ```
 
-<a name="ASRProOptions"></a>
+<a id="ASRProOptions"></a>
 ## type ASRProOptions
 
 ASRProOptions are the request options of the Pro models \(transcribe\-1\-pro and transcribe\-2\-pro\); TextFormat, Verbatim and Keyterms are for transcribe\-2\-pro only. Other models ignore the options they do not use. An option left at its zero value is not sent, and the API's default applies.
@@ -458,7 +439,7 @@ type ASRProOptions struct {
 }
 ```
 
-<a name="ASRProgressEvent"></a>
+<a id="ASRProgressEvent"></a>
 ## type ASRProgressEvent
 
 ASRProgressEvent carries watermarks only, sent every 5 seconds while the client sends nothing.
@@ -472,57 +453,14 @@ type ASRProgressEvent struct {
 }
 ```
 
-<a name="ASRProgressEvent.EventType"></a>
+<a id="ASRProgressEvent.EventType"></a>
 ### func \(\*ASRProgressEvent\) EventType
 
 ```go
 func (*ASRProgressEvent) EventType() string
 ```
 
-
-
-<a name="ASRRealtimeError"></a>
-## type ASRRealtimeError
-
-ASRRealtimeError is returned when the server ends a realtime speech\-to\-text session abnormally: with an error it could not recover from, after server\_restarting, or by closing the WebSocket before session\_done, with any close code, 1000 included.
-
-```go
-type ASRRealtimeError struct {
-    // Message is a short English description, for humans.
-    Message string
-    // ErrorType is the server's error type, such as "invalid_config",
-    // "idle_timeout" or "server_restarting". Empty when the connection closed
-    // without an error message.
-    ErrorType string
-    // Code is the HTTP-style status of the server's error message, or 0.
-    Code int
-    // RequestID identifies the session to Fish Audio support.
-    RequestID string
-    // CloseCode is the WebSocket close code, such as 4400 or 1012, or 0 when
-    // the connection did not close with one.
-    CloseCode int
-}
-```
-
-<a name="ASRRealtimeError.Error"></a>
-### func \(\*ASRRealtimeError\) Error
-
-```go
-func (e *ASRRealtimeError) Error() string
-```
-
-
-
-<a name="ASRRealtimeError.IsFishAudioError"></a>
-### func \(\*ASRRealtimeError\) IsFishAudioError
-
-```go
-func (e *ASRRealtimeError) IsFishAudioError()
-```
-
-
-
-<a name="ASRRealtimeParams"></a>
+<a id="ASRRealtimeParams"></a>
 ## type ASRRealtimeParams
 
 ASRRealtimeParams contains parameters for a realtime speech\-to\-text session. The zero value is a valid session: transcribe\-stream\-2, 16 kHz audio, auto turn detection, and the server's defaults for everything else.
@@ -560,7 +498,7 @@ type ASRRealtimeParams struct {
 }
 ```
 
-<a name="ASRRealtimeStream"></a>
+<a id="ASRRealtimeStream"></a>
 ## type ASRRealtimeStream
 
 ASRRealtimeStream is a realtime speech\-to\-text session.
@@ -581,7 +519,7 @@ type ASRRealtimeStream struct {
 }
 ```
 
-<a name="ASRRealtimeStream.AddContext"></a>
+<a id="ASRRealtimeStream.AddContext"></a>
 ### func \(\*ASRRealtimeStream\) AddContext
 
 ```go
@@ -590,7 +528,7 @@ func (s *ASRRealtimeStream) AddContext(items ...ASRContextItem) error
 
 AddContext adds conversation context, oldest first, up to 32 items: typically each line your agent speaks, as an ASRContextRoleAssistant item, right after the ASRCommittedEvent it answers. Committed user turns are added by the server.
 
-<a name="ASRRealtimeStream.AgentSpeaking"></a>
+<a id="ASRRealtimeStream.AgentSpeaking"></a>
 ### func \(\*ASRRealtimeStream\) AgentSpeaking
 
 ```go
@@ -599,7 +537,7 @@ func (s *ASRRealtimeStream) AgentSpeaking(speaking bool) error
 
 AgentSpeaking tells the server that your voice agent started or stopped speaking, so that it can tell an acknowledgement \("mm\-hm", ASRUserBackchannelEvent\) from an interruption \(ASRUserTurnTakenEvent\). Send it only when the value changes.
 
-<a name="ASRRealtimeStream.Close"></a>
+<a id="ASRRealtimeStream.Close"></a>
 ### func \(\*ASRRealtimeStream\) Close
 
 ```go
@@ -610,7 +548,7 @@ Close ends the session now and closes the connection, without waiting for the op
 
 To end a session normally instead, close the audio channel and keep reading until Next returns false.
 
-<a name="ASRRealtimeStream.Configure"></a>
+<a id="ASRRealtimeStream.Configure"></a>
 ### func \(\*ASRRealtimeStream\) Configure
 
 ```go
@@ -619,7 +557,7 @@ func (s *ASRRealtimeStream) Configure(params *ASRConfigureParams) error
 
 Configure changes settings during the session. The server answers with an ASRConfiguredEvent; if any value is invalid, nothing is applied and its OK is false.
 
-<a name="ASRRealtimeStream.Done"></a>
+<a id="ASRRealtimeStream.Done"></a>
 ### func \(\*ASRRealtimeStream\) Done
 
 ```go
@@ -638,7 +576,7 @@ case <-stream.Done():
 
 Events received before the end may still be waiting for Next.
 
-<a name="ASRRealtimeStream.Err"></a>
+<a id="ASRRealtimeStream.Err"></a>
 ### func \(\*ASRRealtimeStream\) Err
 
 ```go
@@ -649,7 +587,7 @@ Err returns the error that ended the session, or nil if it ended normally, has n
 
 It is an \*ASRRealtimeError when the server ended the session with an error or closed the connection before session\_done \(its CloseCode is the code of the close frame\), a \*WebSocketError when the connection was lost or a write failed, and an error matching ctx.Err\(\) and context.Cause\(ctx\) \(with errors.Is\) when ctx ended the session.
 
-<a name="ASRRealtimeStream.Event"></a>
+<a id="ASRRealtimeStream.Event"></a>
 ### func \(\*ASRRealtimeStream\) Event
 
 ```go
@@ -658,7 +596,7 @@ func (s *ASRRealtimeStream) Event() ASREvent
 
 Event returns the event Next advanced to.
 
-<a name="ASRRealtimeStream.Finalize"></a>
+<a id="ASRRealtimeStream.Finalize"></a>
 ### func \(\*ASRRealtimeStream\) Finalize
 
 ```go
@@ -667,7 +605,7 @@ func (s *ASRRealtimeStream) Finalize() error
 
 Finalize commits the current turn now. Use it for push\-to\-talk \(ASRTurnDetectionManual\) when the button is released.
 
-<a name="ASRRealtimeStream.Keepalive"></a>
+<a id="ASRRealtimeStream.Keepalive"></a>
 ### func \(\*ASRRealtimeStream\) Keepalive
 
 ```go
@@ -676,7 +614,7 @@ func (s *ASRRealtimeStream) Keepalive() error
 
 Keepalive keeps an idle session open. It is rarely needed: the WebSocket pings the SDK sends \(WebSocketOptions.PingInterval\) count as activity too.
 
-<a name="ASRRealtimeStream.Next"></a>
+<a id="ASRRealtimeStream.Next"></a>
 ### func \(\*ASRRealtimeStream\) Next
 
 ```go
@@ -687,7 +625,7 @@ Next advances to the next event. It returns false when the session has ended; ch
 
 Events the server sent before a normal end or a server\-side failure are all delivered first, including a turn it commits after the error that ends the session \(at the session's duration limit, for one\), and so are the events received before a send failed. After Close, or once a canceled ctx has ended the session, Next returns false at once. What ended the session decides: a ctx canceled after the session had already ended drops nothing.
 
-<a name="ASRRealtimeStream.ReplaceContext"></a>
+<a id="ASRRealtimeStream.ReplaceContext"></a>
 ### func \(\*ASRRealtimeStream\) ReplaceContext
 
 ```go
@@ -696,7 +634,7 @@ func (s *ASRRealtimeStream) ReplaceContext(items ...ASRContextItem) error
 
 ReplaceContext drops the items added before with AddContext or ReplaceContext, then adds items.
 
-<a name="ASRResponse"></a>
+<a id="ASRResponse"></a>
 ## type ASRResponse
 
 ASRResponse contains the result of speech\-to\-text transcription.
@@ -724,7 +662,7 @@ type ASRResponse struct {
 }
 ```
 
-<a name="ASRResults"></a>
+<a id="ASRResults"></a>
 ## type ASRResults
 
 ASRResults selects what the server sends back. A nil field is left out, so the server default \(in ASRRealtimeParams\) or the current value \(in ASRConfigureParams\) applies.
@@ -765,7 +703,7 @@ type ASRResults struct {
 }
 ```
 
-<a name="ASRSegment"></a>
+<a id="ASRSegment"></a>
 ## type ASRSegment
 
 ASRSegment represents a timestamped segment of transcribed text.
@@ -781,7 +719,7 @@ type ASRSegment struct {
 }
 ```
 
-<a name="ASRService"></a>
+<a id="ASRService"></a>
 ## type ASRService
 
 ASRService provides speech\-to\-text operations.
@@ -792,7 +730,8 @@ type ASRService struct {
 }
 ```
 
-<a name="ASRService.StreamWebSocket"></a>
+
+<a id="ASRService.StreamWebSocket"></a>
 ### func \(\*ASRService\) StreamWebSocket
 
 ```go
@@ -847,7 +786,7 @@ Canceling ctx, or reaching its deadline, ends the session at once, at any point 
 
 With the default options the SDK sends a WebSocket ping every 20 seconds, which the server counts as activity: a session stays open, and billed, while the audio channel is idle. Close the channel or cancel ctx when your audio source stops, or set opts.PingInterval to 0 to let the server close a session after 30 idle seconds. opts.PingTimeout is not used: a ping that cannot be written ends the session, a missing pong does not.
 
-<a name="ASRService.Transcribe"></a>
+<a id="ASRService.Transcribe"></a>
 ### func \(\*ASRService\) Transcribe
 
 ```go
@@ -879,7 +818,7 @@ result, err := client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{
 })
 ```
 
-<a name="ASRSessionDoneEvent"></a>
+<a id="ASRSessionDoneEvent"></a>
 ## type ASRSessionDoneEvent
 
 ASRSessionDoneEvent is the last event of a session that ended normally.
@@ -891,16 +830,14 @@ type ASRSessionDoneEvent struct {
 }
 ```
 
-<a name="ASRSessionDoneEvent.EventType"></a>
+<a id="ASRSessionDoneEvent.EventType"></a>
 ### func \(\*ASRSessionDoneEvent\) EventType
 
 ```go
 func (*ASRSessionDoneEvent) EventType() string
 ```
 
-
-
-<a name="ASRSessionStartedEvent"></a>
+<a id="ASRSessionStartedEvent"></a>
 ## type ASRSessionStartedEvent
 
 ASRSessionStartedEvent says the session is ready. It is always the first event of a stream.
@@ -920,16 +857,14 @@ type ASRSessionStartedEvent struct {
 }
 ```
 
-<a name="ASRSessionStartedEvent.EventType"></a>
+<a id="ASRSessionStartedEvent.EventType"></a>
 ### func \(\*ASRSessionStartedEvent\) EventType
 
 ```go
 func (*ASRSessionStartedEvent) EventType() string
 ```
 
-
-
-<a name="ASRSessionStats"></a>
+<a id="ASRSessionStats"></a>
 ## type ASRSessionStats
 
 ASRSessionStats summarizes a finished session.
@@ -944,7 +879,7 @@ type ASRSessionStats struct {
 }
 ```
 
-<a name="ASRSpeakerTurn"></a>
+<a id="ASRSpeakerTurn"></a>
 ## type ASRSpeakerTurn
 
 ASRSpeakerTurn is one turn of one speaker in a Pro model transcript.
@@ -964,7 +899,7 @@ type ASRSpeakerTurn struct {
 }
 ```
 
-<a name="ASRSpeechStartEvent"></a>
+<a id="ASRSpeechStartEvent"></a>
 ## type ASRSpeechStartEvent
 
 ASRSpeechStartEvent says a turn opened on voice activity. In auto mode, noise and other voices open turns too: wait for ASRUserTurnTakenEvent before treating it as the user's turn.
@@ -979,16 +914,14 @@ type ASRSpeechStartEvent struct {
 }
 ```
 
-<a name="ASRSpeechStartEvent.EventType"></a>
+<a id="ASRSpeechStartEvent.EventType"></a>
 ### func \(\*ASRSpeechStartEvent\) EventType
 
 ```go
 func (*ASRSpeechStartEvent) EventType() string
 ```
 
-
-
-<a name="ASRTextFormat"></a>
+<a id="ASRTextFormat"></a>
 ## type ASRTextFormat
 
 ASRTextFormat chooses how transcribe\-2\-pro \(file transcription\) and transcribe\-stream\-2 \(realtime\) write numbers, dates, times and amounts.
@@ -997,7 +930,7 @@ ASRTextFormat chooses how transcribe\-2\-pro \(file transcription\) and transcri
 type ASRTextFormat string
 ```
 
-<a name="ASRTextFormatWritten"></a>
+<a id="ASRTextFormatWritten"></a>
 
 ```go
 const (
@@ -1010,7 +943,7 @@ const (
 )
 ```
 
-<a name="ASRTurnDetection"></a>
+<a id="ASRTurnDetection"></a>
 ## type ASRTurnDetection
 
 ASRTurnDetection configures turn detection. Zero\-valued fields are left out, so the server default \(in ASRRealtimeParams\) or the current value \(in ASRConfigureParams\) applies.
@@ -1028,7 +961,7 @@ type ASRTurnDetection struct {
 }
 ```
 
-<a name="ASRTurnDetectionMode"></a>
+<a id="ASRTurnDetectionMode"></a>
 ## type ASRTurnDetectionMode
 
 ASRTurnDetectionMode selects how the server decides that a turn has ended.
@@ -1037,7 +970,7 @@ ASRTurnDetectionMode selects how the server decides that a turn has ended.
 type ASRTurnDetectionMode string
 ```
 
-<a name="ASRTurnDetectionAuto"></a>
+<a id="ASRTurnDetectionAuto"></a>
 
 ```go
 const (
@@ -1052,7 +985,7 @@ const (
 )
 ```
 
-<a name="ASRTurnResumedEvent"></a>
+<a id="ASRTurnResumedEvent"></a>
 ## type ASRTurnResumedEvent
 
 ASRTurnResumedEvent says the speaker went on after an ASREagerEndOfTurnEvent: discard that text.
@@ -1064,16 +997,14 @@ type ASRTurnResumedEvent struct {
 }
 ```
 
-<a name="ASRTurnResumedEvent.EventType"></a>
+<a id="ASRTurnResumedEvent.EventType"></a>
 ### func \(\*ASRTurnResumedEvent\) EventType
 
 ```go
 func (*ASRTurnResumedEvent) EventType() string
 ```
 
-
-
-<a name="ASRUserBackchannelEvent"></a>
+<a id="ASRUserBackchannelEvent"></a>
 ## type ASRUserBackchannelEvent
 
 ASRUserBackchannelEvent says the user acknowledged \("mm\-hm"\) without taking the turn, while your agent is speaking \(auto mode only\). Keep talking.
@@ -1088,16 +1019,14 @@ type ASRUserBackchannelEvent struct {
 }
 ```
 
-<a name="ASRUserBackchannelEvent.EventType"></a>
+<a id="ASRUserBackchannelEvent.EventType"></a>
 ### func \(\*ASRUserBackchannelEvent\) EventType
 
 ```go
 func (*ASRUserBackchannelEvent) EventType() string
 ```
 
-
-
-<a name="ASRUserTurnTakenEvent"></a>
+<a id="ASRUserTurnTakenEvent"></a>
 ## type ASRUserTurnTakenEvent
 
 ASRUserTurnTakenEvent says the server judged that the user is taking their turn \(auto mode only\). For a voice agent that is speaking, this is the signal to stop.
@@ -1111,16 +1040,14 @@ type ASRUserTurnTakenEvent struct {
 }
 ```
 
-<a name="ASRUserTurnTakenEvent.EventType"></a>
+<a id="ASRUserTurnTakenEvent.EventType"></a>
 ### func \(\*ASRUserTurnTakenEvent\) EventType
 
 ```go
 func (*ASRUserTurnTakenEvent) EventType() string
 ```
 
-
-
-<a name="ASRVADEvent"></a>
+<a id="ASRVADEvent"></a>
 ## type ASRVADEvent
 
 ASRVADEvent reports voice activity, sent when Results.VADEvents is on.
@@ -1134,16 +1061,14 @@ type ASRVADEvent struct {
 }
 ```
 
-<a name="ASRVADEvent.EventType"></a>
+<a id="ASRVADEvent.EventType"></a>
 ### func \(\*ASRVADEvent\) EventType
 
 ```go
 func (*ASRVADEvent) EventType() string
 ```
 
-
-
-<a name="ASRWord"></a>
+<a id="ASRWord"></a>
 ## type ASRWord
 
 ASRWord is one word of a committed transcript, with its timing.
@@ -1156,7 +1081,7 @@ type ASRWord struct {
 }
 ```
 
-<a name="AccountService"></a>
+<a id="AccountService"></a>
 ## type AccountService
 
 AccountService provides account and billing operations.
@@ -1167,7 +1092,8 @@ type AccountService struct {
 }
 ```
 
-<a name="AccountService.GetCredits"></a>
+
+<a id="AccountService.GetCredits"></a>
 ### func \(\*AccountService\) GetCredits
 
 ```go
@@ -1183,7 +1109,7 @@ credits, err := client.Account.GetCredits(ctx, nil)
 fmt.Printf("Available credits: %s\n", credits.Credit)
 ```
 
-<a name="AccountService.GetPackage"></a>
+<a id="AccountService.GetPackage"></a>
 ### func \(\*AccountService\) GetPackage
 
 ```go
@@ -1199,7 +1125,7 @@ pkg, err := client.Account.GetPackage(ctx)
 fmt.Printf("Balance: %d/%d\n", pkg.Balance, pkg.Total)
 ```
 
-<a name="AudioFormat"></a>
+<a id="AudioFormat"></a>
 ## type AudioFormat
 
 AudioFormat specifies the output audio format.
@@ -1208,7 +1134,7 @@ AudioFormat specifies the output audio format.
 type AudioFormat string
 ```
 
-<a name="AudioFormatMP3"></a>
+<a id="AudioFormatMP3"></a>
 
 ```go
 const (
@@ -1219,7 +1145,7 @@ const (
 )
 ```
 
-<a name="AudioStream"></a>
+<a id="AudioStream"></a>
 ## type AudioStream
 
 AudioStream wraps an HTTP response for streaming audio data.
@@ -1228,6 +1154,8 @@ It provides two ways to consume audio:
 
 - Iterate chunk\-by\-chunk using Next\(\) and Bytes\(\)
 - Collect all chunks at once using Collect\(\)
+
+A stream is read by one goroutine at a time.
 
 Example:
 
@@ -1258,7 +1186,7 @@ type AudioStream struct {
 }
 ```
 
-<a name="AudioStream.Bytes"></a>
+<a id="AudioStream.Bytes"></a>
 ### func \(\*AudioStream\) Bytes
 
 ```go
@@ -1267,16 +1195,16 @@ func (s *AudioStream) Bytes() []byte
 
 Bytes returns the current chunk of audio data. Only valid after a successful call to Next\(\).
 
-<a name="AudioStream.Close"></a>
+<a id="AudioStream.Close"></a>
 ### func \(\*AudioStream\) Close
 
 ```go
 func (s *AudioStream) Close() error
 ```
 
-Close closes the underlying response body.
+Close closes the underlying response body. Close a stream you stop reading: an abandoned stream stays open until it is closed or its context ends.
 
-<a name="AudioStream.Collect"></a>
+<a id="AudioStream.Collect"></a>
 ### func \(\*AudioStream\) Collect
 
 ```go
@@ -1285,7 +1213,7 @@ func (s *AudioStream) Collect() ([]byte, error)
 
 Collect reads all remaining audio data and returns it as a single byte slice. This consumes the stream and closes it automatically.
 
-<a name="AudioStream.Err"></a>
+<a id="AudioStream.Err"></a>
 ### func \(\*AudioStream\) Err
 
 ```go
@@ -1294,7 +1222,7 @@ func (s *AudioStream) Err() error
 
 Err returns any error that occurred during iteration.
 
-<a name="AudioStream.Next"></a>
+<a id="AudioStream.Next"></a>
 ### func \(\*AudioStream\) Next
 
 ```go
@@ -1303,7 +1231,7 @@ func (s *AudioStream) Next() bool
 
 Next advances to the next chunk of audio data. A read can provide a final chunk and a terminal error together. Check Err after iteration.
 
-<a name="AudioStream.Read"></a>
+<a id="AudioStream.Read"></a>
 ### func \(\*AudioStream\) Read
 
 ```go
@@ -1312,27 +1240,7 @@ func (s *AudioStream) Read(p []byte) (n int, err error)
 
 Read implements io.Reader interface.
 
-<a name="AuthenticationError"></a>
-## type AuthenticationError
-
-AuthenticationError is raised when authentication fails \(401\).
-
-```go
-type AuthenticationError struct {
-    *APIError
-}
-```
-
-<a name="AuthenticationError.Unwrap"></a>
-### func \(\*AuthenticationError\) Unwrap
-
-```go
-func (e *AuthenticationError) Unwrap() error
-```
-
-Unwrap lets errors.As match the embedded \*APIError.
-
-<a name="Author"></a>
+<a id="Author"></a>
 ## type Author
 
 Author represents voice model author information.
@@ -1345,27 +1253,7 @@ type Author struct {
 }
 ```
 
-<a name="BadRequestError"></a>
-## type BadRequestError
-
-BadRequestError is raised when the API refuses the request as invalid \(400\), such as a parameter value it does not accept.
-
-```go
-type BadRequestError struct {
-    *APIError
-}
-```
-
-<a name="BadRequestError.Unwrap"></a>
-### func \(\*BadRequestError\) Unwrap
-
-```go
-func (e *BadRequestError) Unwrap() error
-```
-
-Unwrap lets errors.As match the embedded \*APIError.
-
-<a name="Client"></a>
+<a id="Client"></a>
 ## type Client
 
 Client is the Fish Audio API client.
@@ -1378,11 +1266,13 @@ type Client struct {
     ASR     *ASRService
     Voices  *VoicesService
     Account *AccountService
+    // Agents is the Agent API: agents, sessions, calls, tools and the rest.
+    Agents *AgentsService
     // contains filtered or unexported fields
 }
 ```
 
-<a name="NewClient"></a>
+<a id="NewClient"></a>
 ### func NewClient
 
 ```go
@@ -1393,7 +1283,7 @@ NewClient creates a new Fish Audio API client.
 
 If no API key is provided via WithAPIKey, it will fall back to the FISH\_API\_KEY environment variable.
 
-<a name="Client.Close"></a>
+<a id="Client.Close"></a>
 ### func \(\*Client\) Close
 
 ```go
@@ -1402,7 +1292,38 @@ func (c *Client) Close() error
 
 Close closes the HTTP client's idle connections.
 
-<a name="ClientOption"></a>
+<a id="Client.Format"></a>
+### func \(Client\) Format
+
+```go
+func (c Client) Format(f fmt.State, _ rune)
+```
+
+Format prints a Client with every verb as its base URL and timeout, never its API key: fmt would otherwise print the key in the unexported apiKey field for %v, %\+v, %\#v and %s.
+
+<a id="Client.Request"></a>
+### func \(\*Client\) Request
+
+```go
+func (c *Client) Request(ctx context.Context, method, path string, params *RequestParams, opts ...RequestOptions) (*Response, error)
+```
+
+Request sends a request to an operation of the API that this version of the SDK has no method for, with the client's key, headers, timeouts and errors: an error status is an error, as for any other call. The body of a success is returned as it came, so it may be JSON, audio or anything else.
+
+A GET is sent again as the reads of client.Agents are; the SDK sends any other method once \(net/http itself may send a HEAD, OPTIONS or TRACE again on a reused connection that closed\).
+
+path is sent as written: escape an id you put in it with url.PathEscape.
+
+```
+resp, err := client.Request(ctx, "GET", "/v1/agent/llm-models", nil)
+…
+var models struct {
+	LLMModels []map[string]any `json:"llm_models"`
+}
+err = resp.JSON(&models)
+```
+
+<a id="ClientOption"></a>
 ## type ClientOption
 
 ClientOption is a function that configures the Client.
@@ -1411,7 +1332,7 @@ ClientOption is a function that configures the Client.
 type ClientOption func(*Client)
 ```
 
-<a name="WithAPIKey"></a>
+<a id="WithAPIKey"></a>
 ### func WithAPIKey
 
 ```go
@@ -1420,7 +1341,7 @@ func WithAPIKey(apiKey string) ClientOption
 
 WithAPIKey sets the API key for authentication.
 
-<a name="WithBaseURL"></a>
+<a id="WithBaseURL"></a>
 ### func WithBaseURL
 
 ```go
@@ -1429,25 +1350,36 @@ func WithBaseURL(url string) ClientOption
 
 WithBaseURL sets a custom base URL for the API.
 
-<a name="WithHTTPClient"></a>
+<a id="WithHTTPClient"></a>
 ### func WithHTTPClient
 
 ```go
 func WithHTTPClient(httpClient *http.Client) ClientOption
 ```
 
-WithHTTPClient sets the HTTP client the SDK uses for HTTP requests; the SDK never modifies it, and nil means the SDK's default client. If the client has no Timeout and WithTimeout is not given, the SDK uses a copy of it with DefaultTimeout. Whenever the SDK uses a copy \(also with WithTimeout\), it takes it in NewClient, so later changes to the client's fields do not reach the SDK, while the Transport and Jar values the copy holds stay shared.
+WithHTTPClient sets the HTTP client the SDK uses for HTTP requests; the SDK never modifies it, and nil means the SDK's default client. If the client has no Timeout and WithTimeout is not given, the SDK uses a copy of it with DefaultTimeout \(applied per wait to text to speech, see DefaultTimeout\); a client with its own Timeout is used as given, and that Timeout also covers audio bodies. Whenever the SDK uses a copy \(also with WithTimeout\), it takes it in NewClient, so later changes to the client's fields do not reach the SDK, while the Transport and Jar values the copy holds stay shared.
 
-<a name="WithTimeout"></a>
+In the default case the SDK stops a text\-to\-speech request by canceling its context, so a custom Transport must honor the request's context; one that watches only the deprecated Request.Cancel is not stopped by the SDK.
+
+<a id="WithMaxRetries"></a>
+### func WithMaxRetries
+
+```go
+func WithMaxRetries(n int) ClientOption
+```
+
+WithMaxRetries sets how many times a call of client.Agents that may be sent again is sent again, at most: a read, on a lost connection, 408, 429 or 5xx, and a dial \(Agents.Calls.Create\) also while its first attempt is in progress. The default is 2; 0 turns it off. Other writes are always sent once. Text to speech, speech to text, voices and account calls are not affected.
+
+<a id="WithTimeout"></a>
 ### func WithTimeout
 
 ```go
 func WithTimeout(timeout time.Duration) ClientOption
 ```
 
-WithTimeout sets the time limit for each HTTP request, including reading the response body, and wins over the Timeout of a client from WithHTTPClient in either order. WithTimeout\(0\) means no limit. Because the limit covers the body, an audio stream from TTS.Stream or TTS.Convert that lasts longer is cut; for long audio, use WithTimeout\(0\) and a deadline on the context.
+WithTimeout sets the time limit for each HTTP request, including reading the response body, and wins over the Timeout of a client from WithHTTPClient in either order. WithTimeout\(0\) means no limit. Because the limit covers the body, an audio stream from TTS.Stream or TTS.Convert that lasts longer is cut. Without WithTimeout \(and without a client that has its own Timeout\), text to speech has no total limit: each read of the audio must return within DefaultTimeout \(see DefaultTimeout\).
 
-<a name="ConvertParams"></a>
+<a id="ConvertParams"></a>
 ## type ConvertParams
 
 ConvertParams contains parameters for TTS conversion.
@@ -1481,7 +1413,7 @@ type ConvertParams struct {
 }
 ```
 
-<a name="CreateVoiceParams"></a>
+<a id="CreateVoiceParams"></a>
 ## type CreateVoiceParams
 
 CreateVoiceParams contains parameters for creating a voice.
@@ -1510,7 +1442,7 @@ type CreateVoiceParams struct {
 }
 ```
 
-<a name="Credits"></a>
+<a id="Credits"></a>
 ## type Credits
 
 Credits represents the user's API credit balance.
@@ -1527,19 +1459,37 @@ type Credits struct {
 }
 ```
 
-<a name="FishAudioError"></a>
-## type FishAudioError
+<a id="File"></a>
+## type File
 
-FishAudioError is the base interface for all Fish Audio SDK errors.
+File is a file sent to the Agent API, such as a knowledge source or a background sound:
+
+```
+f, err := os.Open("faq.md")
+…
+source, err := client.Agents.Knowledge.Sources.Create(ctx, &fishaudio.KnowledgeSourcesCreateParams{
+	Source: fishaudio.File{Name: "faq.md", Content: f},
+})
+```
+
+The SDK reads Content to the end before it sends the request, and does not close it.
 
 ```go
-type FishAudioError interface {
-    IsFishAudioError()
-    // contains filtered or unexported methods
+type File struct {
+    // Name is the file name the API sees, such as "faq.md".
+    Name string
+    // Content is the file's bytes.
+    Content io.Reader
+    // ContentType is the file's media type. When it is empty, a name ending
+    // in .md or .markdown is sent as text/markdown, .txt or .text as
+    // text/plain (the API refuses a text file sent as binary), .mp3, .wav,
+    // .ogg and .m4a as audio, any other the type the system knows for its
+    // extension, and the rest as application/octet-stream.
+    ContentType string
 }
 ```
 
-<a name="GetCreditsParams"></a>
+<a id="GetCreditsParams"></a>
 ## type GetCreditsParams
 
 GetCreditsParams contains parameters for getting credits.
@@ -1551,7 +1501,7 @@ type GetCreditsParams struct {
 }
 ```
 
-<a name="LatencyMode"></a>
+<a id="LatencyMode"></a>
 ## type LatencyMode
 
 LatencyMode specifies the generation latency mode.
@@ -1560,7 +1510,7 @@ LatencyMode specifies the generation latency mode.
 type LatencyMode string
 ```
 
-<a name="LatencyNormal"></a>
+<a id="LatencyNormal"></a>
 
 ```go
 const (
@@ -1573,7 +1523,7 @@ const (
 )
 ```
 
-<a name="ListVoicesParams"></a>
+<a id="ListVoicesParams"></a>
 ## type ListVoicesParams
 
 ListVoicesParams contains parameters for listing voices.
@@ -1605,7 +1555,7 @@ type ListVoicesParams struct {
 }
 ```
 
-<a name="Model"></a>
+<a id="Model"></a>
 ## type Model
 
 Model specifies the TTS model to use.
@@ -1614,7 +1564,7 @@ Model specifies the TTS model to use.
 type Model string
 ```
 
-<a name="ModelSpeech15"></a>
+<a id="ModelSpeech15"></a>
 
 ```go
 const (
@@ -1644,7 +1594,7 @@ const (
 )
 ```
 
-<a name="ModelState"></a>
+<a id="ModelState"></a>
 ## type ModelState
 
 ModelState specifies the state of a voice model.
@@ -1653,7 +1603,7 @@ ModelState specifies the state of a voice model.
 type ModelState string
 ```
 
-<a name="ModelStateCreated"></a>
+<a id="ModelStateCreated"></a>
 
 ```go
 const (
@@ -1664,27 +1614,7 @@ const (
 )
 ```
 
-<a name="NotFoundError"></a>
-## type NotFoundError
-
-NotFoundError is raised when a resource is not found \(404\).
-
-```go
-type NotFoundError struct {
-    *APIError
-}
-```
-
-<a name="NotFoundError.Unwrap"></a>
-### func \(\*NotFoundError\) Unwrap
-
-```go
-func (e *NotFoundError) Unwrap() error
-```
-
-Unwrap lets errors.As match the embedded \*APIError.
-
-<a name="Package"></a>
+<a id="Package"></a>
 ## type Package
 
 Package represents the user's prepaid package information.
@@ -1702,7 +1632,7 @@ type Package struct {
 }
 ```
 
-<a name="PaginatedResponse"></a>
+<a id="PaginatedResponse"></a>
 ## type PaginatedResponse
 
 PaginatedResponse wraps paginated API responses.
@@ -1714,47 +1644,7 @@ type PaginatedResponse[T any] struct {
 }
 ```
 
-<a name="PaymentRequiredError"></a>
-## type PaymentRequiredError
-
-PaymentRequiredError is raised when the account has not enough API credit for the request \(402\).
-
-```go
-type PaymentRequiredError struct {
-    *APIError
-}
-```
-
-<a name="PaymentRequiredError.Unwrap"></a>
-### func \(\*PaymentRequiredError\) Unwrap
-
-```go
-func (e *PaymentRequiredError) Unwrap() error
-```
-
-Unwrap lets errors.As match the embedded \*APIError.
-
-<a name="PermissionError"></a>
-## type PermissionError
-
-PermissionError is raised when permission is denied \(403\).
-
-```go
-type PermissionError struct {
-    *APIError
-}
-```
-
-<a name="PermissionError.Unwrap"></a>
-### func \(\*PermissionError\) Unwrap
-
-```go
-func (e *PermissionError) Unwrap() error
-```
-
-Unwrap lets errors.As match the embedded \*APIError.
-
-<a name="Prosody"></a>
+<a id="Prosody"></a>
 ## type Prosody
 
 Prosody contains speech prosody settings \(speed and volume\).
@@ -1768,27 +1658,7 @@ type Prosody struct {
 }
 ```
 
-<a name="RateLimitError"></a>
-## type RateLimitError
-
-RateLimitError is raised when rate limit is exceeded \(429\).
-
-```go
-type RateLimitError struct {
-    *APIError
-}
-```
-
-<a name="RateLimitError.Unwrap"></a>
-### func \(\*RateLimitError\) Unwrap
-
-```go
-func (e *RateLimitError) Unwrap() error
-```
-
-Unwrap lets errors.As match the embedded \*APIError.
-
-<a name="ReferenceAudio"></a>
+<a id="ReferenceAudio"></a>
 ## type ReferenceAudio
 
 ReferenceAudio contains reference audio for voice cloning.
@@ -1802,25 +1672,89 @@ type ReferenceAudio struct {
 }
 ```
 
-<a name="RequestOptions"></a>
+<a id="RequestOptions"></a>
 ## type RequestOptions
 
-RequestOptions holds per\-request overrides of client defaults. It is not accepted by any exported method; its Timeout field is not applied.
+RequestOptions holds per\-call overrides of client defaults. The methods of client.Agents take any number of them as their last arguments; a later one wins for each field it sets, and the maps are merged. The methods of TTS, ASR, Voices and Account do not take them.
 
 ```go
 type RequestOptions struct {
-    // Timeout is not applied in this version.
+    // Timeout is the longest time one attempt of the call may take, until
+    // the last byte of the response. Zero means the client's, or longer
+    // for an operation that is known to be slow.
     Timeout time.Duration
 
-    // AdditionalHeaders are extra headers to include in the request.
+    // AdditionalHeaders are extra headers to include in the request. A
+    // User-Agent is appended to the SDK's own.
     AdditionalHeaders map[string]string
 
-    // AdditionalQueryParams are extra query parameters to include.
+    // AdditionalQueryParams are extra query parameters to include, such as
+    // one this version of the SDK does not have yet.
     AdditionalQueryParams map[string]string
+
+    // AdditionalBodyParams are extra top-level fields of a JSON body, such
+    // as one this version of the SDK does not have yet. A field of the same
+    // name in the parameters is replaced; an absent Opt or a nil *Opt is
+    // left out. Inside a map or struct value, encoding/json writes an
+    // absent Opt as null (see Opt).
+    AdditionalBodyParams map[string]any
+
+    // MaxRetries is how many times this call is sent again, at most, if it
+    // may be sent again at all; see WithMaxRetries.
+    MaxRetries Opt[int]
+
+    // IdempotencyKey identifies a dial (Agents.Calls.Create), so that
+    // sending it again has no second effect. By default the SDK makes one
+    // per call and uses it on every attempt; pass a key you have stored if
+    // your own code may run the call again. A blank key is refused, and so
+    // is a key on any other operation of client.Agents. Client.Request
+    // sends it as the Idempotency-Key header.
+    IdempotencyKey Opt[string]
 }
 ```
 
-<a name="Sample"></a>
+<a id="RequestParams"></a>
+## type RequestParams
+
+RequestParams is what Client.Request sends besides the method and path.
+
+```go
+type RequestParams struct {
+    // Query holds the query parameters. A list is sent as one parameter per
+    // item; a nil value, an absent Opt and a null Opt are left out.
+    Query map[string]any
+    // Body is sent as JSON. Not together with Form. In a map, an absent Opt
+    // or a nil *Opt among the top-level entries is left out; deeper down,
+    // encoding/json writes an absent Opt as null (see Opt).
+    Body any
+    // Form is sent as multipart/form-data; a File value is a file.
+    Form map[string]any
+}
+```
+
+<a id="Response"></a>
+## type Response
+
+Response is the answer to Client.Request: its status, headers and whole body.
+
+```go
+type Response struct {
+    StatusCode int
+    Header     http.Header
+    Body       []byte
+}
+```
+
+<a id="Response.JSON"></a>
+### func \(\*Response\) JSON
+
+```go
+func (r *Response) JSON(v any) error
+```
+
+JSON decodes the body into v.
+
+<a id="Sample"></a>
 ## type Sample
 
 Sample represents a sample audio for a voice model.
@@ -1834,27 +1768,7 @@ type Sample struct {
 }
 ```
 
-<a name="ServerError"></a>
-## type ServerError
-
-ServerError is raised when the server encounters an error \(5xx\).
-
-```go
-type ServerError struct {
-    *APIError
-}
-```
-
-<a name="ServerError.Unwrap"></a>
-### func \(\*ServerError\) Unwrap
-
-```go
-func (e *ServerError) Unwrap() error
-```
-
-Unwrap lets errors.As match the embedded \*APIError.
-
-<a name="StreamParams"></a>
+<a id="StreamParams"></a>
 ## type StreamParams
 
 StreamParams contains parameters for TTS streaming.
@@ -1888,7 +1802,7 @@ type StreamParams struct {
 }
 ```
 
-<a name="TTSConfig"></a>
+<a id="TTSConfig"></a>
 ## type TTSConfig
 
 TTSConfig is reusable configuration for text\-to\-speech requests.
@@ -1931,7 +1845,7 @@ type TTSConfig struct {
 }
 ```
 
-<a name="TTSService"></a>
+<a id="TTSService"></a>
 ## type TTSService
 
 TTSService provides text\-to\-speech operations.
@@ -1942,7 +1856,7 @@ type TTSService struct {
 }
 ```
 
-<a name="TTSService.Convert"></a>
+<a id="TTSService.Convert"></a>
 ### func \(\*TTSService\) Convert
 
 ```go
@@ -1951,7 +1865,8 @@ func (s *TTSService) Convert(ctx context.Context, params *ConvertParams) ([]byte
 
 Convert generates speech from text and returns the complete audio. params must not be nil.
 
-<a name="TTSService.Stream"></a>
+
+<a id="TTSService.Stream"></a>
 ### func \(\*TTSService\) Stream
 
 ```go
@@ -1960,7 +1875,7 @@ func (s *TTSService) Stream(ctx context.Context, params *StreamParams) (*AudioSt
 
 Stream generates speech from text and returns an audio stream. params must not be nil.
 
-<a name="TTSService.StreamWebSocket"></a>
+<a id="TTSService.StreamWebSocket"></a>
 ### func \(\*TTSService\) StreamWebSocket
 
 ```go
@@ -1984,7 +1899,7 @@ defer stop()
 
 A plain Close there would end the stream with Err\(\) == nil, so audio cut short would look complete.
 
-<a name="TrainMode"></a>
+<a id="TrainMode"></a>
 ## type TrainMode
 
 TrainMode specifies the training mode for voice models.
@@ -1993,7 +1908,7 @@ TrainMode specifies the training mode for voice models.
 type TrainMode string
 ```
 
-<a name="TrainModeFast"></a>
+<a id="TrainModeFast"></a>
 
 ```go
 const (
@@ -2001,7 +1916,7 @@ const (
 )
 ```
 
-<a name="TranscribeParams"></a>
+<a id="TranscribeParams"></a>
 ## type TranscribeParams
 
 TranscribeParams contains parameters for ASR transcription.
@@ -2026,7 +1941,7 @@ type TranscribeParams struct {
 }
 ```
 
-<a name="UpdateVoiceParams"></a>
+<a id="UpdateVoiceParams"></a>
 ## type UpdateVoiceParams
 
 UpdateVoiceParams contains parameters for updating a voice.
@@ -2046,27 +1961,7 @@ type UpdateVoiceParams struct {
 }
 ```
 
-<a name="ValidationError"></a>
-## type ValidationError
-
-ValidationError is raised when request validation fails \(422\).
-
-```go
-type ValidationError struct {
-    *APIError
-}
-```
-
-<a name="ValidationError.Unwrap"></a>
-### func \(\*ValidationError\) Unwrap
-
-```go
-func (e *ValidationError) Unwrap() error
-```
-
-Unwrap lets errors.As match the embedded \*APIError.
-
-<a name="Visibility"></a>
+<a id="Visibility"></a>
 ## type Visibility
 
 Visibility specifies the visibility of a voice model.
@@ -2075,7 +1970,7 @@ Visibility specifies the visibility of a voice model.
 type Visibility string
 ```
 
-<a name="VisibilityPublic"></a>
+<a id="VisibilityPublic"></a>
 
 ```go
 const (
@@ -2085,7 +1980,7 @@ const (
 )
 ```
 
-<a name="Voice"></a>
+<a id="Voice"></a>
 ## type Voice
 
 Voice represents a voice model.
@@ -2116,7 +2011,7 @@ type Voice struct {
 }
 ```
 
-<a name="VoicesService"></a>
+<a id="VoicesService"></a>
 ## type VoicesService
 
 VoicesService provides voice management operations.
@@ -2127,7 +2022,7 @@ type VoicesService struct {
 }
 ```
 
-<a name="VoicesService.Create"></a>
+<a id="VoicesService.Create"></a>
 ### func \(\*VoicesService\) Create
 
 ```go
@@ -2136,7 +2031,7 @@ func (s *VoicesService) Create(ctx context.Context, params *CreateVoiceParams) (
 
 Create creates/clones a new voice.
 
-<a name="VoicesService.Delete"></a>
+<a id="VoicesService.Delete"></a>
 ### func \(\*VoicesService\) Delete
 
 ```go
@@ -2145,7 +2040,8 @@ func (s *VoicesService) Delete(ctx context.Context, voiceID string) error
 
 Delete deletes a voice.
 
-<a name="VoicesService.Get"></a>
+
+<a id="VoicesService.Get"></a>
 ### func \(\*VoicesService\) Get
 
 ```go
@@ -2154,7 +2050,7 @@ func (s *VoicesService) Get(ctx context.Context, voiceID string) (*Voice, error)
 
 Get returns a voice by ID. A response without the voice's ID is an error: some IDs name another operation of the API rather than a voice.
 
-<a name="VoicesService.List"></a>
+<a id="VoicesService.List"></a>
 ### func \(\*VoicesService\) List
 
 ```go
@@ -2163,7 +2059,7 @@ func (s *VoicesService) List(ctx context.Context, params *ListVoicesParams) (*Pa
 
 List returns available voices/models.
 
-<a name="VoicesService.Update"></a>
+<a id="VoicesService.Update"></a>
 ### func \(\*VoicesService\) Update
 
 ```go
@@ -2172,7 +2068,7 @@ func (s *VoicesService) Update(ctx context.Context, voiceID string, params *Upda
 
 Update updates voice metadata.
 
-<a name="WebSocketAudioStream"></a>
+<a id="WebSocketAudioStream"></a>
 ## type WebSocketAudioStream
 
 WebSocketAudioStream wraps WebSocket audio chunks for iteration.
@@ -2204,7 +2100,7 @@ type WebSocketAudioStream struct {
 }
 ```
 
-<a name="WebSocketAudioStream.Bytes"></a>
+<a id="WebSocketAudioStream.Bytes"></a>
 ### func \(\*WebSocketAudioStream\) Bytes
 
 ```go
@@ -2213,7 +2109,7 @@ func (s *WebSocketAudioStream) Bytes() []byte
 
 Bytes returns the current chunk of audio data.
 
-<a name="WebSocketAudioStream.Close"></a>
+<a id="WebSocketAudioStream.Close"></a>
 ### func \(\*WebSocketAudioStream\) Close
 
 ```go
@@ -2222,7 +2118,7 @@ func (s *WebSocketAudioStream) Close() error
 
 Close ends the stream and releases its connection. When it returns, the connection is closed and the stream's goroutines have exited. Calls made after that get no more audio: Next returns false, and Read returns the error the stream had already ended with, or io.EOF. A Next or Read that was already waiting in another goroutine returns too; it may still return one chunk, or the error the stream had ended with. If the stream had already ended, Err still returns how it ended; if Close decided the result, Err is nil. It is safe to call more than once and from any goroutine.
 
-<a name="WebSocketAudioStream.CloseWithError"></a>
+<a id="WebSocketAudioStream.CloseWithError"></a>
 ### func \(\*WebSocketAudioStream\) CloseWithError
 
 ```go
@@ -2244,7 +2140,7 @@ A CloseWithError with a non\-nil err that ends the stream does not wait for the 
 
 An err that is io.EOF itself is returned by Read as io.ErrUnexpectedEOF \(see Read\); Err returns it as given.
 
-<a name="WebSocketAudioStream.Collect"></a>
+<a id="WebSocketAudioStream.Collect"></a>
 ### func \(\*WebSocketAudioStream\) Collect
 
 ```go
@@ -2253,7 +2149,7 @@ func (s *WebSocketAudioStream) Collect() ([]byte, error)
 
 Collect reads all audio chunks and returns them as a single byte slice. If the stream ended with an error it returns that error and no audio.
 
-<a name="WebSocketAudioStream.Done"></a>
+<a id="WebSocketAudioStream.Done"></a>
 ### func \(\*WebSocketAudioStream\) Done
 
 ```go
@@ -2274,7 +2170,7 @@ Done does not wait for the caller to read the audio received before the end. It 
 
 Use a new text channel for each stream. Done means the SDK takes nothing more from the channel, not that the producer has stopped: select picks at random among ready cases, so a producer whose send stays ready \(a buffered channel, or another reader of the channel\) can send more than once after Done is closed, and that text goes to whoever reads the channel next.
 
-<a name="WebSocketAudioStream.Err"></a>
+<a id="WebSocketAudioStream.Err"></a>
 ### func \(\*WebSocketAudioStream\) Err
 
 ```go
@@ -2283,7 +2179,7 @@ func (s *WebSocketAudioStream) Err() error
 
 Err returns the error that ended the stream. It is nil until the caller has reached the end of the audio \(Next returned false, or Read returned an error or io.EOF\) or has called Close, and nil after a stream that finished normally or that Close ended. It does not wait for audio.
 
-<a name="WebSocketAudioStream.Next"></a>
+<a id="WebSocketAudioStream.Next"></a>
 ### func \(\*WebSocketAudioStream\) Next
 
 ```go
@@ -2292,7 +2188,7 @@ func (s *WebSocketAudioStream) Next() bool
 
 Next advances to the next chunk of audio data. Returns false when there are no more chunks: the stream finished, failed or was closed. Chunks received before a failure are returned before it.
 
-<a name="WebSocketAudioStream.Read"></a>
+<a id="WebSocketAudioStream.Read"></a>
 ### func \(\*WebSocketAudioStream\) Read
 
 ```go
@@ -2301,51 +2197,7 @@ func (s *WebSocketAudioStream) Read(p []byte) (n int, err error)
 
 Read implements io.Reader interface. After the audio it returns the error that ended the stream, also after Close, or io.EOF if the stream finished normally or Close ended it. A result that is io.EOF itself \(for example from CloseWithError\(io.EOF\)\) is returned as io.ErrUnexpectedEOF, so that io.Copy and io.ReadAll do not take a stream cut short for a complete one; Err returns io.EOF. An error that only wraps io.EOF is returned as it is: io.Copy and io.ReadAll treat only io.EOF itself as the end.
 
-<a name="WebSocketError"></a>
-## type WebSocketError
-
-WebSocketError is a WebSocket failure.
-
-On a TTS WebSocket stream it is the error of a stream that the server ended with an error. For a server "error" message, Message is the message's text, or a text of the SDK's own when it has none; for a "finish" message with the reason "error" it is always the SDK's own text. A TTS stream can also fail with the error of the connection or of a send, which are not WebSocketErrors, so check for any non\-nil error.
-
-On a realtime speech\-to\-text session it is a failure on the SDK's side of the connection: the dial, a send, a ping or pong, a lost connection, a message that cannot be decoded, or a send after the session ended. Err is the underlying error, if any. An error the server reports, or a close by the server before session\_done, is an ASRRealtimeError.
-
-```go
-type WebSocketError struct {
-    Message string
-    // Err is the underlying error, if any.
-    Err error
-}
-```
-
-<a name="WebSocketError.Error"></a>
-### func \(\*WebSocketError\) Error
-
-```go
-func (e *WebSocketError) Error() string
-```
-
-
-
-<a name="WebSocketError.IsFishAudioError"></a>
-### func \(\*WebSocketError\) IsFishAudioError
-
-```go
-func (e *WebSocketError) IsFishAudioError()
-```
-
-
-
-<a name="WebSocketError.Unwrap"></a>
-### func \(\*WebSocketError\) Unwrap
-
-```go
-func (e *WebSocketError) Unwrap() error
-```
-
-Unwrap returns the underlying error, if any.
-
-<a name="WebSocketOptions"></a>
+<a id="WebSocketOptions"></a>
 ## type WebSocketOptions
 
 WebSocketOptions configures WebSocket connections.
@@ -2403,7 +2255,7 @@ type WebSocketOptions struct {
 }
 ```
 
-<a name="DefaultWebSocketOptions"></a>
+<a id="DefaultWebSocketOptions"></a>
 ### func DefaultWebSocketOptions
 
 ```go
@@ -2411,5 +2263,3 @@ func DefaultWebSocketOptions() *WebSocketOptions
 ```
 
 DefaultWebSocketOptions returns WebSocketOptions with default values.
-
-Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

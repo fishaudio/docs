@@ -187,6 +187,125 @@ Response bodies are captured up to 64 KB; larger bodies are cut off and flagged 
 
 The same test is available over the API: [Test Tool](/api-reference/endpoint/agent/test-tool) takes the arguments as an optional JSON body and sends the same real request.
 
+## Verify requests
+
+A webhook tool can sign its requests so your endpoint can check that they come from Fish Audio. Signing is off until you turn it on with `POST /v1/agent/tools/{tool_id}/signing-secret/rotate`, or `rotate_signing_secret()` in the Python SDK, `rotateSigningSecret()` in the JavaScript SDK and `Tools.RotateSigningSecret` in the Go SDK. The response returns the secret once, so store it then. Send `{}` to have a secret generated, which is the recommended way, or your own `secret` of 24 to 256 characters.
+
+Signed requests, test requests included, carry the `X-Fish-Webhook-Signature` header with the same scheme as [post-call webhooks](/agents/monitor/webhooks#verify-the-signature). The signed body is the exact request body, and an empty string for a `GET`. The signature covers the body only, so do not rely on a value in the tool's URL.
+
+With the [Python](/api-reference/sdk/python/webhooks), [JavaScript](/api-reference/sdk/javascript/api-reference#webhooks) or [Go](https://github.com/fishaudio/fish-audio-go/blob/main/docs/guide.md#webhooks-inbound-calls-and-tool-requests) SDK, `verify()` checks a request and returns its body: the parsed JSON, or the text when the content type is not JSON (Go's `webhooks.Verify` returns the body bytes to decode into your own type). A wrong signature, or one more than 5 minutes old, raises `WebhookSignatureError`. Without an SDK, the verification code on the [post-call webhooks](/agents/monitor/webhooks#without-the-sdk) page works as is.
+
+<CodeGroup>
+
+```python Python
+import os
+
+from flask import Flask, request
+from fishaudio.webhooks import WebhookSignatureError, verify
+
+# Once, on your side: signing on, and the secret to store.
+# FishAudio().agents.tools.rotate_signing_secret(tool_id).secret
+
+app = Flask(__name__)
+
+
+@app.post("/tools/lookup-order")
+def lookup_order():
+    try:
+        arguments = verify(
+            request.get_data(),
+            request.headers,
+            secret=os.environ["FISH_TOOL_SECRET"],
+        )
+    except WebhookSignatureError:
+        return "", 401
+    if not isinstance(arguments, dict):
+        return {"error": "a JSON object is expected"}, 400
+    order_number = arguments.get("order_number")
+    if not isinstance(order_number, str):
+        return {"error": "order_number is missing"}, 400
+    return {"order_number": order_number, "status": "shipped"}
+```
+
+```javascript JavaScript
+// app/tools/lookup-order/route.js in Next.js. verify() takes a
+// Fetch Request's body and headers in any runtime.
+import {
+  verify,
+  WebhookSignatureError,
+} from "fish-audio/webhooks";
+
+// Once, on your side: signing on, and the secret to store.
+// const { agents } = new FishAudioClient();
+// (await agents.tools.rotateSigningSecret(toolId)).secret
+
+export async function POST(request) {
+  const body = await request.arrayBuffer();
+  let args;
+  try {
+    args = await verify(body, request.headers, {
+      secret: process.env.FISH_TOOL_SECRET,
+    });
+  } catch (error) {
+    if (error instanceof WebhookSignatureError) {
+      return new Response(null, { status: 401 });
+    }
+    throw error;
+  }
+  const order_number = args?.order_number;
+  if (typeof order_number !== "string") {
+    return Response.json(
+      { error: "order_number is missing" },
+      { status: 400 },
+    );
+  }
+  return Response.json({ order_number, status: "shipped" });
+}
+```
+
+```go Go
+import (
+    "encoding/json"
+    "errors"
+    "io"
+    "net/http"
+    "os"
+
+    "github.com/fishaudio/fish-audio-go/webhooks"
+)
+
+// Once, on your side: signing on, and the secret to store.
+// resp, err := client.Agents.Tools.RotateSigningSecret(ctx, toolID, nil)
+// resp.Secret
+
+func lookupOrder(w http.ResponseWriter, r *http.Request) {
+    body, err := io.ReadAll(r.Body)
+    if err != nil {
+        http.Error(w, "cannot read the body", http.StatusBadRequest)
+        return
+    }
+    verified, err := webhooks.Verify(body, r.Header, os.Getenv("FISH_TOOL_SECRET"))
+    var forged *webhooks.SignatureError
+    if errors.As(err, &forged) {
+        w.WriteHeader(http.StatusUnauthorized)
+        return
+    }
+    var args struct {
+        OrderNumber string `json:"order_number"`
+    }
+    if err != nil || json.Unmarshal(verified, &args) != nil || args.OrderNumber == "" {
+        http.Error(w, `{"error":"order_number is missing"}`, http.StatusBadRequest)
+        return
+    }
+    w.Header().Set("Content-Type", "application/json")
+    _ = json.NewEncoder(w).Encode(map[string]string{"order_number": args.OrderNumber, "status": "shipped"})
+}
+```
+
+</CodeGroup>
+
+Calling the same endpoint again replaces the secret. The replaced secret keeps signing next to the new one, as a second `v1`, for `previous_secret_expires_in_seconds` (default 24 hours, at most 7 days, `0` to switch at once), so you can deploy the new secret without dropping a request. While that window is open, another rotation returns `409`. `DELETE /v1/agent/tools/{tool_id}/signing-secret/previous` ends the window early, and `DELETE /v1/agent/tools/{tool_id}/signing-secret` turns signing off. A change reaches every agent that uses the tool at its next session, published versions included. Client tools have no server-side request and can't be signed. `verify()` accepts a request when either `v1` matches, and its `secret` also takes a list (in Go, pass more secrets), such as the new and the old secret.
+
 ## Create tools via the API
 
 `POST /v1/agent/tools` creates a tool in your workspace. Tools created this way are not attached to any agent. [Attach them](/agents/build/tools#attach-a-tool-to-an-agent) afterwards.

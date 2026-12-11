@@ -240,19 +240,19 @@ Done when: you have reported the session's status and what was said.
 
 ## Errors
 
-Errors come back as JSON `{ "status": ..., "message": ... }`. A `422` is a list of field errors instead. Full reference: `api-reference/agent-errors`.
+Errors come back as JSON `{ "status": ..., "message": ... }`. A `422` from field validation adds `errors`, a list of field errors; other `422`s, such as a refused phone call, have no `errors`, so read `message` (and `reason` where present). Full reference: `api-reference/agent-errors`.
 
 | Status | Message or cause | What to do |
 | --- | --- | --- |
 | `401` | Missing, invalid, or expired key | Ask the user for a new key from `https://fish.audio/app/agents/api-keys?new=1`. |
-| `402` | Out of API credit | Only session creation and number purchase charge up front. Ask the user to top up. |
+| `402` | Out of API credit | Session creation only checks the balance; number purchase charges the first day up front. Ask the user to top up. |
 | `403` | `Phone number limit reached for this team (N)` | Release a number first, or use one the team already holds. |
 | `404` | Missing id, or one that belongs to another team | Treat both the same. Check the id came from this account. |
 | `409` | `Agent has no published version` | Publish (step 4), then create the session again. |
 | `409` | `This number is already on the platform` | Pick another number from the search. |
-| `422` | Field errors (`loc` names the field) | Fix those fields. Common causes: `system_prompt` over its model's cap (64,000 tokens, 32,000 on `google/gemma-4-26b-a4b-it`); an explicit `null` in a `PATCH` (omit the field to keep it, send `""` to clear text); an unknown field. |
+| `422` | Field errors (`field` in each `errors` entry names the field) | Fix those fields. Common causes: `system_prompt` over its model's cap (64,000 tokens, 32,000 on `google/gemma-4-26b-a4b-it`); an unknown field. In an agent `PATCH`, omit a field to keep it and send `""` to clear text; do not rely on `null`. Other `PATCH` endpoints say how to clear a field in their reference (Update Test Batch clears `name` with `null`). |
 | `422` on `/phone-calls` | `reason` such as `destination_not_allowed` | The destination is refused. See `agents/telephony/outbound-calls`, section Errors. |
-| `502`, `503` | An upstream or platform dependency failed | Retry with backoff. A failed number purchase leaves a row with status `error` that is safe to release. |
+| `502` | An upstream dependency failed | Retry with backoff. A failed number purchase leaves a row with status `error` that is safe to release. |
 
 ## Where to look next
 

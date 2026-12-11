@@ -46,7 +46,7 @@ async def main():
 asyncio.run(main())
 ```
 
-`stream_websocket` keyword params mirror `convert`: `reference_id`, `references`, `format`, `latency`, `speed`, `config`, `model` (default `"s3-pro"` from `fish-audio-sdk` 1.8.0; `"s2.1-pro"` in 1.7.x, see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`), plus `ws_options` (a `WebSocketOptions` for keepalive/message-size tuning). The sync version also accepts `max_workers` (default `10`) for its background sender thread; the async version does not.
+`stream_websocket` keyword params mirror `convert`: `reference_id`, `references`, `format`, `latency`, `speed`, `config`, `model` (default `"s3-pro"` from `fish-audio-sdk` 1.8.0; `"s2.1-pro"` in 1.7.x, see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`), `language`, plus `ws_options` (a `WebSocketOptions` for keepalive/message-size tuning) and `auto_flush` (default `True`, 1.11.0+: sends a flush when the text so far ends a sentence and the source then pauses). The sync version also accepts `max_workers` (default `10`) for its background sender thread; the async version does not.
 
 When the call gives no voice (no `reference_id` or `references`, neither as an argument nor in `config`), the default voice speaks. An unknown `reference_id` makes the server send an `error` event (`Reference not found`) and no audio. Since `fish-audio-sdk` 1.9.0, `stream_websocket` raises `WebSocketError` on that event; 1.8.1 and earlier do not raise and the iterator waits for as long as the connection stays open (the server does not always close it). To catch a wrong id before streaming, check it with `client.voices.get(voice_id)`, or `await client.voices.get(voice_id)` on `AsyncFishAudio` (raises `NotFoundError`). The JS SDK emits `RealtimeEvents.ERROR` with that message, then `CLOSE`; from `fish-audio` 0.7.0 the error is a `RealtimeTTSError`.
 
@@ -116,7 +116,7 @@ connection.on(RealtimeEvents.CLOSE, async () => {
 });
 ```
 
-`RealtimeEvents`: `OPEN`, `AUDIO_CHUNK`, `ERROR`, `CLOSE`. `textStream` may be an `Iterable<string>` or `AsyncIterable<string>`.
+`RealtimeEvents`: `OPEN`, `AUDIO_CHUNK`, `ERROR`, `CLOSE`. `textStream` may be an `Iterable` or `AsyncIterable` of `string` or, from `fish-audio` 0.8.0, `FlushEvent`. The fourth argument takes `headers`, `timeoutInSeconds` (0.10.0+) and `autoFlush` (0.8.0+, default `true`).
 
 ## Protocol notes
 

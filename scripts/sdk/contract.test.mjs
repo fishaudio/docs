@@ -58,6 +58,114 @@ const CASES = {
       )),
     /(GET|POST) \/v1\/agent\/new: no operationId/,
   ],
+  "a credential marked in a request": [
+    ({ spec }) =>
+      (spec.components.schemas.PublicSipNumberImportPayload.properties.inbound_auth_password[
+        "x-sensitive"
+      ] = true),
+    /inbound_auth_password: x-sensitive here is not hidden/,
+  ],
+  "a credential mark on a map of objects": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.mirrors = {
+        type: "object",
+        additionalProperties: { type: "object" },
+        "x-sensitive": true,
+      }),
+    /mirrors: x-sensitive is for a string or a map of strings/,
+  ],
+  "a map of headers in a response with no decision": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.cdn_headers = {
+        type: "object",
+        additionalProperties: { type: "string" },
+      }),
+    /AgentBackgroundSoundPreview\.cdn_headers: the name looks like a credential or headers/,
+  ],
+  "a list of tokens in a response with no decision": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.backup_tokens = {
+        type: "array",
+        items: { type: "string" },
+      }),
+    /AgentBackgroundSoundPreview\.backup_tokens: the name looks like a credential/,
+  ],
+  "a mark that is not true or false": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.secret_value = {
+        type: "string",
+        "x-sensitive": null,
+      }),
+    /secret_value: x-sensitive is true or false, not null/,
+  ],
+  "a credential name in a response with no decision": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.download_token = {
+        anyOf: [{ type: "string" }, { type: "null" }],
+      }),
+    /AgentBackgroundSoundPreview\.download_token: the name looks like a credential/,
+  ],
+  "a credential marked inside a field": [
+    ({ spec }) =>
+      (spec.components.schemas.AgentSessionRecordingTrackEntity.properties.url.anyOf[0][
+        "x-sensitive"
+      ] = true),
+    /x-sensitive is read only on a field of an object/,
+  ],
+  "a credential beside the items of a list": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/sessions"].get.responses["200"].content[
+        "application/json"
+      ].schema.properties.download_link = { type: "string", "x-sensitive": true }),
+    /agents\.sessions\.list: a credential beside the items \(download_link\)/,
+  ],
+  "a credential mark on a whole response": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema["x-sensitive"] = true),
+    /preview\/get\/responses\/200\/content\/application\/json\/schema: x-sensitive here is not hidden/,
+  ],
+  "a credential mark on a paging field": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/sessions"].get.responses["200"].content[
+        "application/json"
+      ].schema.properties.next_cursor["x-sensitive"] = true),
+    /next_cursor: x-sensitive here is not hidden/,
+  ],
+  "a credential mark on an alias inside a list": [
+    ({ spec }) => {
+      spec.components.schemas.PlainLink = { type: "string" };
+      spec.components.schemas.SecretLink = {
+        $ref: "#/components/schemas/PlainLink",
+        "x-sensitive": true,
+      };
+      spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.mirrors = {
+        type: "array",
+        items: { $ref: "#/components/schemas/SecretLink" },
+      };
+    },
+    /SecretLink: x-sensitive here is not hidden/,
+  ],
+  "a credential in a type that holds itself": [
+    ({ spec }) =>
+      (spec.components.schemas.AgentSessionRecordingTrackEntity.properties.next = {
+        $ref: "#/components/schemas/AgentSessionRecordingTrackEntity",
+      }),
+    /a credential in AgentSessionRecordingTrack, which holds itself/,
+  ],
   "an operation without a row": [
     ({ rows }) => delete rows["agents.sessions.end"],
     /agents\.sessions\.end: no row/,
@@ -191,6 +299,103 @@ for (const [name, [change, expected]] of Object.entries(CASES)) {
     assert.match(problems(change).join("\n"), expected);
   });
 }
+
+test("each credential is found where the response holds it", () => {
+  const spec = JSON.parse(FILES[0]);
+  const found = [];
+  applyOverlay(spec, YAML.parse(FILES[1]), found);
+  const model = buildModel(spec, YAML.parse(FILES[2]), found);
+  assert.deepEqual(found, []);
+  const paths = Object.fromEntries(
+    model.operations
+      .filter(o => o.response.sensitive?.length)
+      .map(o => [o.name, o.response.sensitive.map(p => p.join("."))])
+  );
+  const headers = [
+    "conversation.transfer_destinations.*.headers.*",
+    "llm.custom.headers.*",
+    "llm.fallback.models.*.custom.headers.*",
+  ];
+  const template = [
+    "conversation.transfer_destinations.*.headers.*",
+    "conversation.transfer_destinations.*.auth_password",
+    "webhooks.conversation_init.secret",
+    "webhooks.post_call.*.secret",
+    "llm.custom.api_key",
+    "llm.custom.headers.*",
+    "llm.fallback.models.*.custom.api_key",
+    "llm.fallback.models.*.custom.headers.*",
+  ];
+  assert.deepEqual(paths, {
+    "agents.publish": headers.map(p => `config.${p}`),
+    "agents.config.get": headers,
+    "agents.config.update": headers,
+    "agents.versions.get": headers.map(p => `config.${p}`),
+    "agents.tools.create": ["headers.*.value"],
+    "agents.tools.get": ["headers.*.value"],
+    "agents.tools.update": ["headers.*.value"],
+    "agents.tools.test": ["response_headers.*"],
+    "agents.tools.rotate_signing_secret": ["secret"],
+    "agents.phone_numbers.list": ["phone_numbers.*.termination_headers.*"],
+    "agents.phone_numbers.create": ["termination_headers.*"],
+    "agents.phone_numbers.get": ["termination_headers.*"],
+    "agents.phone_numbers.update": ["termination_headers.*"],
+    "agents.phone_numbers.update_sip_config": ["termination_headers.*"],
+    "agents.whatsapp_accounts.list": [
+      "accounts.*.webhook_verify_token",
+      "accounts.*.phone_numbers.*.termination_headers.*",
+    ],
+    "agents.whatsapp_accounts.create": [
+      "webhook_verify_token",
+      "phone_numbers.*.termination_headers.*",
+    ],
+    "agents.whatsapp_accounts.get": [
+      "webhook_verify_token",
+      "phone_numbers.*.termination_headers.*",
+    ],
+    "agents.sessions.create": ["token"],
+    "agents.sessions.listen": ["token"],
+    "agents.sessions.get_recording": ["tracks.*.url", "transfers.*.tracks.*.url"],
+    "agents.background_sounds.get_preview": ["url"],
+    "agents.templates.get": template.map(p => `content.*.config.${p}`),
+  });
+});
+
+test("a credential can be any nullable string, a $ref to a marked field, or a marked $ref", () => {
+  const spec = JSON.parse(FILES[0]);
+  const preview =
+    spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses["200"]
+      .content["application/json"].schema;
+  preview.properties.url.type = ["string", "null"];
+  preview.properties.mirror = {
+    $ref: "#/components/schemas/AgentSessionRecordingTrackEntity/properties/url",
+  };
+  preview.properties.other = {
+    oneOf: [{ type: "string" }, { type: "null" }],
+    "x-sensitive": true,
+  };
+  spec.components.schemas.PlainLink = { type: "string" };
+  preview.properties.beside = {
+    $ref: "#/components/schemas/PlainLink",
+    "x-sensitive": true,
+  };
+  preview.properties.wrapped = {
+    allOf: [{ $ref: "#/components/schemas/PlainLink" }],
+    "x-sensitive": true,
+  };
+  const found = [];
+  applyOverlay(spec, YAML.parse(FILES[1]), found);
+  const model = buildModel(spec, YAML.parse(FILES[2]), found);
+  assert.deepEqual(found, []);
+  const op = model.operations.find(o => o.name === "agents.background_sounds.get_preview");
+  assert.deepEqual(op.response.sensitive, [
+    ["url"],
+    ["mirror"],
+    ["other"],
+    ["beside"],
+    ["wrapped"],
+  ]);
+});
 
 // A new operation is named in the overlay first, and in the API later.
 test("some names can be in the spec and the others in the overlay", () => {

@@ -158,6 +158,13 @@ actions:
         post: { operationId: agents.background_sounds.create }
       /v1/agent/background-sounds/{asset_id}:
         delete: { operationId: agents.background_sounds.delete }
+      /v1/agent/background-sounds/{asset_id}/preview:
+        get: { operationId: agents.background_sounds.get_preview }
+      /v1/agent/disclosure-clips:
+        get: { operationId: agents.disclosure_clips.list }
+        post: { operationId: agents.disclosure_clips.create }
+      /v1/agent/disclosure-clips/{asset_id}:
+        delete: { operationId: agents.disclosure_clips.delete }
       /v1/agent/llm-models:
         get: { operationId: agents.llm_models.list }
       /v1/agent/templates:
@@ -257,6 +264,12 @@ actions:
       $.paths.*[?@.operationId == 'agents.background_sounds.create'].responses['200','201','202'].content['application/json'].schema
     update: { title: AgentBackgroundSound }
   - target: >-
+      $.paths.*[?@.operationId == 'agents.disclosure_clips.create'].responses['200','201','202'].content['application/json'].schema
+    update: { title: AgentDisclosureClip }
+  - target: >-
+      $.paths.*[?@.operationId == 'agents.background_sounds.get_preview'].responses['200','201','202'].content['application/json'].schema
+    update: { title: AgentBackgroundSoundPreview }
+  - target: >-
       $.paths.*[?@.operationId == 'agents.templates.get'].responses['200','201','202'].content['application/json'].schema
     update: { title: AgentTemplate }
 
@@ -266,6 +279,7 @@ actions:
     target: $.components.schemas
     update:
       AgentBackgroundSoundEntity: { title: AgentBackgroundSound }
+      AgentDisclosureClipEntity: { title: AgentDisclosureClip }
       AgentSessionRecordingTrackEntity: { title: AgentSessionRecordingTrack }
       AgentSessionTransferRecordingEntity:
         { title: AgentSessionTransferRecording }
@@ -726,3 +740,121 @@ actions:
             {
               $ref: "#/components/schemas/AgentSessionAnalysisResult/properties/finished_at",
             }
+  - description: >-
+      x-sensitive marks a response field that holds a credential: a signed URL,
+      a token or a secret. The SDKs keep its value for the caller and mask it
+      in the object's text form (Python repr and str, Node util.inspect).
+    target: >-
+      $.components.schemas.AgentSessionRecordingTrackEntity.properties.url
+    update: { x-sensitive: true }
+  - target: >-
+      $.paths.*[?@.operationId == 'agents.background_sounds.get_preview'].responses['200'].content['application/json'].schema.properties.url
+    update: { x-sensitive: true }
+  - target: >-
+      $.paths.*[?@.operationId == 'agents.sessions.create' || @.operationId == 'agents.sessions.listen'].responses['200','201'].content['application/json'].schema.properties.token
+    update: { x-sensitive: true }
+  - target: >-
+      $.paths.*[?@.operationId == 'agents.tools.rotate_signing_secret'].responses['200'].content['application/json'].schema.properties.secret
+    update: { x-sensitive: true }
+  - description: >-
+      The API says the preview URL works "until at least expires_at". It stops
+      working at once when the clip is deleted (FISH-2459), so the SDKs say so.
+    target: >-
+      $.paths.*[?@.operationId == 'agents.background_sounds.get_preview']
+    update:
+      description: |-
+        Get a short-lived URL to play or download an uploaded clip. The URL
+        points to the audio as it plays in calls: transcoded to mono Ogg/Opus
+        and loudness-normalized, not your original upload. It works until
+        `expires_at`, unless the clip is deleted first; after `expires_at`,
+        call this again for a fresh one. Treat the URL as a secret and keep it
+        out of logs.
+  - description: >-
+      Header values a developer stores or an endpoint answers with: each value
+      is masked and the names stay readable. The API returns them as stored
+      (an LLM endpoint's headers, a transfer's SIP headers, a number's
+      termination headers, the readable values of a webhook tool's headers)
+      or as received (a tool test's response headers).
+    target: $.components.schemas
+    update:
+      AgentLLMCustomConfigRedacted: { properties: { headers: { x-sensitive: true } } }
+      AgentTransferDestination: { properties: { headers: { x-sensitive: true } } }
+      PublicPhoneNumberEntity:
+        { properties: { termination_headers: { x-sensitive: true } } }
+      PublicToolHeader: { properties: { value: { x-sensitive: true } } }
+  - target: >-
+      $.paths.*.*.responses.*.content['application/json'].schema.properties['termination_headers','response_headers']
+    update: { x-sensitive: true }
+  - description: >-
+      Credentials in the config shape a template is read in. A template cannot
+      hold them (the backend refuses webhooks, transfer destinations and a
+      custom LLM in a template), so they come back empty; marked so that a
+      value never prints.
+    target: $.components.schemas
+    update:
+      AgentTransferDestinationPatch:
+        { properties: { headers: { x-sensitive: true }, auth_password: { x-sensitive: true } } }
+      PublicAgentLLMCustomConfig:
+        { properties: { headers: { x-sensitive: true }, api_key: { x-sensitive: true } } }
+      PublicConversationInitWebhookPayload: { properties: { secret: { x-sensitive: true } } }
+      PublicPostCallWebhookPayload: { properties: { secret: { x-sensitive: true } } }
+  - description: >-
+      Fields whose name looks like a credential and that are not one: ids,
+      kinds, times and user names.
+    target: $.components.schemas
+    update:
+      AgentKeypadMenuOption: { properties: { key: { x-sensitive: false } } }
+      AgentKeypadMenuOptionPatch: { properties: { key: { x-sensitive: false } } }
+      AgentSessionKeypadMenu: { properties: { key: { x-sensitive: false } } }
+      IntegrationOptionEntity: { properties: { key: { x-sensitive: false } } }
+      PublicAgentTemplateField: { properties: { key: { x-sensitive: false } } }
+      PublicAgentTemplateRef: { properties: { key: { x-sensitive: false } } }
+      PublicAgentTemplateSummary: { properties: { key: { x-sensitive: false } } }
+      PublicAgentIntegration: { properties: { provider_key: { x-sensitive: false } } }
+      PublicAgentTestTool: { properties: { provider_key: { x-sensitive: false } } }
+      PublicIntegrationConnection:
+        { properties: { auth_kind: { x-sensitive: false }, provider_key: { x-sensitive: false } } }
+      PublicIntegrationProvider:
+        { properties: { auth_kind: { x-sensitive: false }, provider_key: { x-sensitive: false } } }
+      AgentWebhookToolSigningStatus:
+        {
+          properties:
+            {
+              previous_secret_expires_at: { x-sensitive: false },
+              secret_created_at: { x-sensitive: false },
+            },
+        }
+      PublicConversationInitWebhook:
+        { properties: { previous_secret_expires_at: { x-sensitive: false } } }
+      PublicPostCallWebhook: { properties: { previous_secret_expires_at: { x-sensitive: false } } }
+      AgentTransferDestination: { properties: { auth_username: { x-sensitive: false } } }
+      AgentTransferDestinationPatch: { properties: { auth_username: { x-sensitive: false } } }
+      PublicPhoneNumberEntity:
+        {
+          properties:
+            {
+              inbound_auth_username: { x-sensitive: false },
+              termination_auth_username: { x-sensitive: false },
+            },
+        }
+  - target: >-
+      $.paths['/v1/agent/integration-connections','/v1/agent/integration-connections/{connection_id}','/v1/agent/integration-connections/{connection_id}/agents/{agent_id}','/v1/agent/integration-connections/{connection_id}/credentials'].*.responses.*.content['application/json'].schema.properties['provider_key','auth_kind']
+    update: { x-sensitive: false }
+  - target: >-
+      $.paths['/v1/agent/phone-numbers','/v1/agent/phone-numbers/{phone_number_id}','/v1/agent/phone-numbers/{phone_number_id}/sip-config'].*.responses.*.content['application/json'].schema.properties['inbound_auth_username','termination_auth_username']
+    update: { x-sensitive: false }
+  - target: >-
+      $.paths['/v1/agent/templates/{key}'].get.responses.*.content['application/json'].schema.properties.key
+    update: { x-sensitive: false }
+  - target: >-
+      $.paths['/v1/agent/tools/{tool_id}/signing-secret','/v1/agent/tools/{tool_id}/signing-secret/previous'].*.responses.*.content['application/json'].schema.properties['previous_secret_expires_at','secret_created_at']
+    update: { x-sensitive: false }
+  - description: >-
+      The WhatsApp verify token: the API calls it the handshake value Meta sends
+      back, not a platform secret, but whoever holds it can answer the webhook
+      check, so it is not printed either.
+    target: $.components.schemas.PublicWhatsAppAccountEntity.properties.webhook_verify_token
+    update: { x-sensitive: true }
+  - target: >-
+      $.paths.*.*.responses.*.content['application/json'].schema.properties.webhook_verify_token
+    update: { x-sensitive: true }
