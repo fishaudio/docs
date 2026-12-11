@@ -57,6 +57,7 @@ test("each credential of a response is tagged sensitive, and nothing else", () =
     "PhoneNumberSummary.TerminationHeaders",
     "PostCallWebhookPayload.Secret",
     "ToolHeader.Value",
+    "WhatsAppAccount.WebhookVerifyToken",
   ]);
 });
 

@@ -175,9 +175,7 @@ export function buildModel(spec, rows, problems) {
   // A mark the SDKs do not act on would leave the credential shown, so every
   // mark has to end up in an operation's paths: not on a response itself, a
   // paging field, a webhook, a request, or an alias the field does not reach.
-  for (const where of unhonoured(spec)) {
-    problems.push(`${where}: x-sensitive here is not hidden by the SDKs`);
-  }
+  problems.push(...unhonoured(spec));
   return { operations, webhooks, types: all };
 }
 
@@ -188,7 +186,11 @@ function unhonoured(spec) {
     if (!node || typeof node !== "object" || seen.has(node)) return;
     seen.add(node);
     const honoured = HONOURED.has(node) || HONOURED.has(TWINS.get(node));
-    if (node["x-sensitive"] && !honoured) found.push(where);
+    if ("x-sensitive" in node && typeof node["x-sensitive"] !== "boolean") {
+      found.push(`${where}: x-sensitive is true or false, not ${JSON.stringify(node["x-sensitive"])}`);
+    } else if (node["x-sensitive"] && !honoured) {
+      found.push(`${where}: x-sensitive here is not hidden by the SDKs`);
+    }
     for (const [key, value] of Object.entries(node)) walk(value, `${where}/${key}`);
   };
   for (const part of ["paths", "components", "webhooks"]) walk(spec[part], `#/${part}`);
@@ -199,6 +201,8 @@ function unhonoured(spec) {
 // every item of a list or value of a map. A language whose objects cannot hide
 // a field themselves uses it to find them.
 const quiet = () => {};
+const isMap = type =>
+  type.kind === "map" || (type.kind === "union" && type.of.some(isMap));
 // The backend's own pattern for a header that carries a credential
 // (apps/agents/public/tools.py), and any field named for headers.
 const CREDENTIAL_NAME =
@@ -233,7 +237,8 @@ function sensitivePaths(type, byName, fail, seen = new Set()) {
           return sensitivePaths(f.type, byName, fail, inner).map(p => [f.name, ...p]);
         }
         if (fail !== quiet) for (const node of MARKS.get(f) ?? []) HONOURED.add(node);
-        return [[f.name]];
+        // A map of header values: each value is hidden, the names stay.
+        return isMap(f.type) ? [[f.name, "*"]] : [[f.name]];
       });
     }
     case "array":
@@ -589,9 +594,14 @@ class TypeTable {
       own.anyOf ??
       own.oneOf ??
       (Array.isArray(own.type) ? own.type.map(type => ({ type })) : [own]);
+    // Text, a list of text, or a map: what can carry a credential.
     const text = options.some(s => {
       const one = this.resolve(s);
-      return one.type === "string" || stringMap(one, this);
+      return (
+        one.type === "string" ||
+        (one.type === "array" && one.items && this.resolve(one.items).type === "string") ||
+        (one.type === "object" && one.additionalProperties && !one.properties)
+      );
     });
     let said = false;
     for (let node = schema; node; ) {
