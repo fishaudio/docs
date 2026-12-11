@@ -8,7 +8,7 @@ noindex: true
 **Fish Realtime** runs **Realtime1-Mini**, a speech-to-speech voice agent, over a single WebSocket. You stream the caller's audio in. The agent listens, decides when the caller has finished, answers in a Fish Audio voice, and calls the function tools you define. Your code runs the tools and sends back their results.
 
 - The model hears the caller's audio directly. There is no speech-to-text step between the caller and the model.
-- Fish Audio detects the turns: when the caller has finished, when they interrupt, and which sounds (such as "mm-hm" while the agent talks) are not an interruption.
+- The model decides when to speak: when the caller has finished, when they interrupt, and which sounds (such as "mm-hm" while the agent talks) are not an interruption.
 - The protocol is the OpenAI Realtime API protocol with the GA event names. Client code written for it needs few changes; see [Differences from OpenAI Realtime](#differences-from-openai-realtime).
 
 <Note>
@@ -373,7 +373,7 @@ python realtime_agent.py question.wav   # or: node realtime-agent.mjs question.w
 What the example does, in the order a real client needs it:
 
 1. It sends `session.update` before the first audio. The first `input_audio_buffer.append` fixes the input format for the rest of the session.
-2. It sends audio in 20 ms chunks at real-time pace, and keeps sending silence after the recording ends. Send audio continuously, silence included, for the whole call: the turn detector works on the stream.
+2. It sends audio in 20 ms chunks at real-time pace, and keeps sending silence after the recording ends. Send audio continuously, silence included, for the whole call: the model listens continuously to decide when to speak.
 3. On `input_audio_buffer.speech_started`, a live client drops the agent audio it has buffered for playback, so an interrupted agent goes quiet at once. (With `interrupt_response: false`, keep playing: see [Turn detection](#turn-detection).)
 4. On `response.function_call_arguments.done`, it runs the tool and sends the result as a `function_call_output` item. The agent continues by itself.
 5. It stops at the first completed `response.done` that contains no function call: the agent's answer.
@@ -450,11 +450,11 @@ The strings `"pcm16"`, `"g711_ulaw"`, and `"g711_alaw"` work in place of these o
 
 `audio.input.turn_detection` decides who ends the caller's turn.
 
-**An object** (the default): Fish Audio's turn detector takes the turns, whatever `type` you send (`semantic_vad`, `server_vad`, or another), and `session.updated` shows it as `semantic_vad`. These fields apply; others, such as `threshold` or `silence_duration_ms`, are ignored:
+**An object** (the default): the model handles turn-taking automatically, whatever `type` you send (`semantic_vad`, `server_vad`, or another), and `session.updated` shows it as `semantic_vad`. These fields apply; others, such as `threshold` or `silence_duration_ms`, are ignored:
 
 | Field                | Default  | Description                                                                                                                                                                                                                                                                                                                                   |
 | -------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `eagerness`          | `"auto"` | `"auto"`, `"medium"`, and `"high"`: the agent answers as soon as the turn detector decides the caller has finished. `"low"`: patient mode, described below.                                                                                                                                                                                   |
+| `eagerness`          | `"auto"` | `"auto"`, `"medium"`, and `"high"`: the agent answers as soon as the model decides the caller has finished. `"low"`: patient mode, described below.                                                                                                                                                                                           |
 | `create_response`    | `true`   | `false`: the server still marks and commits the caller's turns, but the agent doesn't answer until you send `response.create`.                                                                                                                                                                                                                |
 | `interrupt_response` | `true`   | `false`: the caller can't interrupt the agent. A turn the caller finishes while the agent is talking is added to the conversation without starting a new automatic answer. The server still sends `input_audio_buffer.speech_started` when the caller starts speaking, but the agent keeps talking, so don't drop your playback buffer on it. |
 
@@ -487,7 +487,7 @@ The object takes one optional field, `language`: a two-letter ISO 639-1 code suc
 
 When the agent calls a tool before saying anything, or its reply is slow to start, it says a short holding phrase, such as "One moment.", in the session's voice. During a long chain of tool calls, it says another one now and then, so the caller knows it is still working. The service tells from each tool's name and description what the tool does: a tool that only takes notes or ends the call gets no holding phrase. Holding phrases are part of the audio and the transcript, but not of the conversation history. They exist in 19 languages: English, Chinese (Simplified), Chinese (Traditional), Japanese, Korean, Spanish, French, German, Portuguese, Italian, Russian, Arabic, Hindi, Dutch, Polish, Turkish, Vietnamese, Indonesian, and Thai. With `"auto"`, they follow the language of the agent's replies; before the first reply, the language of the instructions; and English when neither is known. With a set language that isn't in this list, the agent says no holding phrases.
 
-If the caller speaks a language other than English while your instructions are in English, set `fish.language`. Realtime1-Mini and its turn detection have been evaluated on English calls only.
+If the caller speaks a language other than English while your instructions are in English, set `fish.language`. Realtime1-Mini has been evaluated on English calls only.
 
 ## Conversation flow
 
@@ -496,7 +496,7 @@ If the caller speaks a language other than English while your instructions are i
 With turn detection on, a caller turn produces these server events:
 
 1. `input_audio_buffer.speech_started` when the caller starts speaking.
-2. `input_audio_buffer.speech_stopped` and `input_audio_buffer.committed` when the turn detector decides they have finished, then `conversation.item.added` and `conversation.item.done` with the caller's item (`role: "user"`, content type `input_audio`).
+2. `input_audio_buffer.speech_stopped` and `input_audio_buffer.committed` when the model decides they have finished, then `conversation.item.added` and `conversation.item.done` with the caller's item (`role: "user"`, content type `input_audio`).
 3. The agent's response.
 
 By default the caller speaks first. For the agent to open the conversation, send `response.create` after `session.update`, before the caller speaks.
@@ -646,7 +646,7 @@ Errors don't refer to the `event_id` of the client event that caused them, and t
 ## Differences from OpenAI Realtime
 
 - The agent always answers in audio with its transcript. There are no text-only responses and no `response.output_text.*` events.
-- Automatic turn detection is always Fish Audio's. Of the `turn_detection` fields, only `eagerness`, `create_response`, and `interrupt_response` apply.
+- Automatic turn-taking is built into the model. Of the `turn_detection` fields, only `eagerness`, `create_response`, and `interrupt_response` apply.
 - Function call arguments arrive whole in `response.function_call_arguments.done`.
 - After tool results, the agent continues by itself, and one caller turn can span several responses. A response's `response.done` can arrive after the next response's `response.created`.
 - `conversation.item.truncate` has no effect: the server cuts interrupted turns itself.
