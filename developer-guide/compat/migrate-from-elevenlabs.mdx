@@ -488,13 +488,12 @@ console.log(session.session_id, session.livekit_url);
 
 </CodeGroup>
 
-The tables below map each ElevenLabs call to ours. They were read from
+The tables below list the ElevenLabs calls that map to ours, by resource. They were read from
 `elevenlabs` 2.82.0 for Python and `@elevenlabs/elevenlabs-js` 2.82.0, and from
 `fish-audio-sdk` 1.14.0, `fish-audio` 0.13.0 and `fish-audio-go` v1.8.1. Names
 are the Python ones, without the `client.conversational_ai.` and
 `client.agents.` prefixes. In JavaScript both SDKs use camelCase
 (`sessions.getRecording`); in Go ours is `client.Agents.Sessions.GetRecording`.
-A dash means there is no counterpart.
 
 ### Agents
 
@@ -511,12 +510,10 @@ A dash means there is no counterpart.
 | `agents.versions.get` | `versions.get` | Versions are numbered: `version_number`. |
 | `agents.deployments.create` | `publish` | One live version, no traffic split. `versions.rollback` makes an earlier version live. |
 | `agents.deployments.list` | `deployments.list` | |
-| `agents.branches.*`, `agents.drafts.*`, `agents.merge_proposals.*` | — | One draft per agent. |
-| `agents.simulate_conversation`, `agents.simulate_conversation_stream` | — | Use [tests](#tests). |
+| `agents.simulate_conversation`, `agents.simulate_conversation_stream` | `tests.create`, `tests.batches.create` | Write the scenario as a `simulation` test and run it against the draft. |
 | `llm.list` | `llm_models.list` | |
-| `agents.llm_usage.calculate`, `llm_usage.calculate` | — | |
-| `agents.push`, `agents.pull`, `tools.check_client_tools` | — | Use `create`, `config.update` and `publish`. |
-| `agents.knowledge_base.size`, `agents.summaries.get`, `agents.link.get`, `agents.hold_audio.*`, `agents.subagents.*`, `agents.procedures.*` | — | |
+| `agents.push` | `create`, `config.update`, `publish` | |
+| `agents.pull` | `config.get` | Returns the draft configuration. |
 
 ### Sessions (conversations)
 
@@ -528,29 +525,18 @@ A dash means there is no counterpart.
 | `conversations.get` | `sessions.get` | |
 | `conversations.audio.get` | `sessions.get_recording` | Download URLs, one per speaker. |
 | `conversations.analysis.run` | `sessions.rerun_analysis` | Only for an analysis that failed or did not finish; a finished one gives 409. It uses the settings the session started with, not the agent's current ones. It runs in the background: read the result with `sessions.get`. |
-| `conversations.analysis.run_evaluation` | — | |
 | `conversations.get_summary` | `sessions.get` | The summary is in `analysis.summary`. |
-| `conversations.delete` | — | |
-| `conversations.create`, `send_message`, `send_message_stream`, `get_turn`, `stop_turn`, `stream_turn_events` | — | Text conversations over HTTP are not available. |
-| `conversations.feedback.*`, `files.*`, `tags.*`, `topics.*`, `messages.*`, `resolve`, `get_sip_messages` | — | |
 | `analytics.live_count.get` | `sessions.list(status="active", include_total=True)` | `total` counts the live sessions; filter by one `agent_id`. |
-
-Only here: `sessions.end` hangs up a live session, and `sessions.listen` gives
-hidden, listen-only LiveKit access to one.
 
 ### Phone numbers and calls
 
 | ElevenLabs | Fish Audio | Note |
 | --- | --- | --- |
-| `phone_numbers.create` | `phone_numbers.create` | `provider="sip"` imports your own number. `provider="twilio"` buys a number from Fish Audio; your own Twilio account is not connected. Exotel numbers have no counterpart. |
+| `phone_numbers.create` | `phone_numbers.create` | `provider="sip"` imports your own number. `provider="twilio"` buys a number from Fish Audio; your own Twilio account is not connected. |
 | `phone_numbers.get`, `update` | `phone_numbers.get`, `update` | SIP trunk settings change with `phone_numbers.update_sip_config`. |
 | `phone_numbers.delete` | `phone_numbers.delete` | A number bought from Fish Audio is released for good: anyone can buy it afterwards. |
 | `phone_numbers.list`, `list_v_2` | `phone_numbers.list` | |
-| `phone_numbers.get_sip_messages` | — | |
 | `twilio.outbound_call`, `sip_trunk.outbound_call` | `calls.create` | `agent_phone_number_id` is `phone_number_id`. The call returns at once with a session queued for dialing. |
-| `twilio.register_call` | — | A number with an `agent_id` answers inbound calls with that agent. |
-| `batch_calls.*`, `outbound_campaigns.*` | — | Call `calls.create` for each recipient. |
-| `exotel.outbound_call`, `whatsapp.outbound_call`, `whatsapp.outbound_message` | — | |
 | `whatsapp_accounts.list`, `get` | `whatsapp_accounts.list`, `get` | Ours is one WhatsApp Business Account (`account_id`), which can hold several numbers. `whatsapp_accounts.create` connects one. |
 | `whatsapp_accounts.delete` | `whatsapp_accounts.delete` | Disconnects every number of the account, not one number. |
 | `whatsapp_accounts.update` | `phone_numbers.update` | On the WhatsApp number: `agent_id` and `whatsapp_settings` (`messaging_enabled`, `audio_reply_enabled`, `typing_indicator_enabled`). |
@@ -562,11 +548,6 @@ hidden, listen-only LiveKit access to one.
 | `tools.create`, `get`, `list`, `update` | `tools.create`, `get`, `list`, `update` | Tool types `webhook` and `client`. System tools are set in the agent's `config.tools.system_tools`. |
 | `tools.delete` | `tools.delete` | Refused (409) while an agent's draft uses the tool; there is no `force`. |
 | `tools.get_dependent_agents` | `tools.list_agents` | Lists agents whose draft uses the tool. |
-| `tools.executions.get` | — | |
-| `mcp_servers.*` | — | |
-
-Only here: `tools.test` calls a webhook tool once, and `tools.rotate_signing_secret`
-changes the secret a webhook tool signs its requests with.
 
 ### Knowledge base
 
@@ -575,7 +556,6 @@ changes the secret a webhook tool signs its requests with.
 | `knowledge_base.documents.create_from_file` | `knowledge.sources.create` | Plain text or Markdown, UTF-8, up to 1 MB. With `agent_id` the source belongs to that agent and is attached to its draft. |
 | `knowledge_base.documents.create_from_text`, `add_to_knowledge_base` | `knowledge.sources.create` | Send the text as a file. A URL is not fetched. |
 | `knowledge_base.document.update_file` | `knowledge.sources.update(source=...)` | Keeps the ID. Agents use the new text after `publish`. |
-| `knowledge_base.documents.create_from_url`, `knowledge_base.crawl_jobs.*`, `knowledge_base.document.refresh` | — | Web pages are not fetched. |
 | `knowledge_base.list` | `knowledge.sources.list`, `knowledge.folders.list` | |
 | `knowledge_base.documents.get`, `get_content` | `knowledge.sources.get` | The response includes the full text. |
 | `knowledge_base.documents.update` | `knowledge.sources.update` | |
@@ -583,8 +563,6 @@ changes the secret a webhook tool signs its requests with.
 | `knowledge_base.documents.create_folder` | `knowledge.folders.create` | Folders do not nest. |
 | `knowledge_base.documents.move` | `knowledge.sources.update(folder_id=...)` | One shared source at a time. An agent's own source cannot be in a folder. |
 | `knowledge_base.documents.get_agents` | `knowledge.sources.list_agents` | One source per call. |
-| `knowledge_base.documents.get_source_file_url`, `get_bulk_agents`, `chunk.get`, `chunks.list`, `summaries.get`, `bulk_move`, `bulk_delete`, `get_chunking_override`, `update_chunking_override`, `knowledge_base.search` | — | |
-| `rag_index_overview`, `get_document_rag_indexes`, `delete_document_rag_index`, `knowledge_base.get_or_create_rag_indexes`, `knowledge_base.document.compute_rag_index` | — | Sources are indexed without a call. |
 
 ### Tests
 
@@ -596,8 +574,7 @@ changes the secret a webhook tool signs its requests with.
 | `tests.folders.get` | `tests.folders.list` | Find the folder in the list. |
 | `agents.run_tests` | `tests.batches.create` | Runs tests attached to the agent with `tests.attach`, against its draft. There is no configuration override and no branch. |
 | `tests.invocations.list`, `get`, `update`, `cancel` | `tests.batches.list`, `get`, `update`, `cancel` | `tests.batches.list` takes one `agent_id`. |
-| `tests.invocations.resubmit` | — | Start a new batch. |
-| `tests.summaries` | — | |
+| `tests.invocations.resubmit` | `tests.batches.create` | Start a new batch. |
 
 ### Webhooks and secrets
 
@@ -605,14 +582,10 @@ changes the secret a webhook tool signs its requests with.
 | --- | --- | --- |
 | `client.webhooks.construct_event` | `fishaudio.webhooks.unwrap` | JavaScript: `unwrap` from `fish-audio/webhooks`. Go: `webhooks.Unwrap`. `verify` checks a webhook tool's request. |
 | `settings.update(webhooks=..., conversation_initiation_client_data_webhook=...)` | `config.update(webhooks=...)` | Set per agent; live after `publish`. `post_call` takes up to five URLs, each gets every event. `conversation_init` is called when an inbound phone call is set up. |
-| `secrets.*` | — | There is no workspace secret store. |
 
-### Not available
-
-`analysis_items` (the agent's own criteria and data fields are in
-`config.update(analysis=...)`), `dashboard`, `issues`, `triage_tickets`,
-`user_memory`, `users`, `agents_users`, `realtime` (conversation groups and
-`create_client_secret`) and the rest of `settings` have no counterpart.
+The Fish Audio SDK also has calls the ElevenLabs SDK has no call for: `sessions.end`
+hangs up a live session from the server, `sessions.listen` gives listen-only
+access to one, and `tools.test` calls a webhook tool once.
 
 ## Going further
 
