@@ -82,7 +82,7 @@ If you use `transcribe-1`, select it with `model: transcribe-1` and send only `a
 
 Create an [API key](/developer-guide/getting-started/api-key) and set `FISH_API_KEY` in your environment. For the Python examples, [install the Fish Audio SDK](/developer-guide/sdk-guide/quickstart).
 
-Every example on this page selects `transcribe-2-pro`, except the `transcribe-1-pro` language hint example under [Language](#language). The examples below also request timestamps.
+Every example on this page selects `transcribe-2-pro`. The examples below also request timestamps.
 
 Install the Python SDK first: `pip install --upgrade "fish-audio-sdk>=1.5.0"`.
 
@@ -139,7 +139,7 @@ console.log(result.text);
 
 </CodeGroup>
 
-The response contains `text`, `duration` (seconds), `segments`, and `request_id`, plus [`speaker_turns`](#speaker-turns) when timestamps are requested, and `language_code` and `language` when the language is known. Do not depend on the order of keys in the JSON. If you use `transcribe-1`, rely on `text`, `duration`, `segments`, and the language fields.
+The response contains `text`, `duration` (seconds), `segments`, and `request_id`, plus [`speaker_turns`](#speaker-turns) when timestamps are requested, and `language_code` and `language` when the language is known. Do not depend on the order of keys in the JSON. `transcribe-1` returns the same fields, but its `text` has no speaker markers or cues.
 
 The Python SDK returns these fields on the result, for example `result.request_id` and `result.language_code` (`fish-audio-sdk` 1.4.0 or later; earlier versions keep only `text`, `duration`, and `segments`).
 
@@ -147,9 +147,9 @@ The Python SDK returns these fields on the result, for example `result.request_i
   In the Python SDK, `model="transcribe-2-pro"` sends the `model` header. The
   argument requires `fish-audio-sdk` 1.5.0 or later; on earlier versions, pass
   `request_options=RequestOptions(additional_headers={"model": "transcribe-2-pro"})`
-  instead. `asr.transcribe()` cannot send the Pro model fields such as `diarize` or
-  `keyterms`. The JavaScript example calls the REST API directly so the header is
-  explicit. For multipart uploads, let your
+  instead. `asr.transcribe()` sends the Pro model fields, such as `diarize` and
+  `keyterms`, from `fish-audio-sdk` 1.9.0. The JavaScript example calls the
+  REST API directly so the header is explicit. For multipart uploads, let your
   HTTP client set `Content-Type` and its boundary.
 </Note>
 
@@ -395,8 +395,6 @@ Send `keyterms` to list up to 128 words or short phrases that may be spoken in t
 - A term that breaks a rule returns 400 `invalid_parameter`, and the error message names the term's position, such as `keyterms[3]`, counted from 0. See [Key terms](/api-reference/endpoint/openapi-v1/speech-to-text#key-terms) in the API reference for every rule.
 - With key terms, `text_format=spoken` is not always followed, and numbers can come back in digits. See [Text format](#text-format).
 
-{/* TODO(owner): decide whether key terms are labelled Beta. */}
-
 For example, to transcribe an English earnings call with a language hint and two key terms:
 
 <CodeGroup>
@@ -488,22 +486,24 @@ If the language cannot be determined (for example, very short audio), `language_
 `transcribe-2-pro` passes your hint to the model, which uses it to transcribe the recording. Send `language` when you know the language of the recording: without a hint, the response language is detected from the transcript, and for some languages it can be missing or name a related language, such as Hindi for Marathi.
 
 - The hint can be an ISO 639-1 or ISO 639-3 code, an English language name, or a locale such as `pt-BR`, in any letter case.
-- A hint the model does not recognize, such as `auto`, is ignored: the model transcribes without a hint, the response language is detected as with `transcribe-1-pro`, and no error is returned.
+- The model recognizes hints for the languages listed below. Any other hint, such as `auto`, is ignored: the model transcribes without a hint, the response language is detected as with `transcribe-1-pro`, and no error is returned.
 - When the model recognizes the hint, `language` and `language_code` report the hint's language, for example `Portuguese` and `pt` for `pt-BR`, if the transcript agrees with it: no language is detected in the transcript, the language detected is the hint's, or, for a language that detection cannot identify, the transcript is mostly in a script that language is written in. Otherwise they report the detected language: Chinese speech sent with `language=ja` returns `Chinese` and `zh`.
 - For `bs`, `hr`, and `sr`, `language` is `Bosnian/Croatian/Serbian` and `language_code` is the code you sent.
 - Send the language that is actually spoken. A wrong hint can change the transcript, for example the script it is written in, and a wrong hint in the same script as the speech is not always caught: English speech sent with `language=az` can return `Azerbaijani`.
 
-{/* TODO(owner, D5): add the languages transcribe-2-pro supports here, in the exact wording to publish. Still to decide: the list itself (every language the model recognizes as a hint, or the smaller set marketing names), which languages should always be sent with `language`, which languages to steer to transcribe-1-pro, and what to say about Cantonese and zh-HK, zh-TW, and zh-Hant hints. */}
+`transcribe-2-pro` recognizes hints for these languages: Albanian, Arabic, Armenian, Assamese, Azerbaijani, Bengali, Bosnian/Croatian/Serbian, Chinese, Czech, Danish, Dutch, English, French, German, Greek, Gujarati, Hebrew, Hindi, Indonesian, Italian, Japanese, Kannada, Korean, Malayalam, Marathi, Odia, Persian, Polish, Portuguese, Punjabi, Russian, Sinhala, Spanish, Tagalog (Filipino), Tamil, Telugu, Thai, Turkish, Urdu, Uzbek, and Vietnamese.
+
+Every Chinese locale, such as `zh-CN`, `zh-TW`, `zh-HK`, or `zh-Hant`, is the same hint as `zh`: Chinese. It does not select a regional variety or a script. Cantonese has no hint of its own: `yue` and `Cantonese` are ignored.
 
 <CodeGroup>
 
 ```python Python
 # Auto-detect
-result = client.asr.transcribe(audio=audio_bytes, model="transcribe-1-pro")
+result = client.asr.transcribe(audio=audio_bytes, model="transcribe-2-pro")
 
 # Provide a language hint
 result = client.asr.transcribe(
-    audio=audio_bytes, language="zh", model="transcribe-1-pro"
+    audio=audio_bytes, language="zh", model="transcribe-2-pro"
 )
 
 ```
@@ -512,7 +512,7 @@ result = client.asr.transcribe(
 # Omit the form field to auto-detect, or set it explicitly:
 curl --request POST https://api.fish.audio/v1/asr \
   --header "Authorization: Bearer $FISH_API_KEY" \
-  --header "model: transcribe-1-pro" \
+  --header "model: transcribe-2-pro" \
   --form audio=@speech.wav \
   --form language=zh
 ```
@@ -521,13 +521,11 @@ curl --request POST https://api.fish.audio/v1/asr \
 
 ### Input audio
 
-The Pro models accept WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings, and use the first audio track of a video file. Send the original file bytes; no conversion is needed.
+Every model accepts WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings, and uses the first audio track of a video file. Send the original file bytes; no conversion is needed.
 
 Not supported: AIFF, CAF, WMA, AMR, AC-3, and raw (headerless) PCM. These return 400.
 
 Send audio as `multipart/form-data` (a file upload, shown above) or `application/msgpack` (see [Direct API](#direct-api-messagepack)). Base64-encoded audio in a JSON body is not supported.
-
-If you use `transcribe-1`, send WAV, MP3, AAC (including M4A/MP4), FLAC, or Ogg (Opus or Vorbis), and convert WebM recordings (for example, from a browser's MediaRecorder) to Ogg/Opus, MP3, or WAV first, or use `transcribe-1-pro`.
 
 ### Limits
 
@@ -537,13 +535,13 @@ These limits apply to `transcribe-1-pro` and `transcribe-2-pro`:
 - For long recordings, send compressed audio such as MP3, Opus, or AAC. An hour of 128 kbps MP3 is about 55 MiB. A request that is too large returns 413.
 - Very short clips (under about 0.08 seconds) return 400 `audio_too_short`.
 
-If you use `transcribe-1`, send up to 50 MiB per request and keep MP3 and Opus files under 25 MiB; a request that exceeds the size limit returns 413 or 400. `transcribe-1` is designed for short recordings; for recordings longer than a few minutes, use `transcribe-1-pro`. A long request can fail with 503 if it exceeds the processing-time limit. Retry, and if it keeps failing, use `transcribe-1-pro` or split the audio.
+If you use `transcribe-1`, send recordings up to 10 minutes long and up to 50 MiB per request. Longer audio returns 400 `audio_too_long`, and a larger request returns 413. For longer recordings, use `transcribe-2-pro`.
 
 ### Long recordings
 
 With `transcribe-1-pro` or `transcribe-2-pro`, send the whole recording, up to 60 minutes, in one request. Timestamps and speaker labels cover the whole recording. Do not split conversations: speaker labels are consistent only within one response. Long recordings can take several minutes, so raise your [client timeout](#processing-time-and-timeouts) and retry on 5xx errors. You are billed for the full duration of the recording once.
 
-If you use `transcribe-1`, keep each request short. For a long recording, use `transcribe-2-pro`, or split the audio into shorter clips, transcribe each, and offset each clip's `start`/`end` by where it began in the full recording. Check that each response covers the complete clip before combining transcripts.
+If you use `transcribe-1`, each request can be up to 10 minutes long. For a longer recording, use `transcribe-2-pro`, or split the audio into shorter clips, transcribe each, and offset each clip's `start`/`end` by where it began in the full recording. Check that each response covers the complete clip before combining transcripts.
 
 ### Processing time and timeouts
 
@@ -590,13 +588,13 @@ These values are examples, not a server guarantee. If a long request fails with 
 
 ### Request IDs
 
-The Pro models return a unique `request_id` in the response body, both on success and on their own errors, and the same value in the `x-request-id` response header. Platform and network-edge errors do not carry it. Log it, and include it when you contact support. The Python SDK returns it as `result.request_id` (`fish-audio-sdk` 1.4.0 or later); on an error, read it from the error body as shown in [Errors](#errors).
+Every model returns a unique `request_id` in the response body, both on success and on its own errors, and the same value in the `x-request-id` response header. Platform and network-edge errors do not carry it. Log it, and include it when you contact support. The Python SDK returns it as `result.request_id` (`fish-audio-sdk` 1.4.0 or later); on an error, read it from the error body as shown in [Errors](#errors).
 
 ### Errors
 
 The error body depends on where the error comes from:
 
-- Pro model errors, from `transcribe-1-pro` and `transcribe-2-pro`, are JSON with `status`, `message`, `code`, and `request_id`. Branch on `code`, not on `message`.
+- Model errors, from `transcribe-2-pro`, `transcribe-1-pro`, and `transcribe-1`, are JSON with `status`, `message`, `code`, and `request_id`. Branch on `code`, not on `message`.
 - Platform errors, such as a missing or invalid API key (401), insufficient API credit (402), or the concurrency limit (429), are JSON with `status` and `message`.
 - Errors from the network edge in front of the API, such as some 413 and 5xx responses, may not have a JSON body.
 
@@ -612,7 +610,7 @@ The error body depends on where the error comes from:
 
 Retry 429 and 5xx responses with exponential backoff; 429 responses have no `Retry-After` header. Do not retry other 4xx responses; change the request first. New `code` values may be added; handle unknown codes by HTTP status. See the [API reference](/api-reference/endpoint/openapi-v1/speech-to-text#errors) for every status and code.
 
-With the Python SDK, a failed request raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx; since `fish-audio-sdk` 1.10.0 also `BadRequestError` for 400, and `e.trace_id` and `e.error_code` for support). A request that gets no response raises `APIConnectionError` since 1.10.0 (httpx's own error before). `e.status` is the HTTP status, and `e.body` is the raw response body, where Pro model errors carry `code` and `request_id`:
+With the Python SDK, a failed request raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx; since `fish-audio-sdk` 1.10.0 also `BadRequestError` for 400, and `e.trace_id` and `e.error_code` for support). A request that gets no response raises `APIConnectionError` since 1.10.0 (httpx's own error before). `e.status` is the HTTP status, and `e.body` is the raw response body, where model errors carry `code` and `request_id`:
 
 ```python
 import json
@@ -629,8 +627,6 @@ except APIError as e:
     print(e.status, error.get("code"), error.get("request_id"))
     raise
 ```
-
-If you use `transcribe-1`, its errors are JSON with `status` and `message`; rely only on these two fields.
 
 ### Async transcription
 

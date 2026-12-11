@@ -35,7 +35,7 @@ Multipart and MessagePack bodies use the same field names. Multipart values are 
 | Field                          | Required | Default   | Description                                                                                                                                                                                                                                                                               |
 | ------------------------------ | -------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `audio`                        | Yes      | —         | Exactly one audio file per request: a file upload for multipart, or binary bytes for MessagePack. The format is detected from the file contents, not the file name. See [Supported audio formats](#supported-audio-formats).                                                              |
-| `language`                     | No       | Unset     | Optional language hint, as a lowercase ISO 639-1 code such as `en`, `zh`, or `ja`. With `transcribe-1-pro`, the language is detected automatically either way; `transcribe-2-pro` also passes the hint to the model. An empty multipart value counts as unset. See [Language](#language). |
+| `language`                     | No       | Unset     | Optional language hint, such as `en`, `zh`, or `ja`. With `transcribe-1-pro`, send a lowercase ISO 639-1 code; the language is detected automatically either way. `transcribe-2-pro` passes the hint to the model and also takes ISO 639-3 codes, English names, and locales. An empty multipart value counts as unset. See [Language](#language). |
 | `ignore_timestamps`            | No       | `true`    | Default `true` (no timestamps). Set to `false` to get word-level `segments` and `speaker_turns`. Timestamps add processing time.                                                                                                                                                          |
 | `tag_audio_events`             | No       | `true`    | `true`: bracketed emotion and vocal-event cues such as `[laughter]` or `[高兴]` stay in `text` and in `speaker_turns`. `false`: the cues are removed. Timestamps, `duration`, and billing do not change.                                                                                  |
 | `diarize`                      | No       | `auto`    | `auto` or `true`: return `speaker_turns` when timestamps are requested. `false`: omit `speaker_turns` and the speaker markers in `text`; the rest of the transcript does not change.                                                                                                      |
@@ -119,8 +119,6 @@ With `transcribe-2-pro`, send `keyterms` to list words or short phrases that may
 
 A term that breaks a rule returns 400 with code `invalid_parameter`. The `message` names the rule and the term's position in the request, such as `keyterms[3]`, counted from 0, but never the term itself. Key terms do not change the price. With key terms, `text_format=spoken` is not always followed; see [Text format](#text-format).
 
-{/* TODO(owner): decide whether key terms are labelled Beta. */}
-
 ## Read the response
 
 A successful response (HTTP 200) is a JSON object:
@@ -133,11 +131,11 @@ A successful response (HTTP 200) is a JSON object:
 | `speaker_turns` | The transcript as timed speaker turns. Returned when `ignore_timestamps=false` and `diarize` is not `false`; otherwise absent. See [Speaker turns](#speaker-turns).                                                                                                                                                                                    |
 | `language`      | The detected language's English name, such as `English` or `Chinese`. With `transcribe-2-pro`, the language of your `language` hint when the model recognizes it and the transcript agrees with it. Omitted when it cannot be determined. Intended for display.                                                                                        |
 | `language_code` | Two-letter ISO 639-1 code for the language, such as `en`. Omitted when unknown. If the language cannot be determined and you sent a `language` hint, this reports your hint. With `transcribe-2-pro`, it reports the language of a hint the model recognizes, such as `pt` for `pt-BR`, when the transcript agrees with it. See [Language](#language). |
-| `request_id`    | A unique ID for this request, also present in Pro model error bodies and in the `x-request-id` response header. Platform and network-edge errors do not carry it. Include it when you contact support.                                                                                                                                                 |
+| `request_id`    | A unique ID for this request, also present in model error bodies and in the `x-request-id` response header. Platform and network-edge errors do not carry it. Include it when you contact support.                                                                                                                                                 |
 
 A field that is not returned is absent from the JSON, never `null`. Do not depend on the order of keys in the JSON.
 
-**If you use `transcribe-1`:** rely on `text`, `duration`, `segments`, `language`, and `language_code`. Speaker markers, `speaker_turns`, and `request_id` are features of the Pro models.
+**If you use `transcribe-1`:** it returns the same fields, but `text` has no speaker markers or cues, and `speaker_turns` is a single turn for the whole recording.
 
 <Note>
   Both SDKs select the model through the `model` header. In Python, pass
@@ -246,12 +244,11 @@ With `transcribe-1-pro`:
 With `transcribe-2-pro`:
 
 - The hint is passed to the model and guides the transcription. Send it when you know the language of the recording. Without a hint, the response language is detected from the transcript, and for some languages it can be missing or name a related language, such as Hindi for Marathi.
-- The hint can be an ISO 639-1 or ISO 639-3 code, an English language name, or a locale such as `pt-BR`, in any letter case. A hint the model does not recognize, such as `auto`, is ignored: the model transcribes without a hint, the response language is detected as with `transcribe-1-pro`, and no error is returned.
+- The hint can be an ISO 639-1 or ISO 639-3 code, an English language name, or a locale such as `pt-BR`, in any letter case.
+- The model recognizes hints for the languages listed in [Language hints with transcribe-2-pro](/features/speech-to-text#language-hints-with-transcribe-2-pro). Every Chinese locale, such as `zh-TW` or `zh-HK`, is the same hint as `zh`. Any other hint, such as `auto` or `yue`, is ignored: the model transcribes without a hint, the response language is detected as with `transcribe-1-pro`, and no error is returned.
 - When the model recognizes the hint, `language` and `language_code` report the hint's language, for example `Portuguese` and `pt` for `pt-BR`, if the transcript agrees with it: no language is detected in the transcript, the language detected is the hint's, or, for a language that detection cannot identify, the transcript is mostly in a script that language is written in. Otherwise they report the detected language: Chinese speech sent with `language=ja` returns `Chinese` and `zh`.
 - For `bs`, `hr`, and `sr`, `language` is `Bosnian/Croatian/Serbian` and `language_code` is the code you sent.
 - Send the language that is actually spoken. A wrong hint can change the transcript, for example the script it is written in, and a wrong hint in the same script as the speech is not always caught: English speech sent with `language=az` can return `Azerbaijani`.
-
-{/* TODO(owner, D5): once the guide publishes the list of languages transcribe-2-pro recognizes (Language hints with transcribe-2-pro), link it here. Until then this page names no list. */}
 
 ## Limits
 
@@ -259,7 +256,7 @@ With `transcribe-2-pro`:
 - **Request size:** for long recordings, send compressed audio such as MP3, Opus, or AAC. An hour of 128 kbps MP3 is about 55 MiB. A request that is too large returns 413.
 - **One conversation per request:** send the whole recording in one request. Timestamps and speaker labels then cover the whole recording. Do not split a conversation, because labels are consistent only within one response.
 
-**If you use `transcribe-1`:** it is designed for short recordings; for recordings longer than a few minutes, use `transcribe-2-pro`. It accepts up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. A request that exceeds the size limit returns 413 or 400. A long request can fail with 503 if it exceeds the processing-time limit. Retry, and if it keeps failing, use `transcribe-1-pro` or split the audio.
+**If you use `transcribe-1`:** it accepts recordings up to 10 minutes long and up to 50 MiB per request. Longer audio returns 400 `audio_too_long`, and a larger request returns 413. For longer recordings, use `transcribe-2-pro`.
 
 ### Processing time and timeouts
 
@@ -271,20 +268,18 @@ With `transcribe-2-pro`:
 
 ## Supported audio formats
 
-- The Pro models accept WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings. For a video file, they use the first audio track. Send the original file bytes; no conversion is needed.
+- Every model accepts WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings. For a video file, it uses the first audio track. Send the original file bytes; no conversion is needed.
 - Not supported: AIFF, CAF, WMA, AMR, AC-3, and raw (headerless) PCM. These return 400.
-
-**If you use `transcribe-1`:** it accepts WAV, MP3, AAC (including M4A/MP4), FLAC, and Ogg (Opus or Vorbis). Browser WebM recordings (for example, from `MediaRecorder`) may not be accepted; convert them to Ogg/Opus, MP3, or WAV first.
 
 ## Errors
 
 Error responses have one of these shapes:
 
-- **Pro model errors**, from `transcribe-1-pro` and `transcribe-2-pro`, are JSON with `status`, `message`, `code`, and `request_id`. Branch on `code`, not on `message`.
+- **Model errors**, from `transcribe-2-pro`, `transcribe-1-pro`, and `transcribe-1`, are JSON with `status`, `message`, `code`, and `request_id`. Branch on `code`, not on `message`.
 - **Platform errors**, such as authentication, credit, and concurrency errors, are returned before the request reaches a model. They are JSON with exactly `status` and `message`.
 - **Errors from the network edge** in front of the API, such as some 413 and 5xx responses, may not have a JSON body. Handle them by HTTP status.
 
-This illustrative Pro model error body shows the shape:
+This illustrative model error body shows the shape:
 
 ```json
 {
@@ -322,7 +317,5 @@ This illustrative Pro model error body shows the shape:
 - Retry 429 and 5xx responses with exponential backoff. Do not retry other 4xx responses; change the request first.
 - Requests that return an error response are not billed.
 - With the Python SDK, the raw error body is in the exception's `body` attribute; parse it with `json.loads` to read `code` and `request_id`.
-
-**If you use `transcribe-1`:** its errors are JSON with `status` and `message`. Rely only on these two fields and on the HTTP status.
 
 See [Errors](/api-reference/errors) for retry and SDK exception examples.
