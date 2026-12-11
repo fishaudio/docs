@@ -41,10 +41,22 @@ test("each credential of a response is tagged sensitive, and nothing else", () =
   );
   assert.deepEqual(tagged.toSorted(), [
     "AgentBackgroundSoundPreview.URL",
+    "AgentLLMCustomConfig.APIKey",
+    "AgentLLMCustomConfig.Headers",
+    "AgentLLMCustomConfigRedacted.Headers",
     "AgentSessionListenToken.Token",
     "AgentSessionRecordingTrack.URL",
     "AgentSessionToken.Token",
     "AgentToolSigningSecret.Secret",
+    "AgentToolTestResult.ResponseHeaders",
+    "AgentTransferDestination.Headers",
+    "AgentTransferDestinationPatch.AuthPassword",
+    "AgentTransferDestinationPatch.Headers",
+    "ConversationInitWebhookPayload.Secret",
+    "PhoneNumber.TerminationHeaders",
+    "PhoneNumberSummary.TerminationHeaders",
+    "PostCallWebhookPayload.Secret",
+    "ToolHeader.Value",
   ]);
 });
 
