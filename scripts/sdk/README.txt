@@ -2,8 +2,9 @@ The Agent part of the Python, TypeScript and Go SDKs is generated from here.
 
   api-reference/openapi.json   the API, synced from production; never edited
   api-reference/overlay.yaml   what the SDKs need and the spec does not say: a
-                               name for each operation and response, and the
-                               webhook payloads (OpenAPI Overlay 1.2)
+                               name for each operation and response, the
+                               webhook payloads, and x-sensitive on a response
+                               field that holds a credential (OpenAPI Overlay 1.2)
   api-reference/sdk.yaml       how each operation is called: retries, the list's
                                items, a longer timeout
 
@@ -18,6 +19,16 @@ None of it is a page of the docs: .mintignore keeps these files out of the site.
 
 The API has a new operation: the check names it. Give it a name in overlay.yaml
 and a row in sdk.yaml, then generate the three SDKs. A name is public once released.
+
+x-sensitive (a signed URL, a token, a secret): the SDKs keep the value for the
+caller and mask it in the object's text form. Python declares the field with
+repr=False and APIModel shows it masked in repr and str; TypeScript gets the
+field's paths in the response (`sensitive` on the operation) and hides them
+from util.inspect (console.log). A logger that reads the fields or the JSON
+itself still sees the value. The check refuses a mark the SDKs cannot honour:
+inside a field, beside a list's items, in a type that holds itself, or
+anywhere it ends up in no operation's response (a whole response, a paging
+field, an alias a field does not reach).
 
 What is generated: one thin method per operation, the types (WebhookPayload is
 any webhook, told apart by `event`; not with --only), and
