@@ -158,6 +158,8 @@ actions:
         post: { operationId: agents.background_sounds.create }
       /v1/agent/background-sounds/{asset_id}:
         delete: { operationId: agents.background_sounds.delete }
+      /v1/agent/background-sounds/{asset_id}/preview:
+        get: { operationId: agents.background_sounds.get_preview }
       /v1/agent/llm-models:
         get: { operationId: agents.llm_models.list }
       /v1/agent/templates:
@@ -256,6 +258,9 @@ actions:
   - target: >-
       $.paths.*[?@.operationId == 'agents.background_sounds.create'].responses['200','201','202'].content['application/json'].schema
     update: { title: AgentBackgroundSound }
+  - target: >-
+      $.paths.*[?@.operationId == 'agents.background_sounds.get_preview'].responses['200','201','202'].content['application/json'].schema
+    update: { title: AgentBackgroundSoundPreview }
   - target: >-
       $.paths.*[?@.operationId == 'agents.templates.get'].responses['200','201','202'].content['application/json'].schema
     update: { title: AgentTemplate }
@@ -726,3 +731,32 @@ actions:
             {
               $ref: "#/components/schemas/AgentSessionAnalysisResult/properties/finished_at",
             }
+  - description: >-
+      x-sensitive marks a response field that holds a credential: a signed URL,
+      a token or a secret. The SDKs keep its value for the caller and mask it
+      in the object's text form (Python repr and str, Node util.inspect).
+    target: >-
+      $.components.schemas.AgentSessionRecordingTrackEntity.properties.url
+    update: { x-sensitive: true }
+  - target: >-
+      $.paths.*[?@.operationId == 'agents.background_sounds.get_preview'].responses['200'].content['application/json'].schema.properties.url
+    update: { x-sensitive: true }
+  - target: >-
+      $.paths.*[?@.operationId == 'agents.sessions.create' || @.operationId == 'agents.sessions.listen'].responses['200','201'].content['application/json'].schema.properties.token
+    update: { x-sensitive: true }
+  - target: >-
+      $.paths.*[?@.operationId == 'agents.tools.rotate_signing_secret'].responses['200'].content['application/json'].schema.properties.secret
+    update: { x-sensitive: true }
+  - description: >-
+      The API says the preview URL works "until at least expires_at". It stops
+      working at once when the clip is deleted (FISH-2459), so the SDKs say so.
+    target: >-
+      $.paths.*[?@.operationId == 'agents.background_sounds.get_preview']
+    update:
+      description: |-
+        Get a short-lived URL to play or download an uploaded clip. The URL
+        points to the audio as it plays in calls: transcoded to mono Ogg/Opus
+        and loudness-normalized, not your original upload. It works until
+        `expires_at`, unless the clip is deleted first; after `expires_at`,
+        call this again for a fresh one. Treat the URL as a secret and keep it
+        out of logs.
