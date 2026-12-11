@@ -282,7 +282,7 @@ The times are the same instants as in the sessions API but are written different
 
 ### With the SDK
 
-The [Python](/api-reference/sdk/python/webhooks) and [JavaScript](/api-reference/sdk/javascript/api-reference#webhooks) SDKs do every step of the check below. `unwrap()` takes the raw request body, the headers, and the entry's secret, and returns the event: `kind` is its name and `payload` its body. A wrong signature, or one more than 5 minutes old, raises `WebhookSignatureError`. `secret` also takes a list, so you can accept the new and the old secret while you change it. The inbound call webhook is read the same way.
+The [Python](/api-reference/sdk/python/webhooks), [JavaScript](/api-reference/sdk/javascript/api-reference#webhooks) and [Go](https://github.com/fishaudio/fish-audio-go/blob/main/docs/guide.md#webhooks-inbound-calls-and-tool-requests) SDKs do every step of the check below. `unwrap()` takes the raw request body, the headers, and the entry's secret, and returns the event: `kind` is its name and `payload` its body. A wrong signature, or one more than 5 minutes old, raises `WebhookSignatureError` (in Go, `webhooks.Unwrap` returns a `*webhooks.SignatureError`). `secret` also takes a list (in Go, pass more secrets), so you can accept the new and the old secret while you change it. The inbound call webhook is read the same way.
 
 <CodeGroup>
 
@@ -339,6 +339,42 @@ export async function POST(request) {
     console.log(session.session_id, ended_reason);
   }
   return new Response(null, { status: 204 });
+}
+```
+
+```go Go
+import (
+    "errors"
+    "io"
+    "log"
+    "net/http"
+    "os"
+
+    "github.com/fishaudio/fish-audio-go/webhooks"
+)
+
+func fishWebhooks(w http.ResponseWriter, r *http.Request) {
+    // The raw body: the signature does not cover parsed JSON.
+    body, err := io.ReadAll(r.Body)
+    if err != nil {
+        http.Error(w, "cannot read the body", http.StatusBadRequest)
+        return
+    }
+    event, err := webhooks.Unwrap(body, r.Header, os.Getenv("FISH_WEBHOOK_SECRET"))
+    var forged *webhooks.SignatureError
+    if errors.As(err, &forged) {
+        w.WriteHeader(http.StatusUnauthorized)
+        return
+    }
+    if err != nil {
+        http.Error(w, err.Error(), http.StatusBadRequest)
+        return
+    }
+    if ended := event.Payload.OfCallEnded; ended != nil {
+        reason, _ := ended.EndedReason.Get()
+        log.Println(ended.Session.SessionID, reason)
+    }
+    w.WriteHeader(http.StatusNoContent)
 }
 ```
 
