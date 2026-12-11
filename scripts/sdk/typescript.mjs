@@ -245,6 +245,8 @@ function method(operation) {
     `retry: "${retry}",`,
     timeout && `timeoutInSeconds: ${timeout},`,
     response.kind === "none" && "noContent: true,",
+    response.sensitive?.length &&
+      `sensitive: [${response.sensitive.map(p => `[${p.map(k => `"${k}"`).join(", ")}]`).join(", ")}],`,
   ].filter(Boolean);
   const inner = [
     `{\n${indent(call.join("\n"))}\n},`,
