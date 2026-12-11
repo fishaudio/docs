@@ -73,13 +73,13 @@ The realtime endpoints of the [compatible APIs](/developer-guide/compat/capabili
 
 ## Models
 
-Two models serve this endpoint, with the same turn detection, messages, and limits. Choose one with the `model` header when you connect.
+Two models serve this endpoint, with the same turn detection, messages, and limits. Choose one when you connect: with the `model` header from a server, or with `?model=` in the URL from a browser.
 
-- **`transcribe-stream-2` (recommended)**: send `model: transcribe-stream-2`, written exactly. Adds:
+- **`transcribe-stream-2` (recommended)**: send `model: transcribe-stream-2` or `?model=transcribe-stream-2`, written exactly. Adds:
   - **`language_hints`**: pass a single language hint (from 52 supported codes), the language you expect such as `["en"]`, in `config` or `configure` to guide recognition.
   - **`results.text_format`**: choose `"written"` (the default) for digits and symbols, or `"spoken"` for words, the way they were said, in `config` or `configure`.
   - **`results.primary_speaker`**: `true` transcribes the person speaking to your agent and leaves out background voices, using opt-in acoustic primary-speaker filtering on finalized multi-speaker turns (`config` or `configure`).
-- **`transcribe-stream-1`**: the default when no `model` header is sent, or when the header is not an exact match. Refuses `results.text_format` and `results.primary_speaker` with `invalid_config` (or `configured` with `ok: false`), and ignores well-typed `language_hints`.
+- **`transcribe-stream-1`**: the default when you name no model, or a [well-formed](/api-reference/endpoint/websocket/asr-realtime#choose-the-model) name that is not an exact match. Refuses `results.text_format` and `results.primary_speaker` with `invalid_config` (or `configured` with `ok: false`), and ignores well-typed `language_hints`.
 
 Both models also support structured [`results.speaker_turns`](/api-reference/endpoint/websocket/asr-realtime#speaker-turns). `session_started.config.model` names the model that serves the session. See the [Transcribe 2 model card](/developer-guide/models-pricing/models/transcribe-2#benchmarks) for benchmarks.
 
@@ -146,8 +146,10 @@ The Python example reads a WAV file and the TypeScript example reads raw PCM; to
 <Note>
   `client.asr.stream_websocket()` requires `fish-audio-sdk` 1.5.0 or later.
   [`client.speechToText.convertRealtime()`](/api-reference/sdk/javascript/api-reference#speech-to-text)
-  requires `fish-audio` 0.2.0 or later and runs in Node.js only. For the control
-  methods and errors of both SDKs, see [Choose what you
+  requires `fish-audio` 0.2.0 or later and runs in Node.js only. Without a
+  `model`, `fish-audio-sdk` 1.12.0 and `fish-audio` 0.9.0 or later use
+  `transcribe-stream-2`, and earlier versions `transcribe-stream-1`. For the
+  control methods and errors of both SDKs, see [Choose what you
   receive](/developer-guide/sdk-guide/cookbook/realtime-transcription#choose-what-you-receive)
   in the recipe.
 </Note>
@@ -160,7 +162,8 @@ In other languages and in browsers, connect with any WebSocket client and exchan
   <Step title="Connect">
     Open `wss://api.fish.audio/v1/asr/realtime` from your server with the headers
     `Authorization: Bearer <API key>` and `model: transcribe-stream-2`. Without
-    the `model` header the session runs on `transcribe-stream-1`.
+    a model the session runs on `transcribe-stream-1`. From a browser, use a
+    token and `?model=` instead; see [Keys and browsers](#keys-and-browsers).
   </Step>
   <Step title="Configure the session">
     Send a `config` message with your audio format and options, and wait for
@@ -281,11 +284,23 @@ Transcripts contain speaker tags such as `<|speaker:0|>`, stable within a sessio
 
 ### Keys and browsers
 
-Never put a long-lived `sk-fish-` API key in a web page. To connect directly from a browser, mint a short-lived single-use `ek-fish-` token on your backend and select a model with either `?model=` (`new WebSocket("wss://api.fish.audio/v1/asr/realtime?model=transcribe-stream-2", ["bearer", token])`) or a `"model", "<name>"` subprotocol pair (`new WebSocket("wss://api.fish.audio/v1/asr/realtime", ["bearer", token, "model", "transcribe-stream-2"])`). Sending conflicting model values returns `400` (`conflicting_model`); omitting the model uses the default `transcribe-stream-1`. See [Ephemeral Tokens for Browsers and Client Apps](/developer-guide/getting-started/ephemeral-tokens), or use the optional server relay pattern in the [quickstart](/developer-guide/sdk-guide/cookbook/realtime-transcription#capture-from-a-browser-microphone).
+Never put a long-lived `sk-fish-` API key in a web page. A browser `WebSocket` cannot send headers, so to connect directly from a browser, mint a short-lived single-use `ek-fish-` token on your backend, pass it in the subprotocol list, and choose the model in the URL:
+
+{/* example: skip runs in a browser with a token from your own backend */}
+
+```javascript Browser
+const ws = new WebSocket(
+  "wss://api.fish.audio/v1/asr/realtime?model=transcribe-stream-2",
+  ["bearer", token] // a single-use ek-fish- token from your backend
+);
+ws.binaryType = "arraybuffer"; // server messages are binary MessagePack frames
+```
+
+Without `?model=`, the session runs on `transcribe-stream-1`. See [Connect from a browser](/api-reference/endpoint/websocket/asr-realtime#connect-from-a-browser) for the other forms, and [One-Time Ephemeral Tokens](/developer-guide/getting-started/ephemeral-tokens) for minting. To keep audio on your own servers instead, relay it as in the [quickstart](/developer-guide/sdk-guide/cookbook/realtime-transcription#capture-from-a-browser-microphone).
 
 ### Limits
 
-A session lasts up to 3 hours and a turn up to 60 seconds (past 50 seconds of turn length, the server may cut at a brief pause to avoid splitting a word). A session on an `ek-fish-` token also ends when the token's `max_session_duration_seconds` runs out, 3,600 seconds by default: mint the token with `10800` to use the full 3 hours. Each open connection counts against the same concurrency limit as your other API requests, from the moment it opens until it closes, even while you send no audio; see [Concurrent request limits](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits). See [Limits](/api-reference/endpoint/websocket/asr-realtime#limits) for the full list.
+A session lasts up to 3 hours and a turn up to 60 seconds (past 50 seconds of turn length, the server may cut at a brief pause to avoid splitting a word). A session on an `ek-fish-` token also ends when the token's `max_session_duration_seconds` runs out (close 4008), 3,600 seconds by default: mint the token with `max_session_duration_seconds` above `10800`, for example `14400`, to use the full 3 hours ([why](/api-reference/endpoint/websocket/asr-realtime#errors-and-close-codes)). Each open connection counts against the same concurrency limit as your other API requests, from the moment it opens until it closes, even while you send no audio; see [Concurrent request limits](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits). See [Limits](/api-reference/endpoint/websocket/asr-realtime#limits) for the full list.
 
 ### Pricing
 
