@@ -24,7 +24,9 @@ x-sensitive (a signed URL, a token, a secret): the SDKs keep the value for the
 caller and mask it in the object's text form. Python declares the field with
 repr=False and APIModel shows it masked in repr and str; TypeScript gets the
 field's paths in the response (`sensitive` on the operation) and hides them
-from util.inspect (console.log). A logger that reads the fields or the JSON
+from util.inspect (console.log); Go tags the field fishaudio:"sensitive", and
+the Format method of each struct (formatObject in the SDK) prints it as
+[redacted] with %v, %+v, %#v and %s, and never prints RawJSON. A logger that reads the fields or the JSON
 itself still sees the value. The check refuses a mark the SDKs cannot honour:
 inside a field, beside a list's items, in a type that holds itself, or
 anywhere it ends up in no operation's response (a whole response, a paging

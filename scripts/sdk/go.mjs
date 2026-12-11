@@ -31,7 +31,7 @@ const goWord = w =>
 // Characters of an enum value that a constant spells out.
 const SYMBOLS = { "#": "hash", "*": "star", "+": "plus" };
 // Names a generated type cannot use for a field: its own methods.
-const METHODS = new Set(["RawJSON", "MarshalJSON", "UnmarshalJSON"]);
+const METHODS = new Set(["RawJSON", "MarshalJSON", "UnmarshalJSON", "Format"]);
 const KEYWORDS = new Set(
   (
     "break case chan const continue default defer else fallthrough for func go goto if " +
@@ -246,7 +246,7 @@ class Emitter {
       .map(
         f =>
           `${comment(f.description + (f.deprecated ? "\n\nDeprecated: the API no longer uses it." : ""), "\t")}` +
-          `\t${goName(f.name)} ${this.fieldType(f, owner)} \`${tag(f)}:"${f.name}"\`\n`
+          `\t${goName(f.name)} ${this.fieldType(f, owner)} \`${tag(f)}:"${f.name}"${f.sensitive ? ' fishaudio:"sensitive"' : ""}\`\n`
       )
       .join("");
   }
@@ -256,6 +256,13 @@ class Emitter {
     const tagSet = tags
       .map(f => `\tif t.${goName(f.name)} == "" {\n\t\tt.${goName(f.name)} = ${JSON.stringify(f.type.values[0])}\n\t}\n`)
       .join("");
+    // fmt would print RawJSON, and with it every credential in the body:
+    // formatObject prints the exported fields, a sensitive one as [redacted].
+    const format = `
+// Format prints the exported fields, as fmt would, with a credential the API
+// sent shown as [redacted]; RawJSON and MarshalJSON still have it.
+func (t ${name}) Format(f fmt.State, verb rune) { formatObject(f, verb, t) }
+`;
     const methods = json
       ? `
 // RawJSON returns the object as the API sent it, with every field.
@@ -277,7 +284,7 @@ func (t *${name}) UnmarshalJSON(data []byte) error {
     const raw = json ? "\n\traw json.RawMessage\n" : "";
     this.declared.set(
       name,
-      `${comment(description || `${name} is an object of the Agent API.`)}type ${name} struct {\n${body}${raw}}\n${methods}`
+      `${comment(description || `${name} is an object of the Agent API.`)}type ${name} struct {\n${body}${raw}}\n${format}${methods}`
     );
   }
 
@@ -330,6 +337,12 @@ ${fields}
 
 // RawJSON returns the object as the API sent it.
 func (u ${name}) RawJSON() json.RawMessage { return u.raw }
+
+// Format prints the member that is set, or the ${JSON.stringify(tag)} of a member this
+// version of the SDK does not know; never RawJSON.
+func (u ${name}) Format(f fmt.State, verb rune) {
+\tformatUnion(f, verb, u, ${JSON.stringify(tag)}, ${members.map((m, i) => `u.Of${labels[i]}`).join(", ")})
+}
 
 // MarshalJSON writes the member that is set, or else the object as the API
 // sent it, for a member this version of the SDK does not know. A member it
@@ -425,7 +438,11 @@ export function go(source, { taken = [] } = {}) {
     ...[...e.unions].map(([name, u]) => [name, e.unionText(name, u)]),
   ].sort(([a], [b]) => (a < b ? -1 : 1));
   const text = parts.map(([, t]) => t).join("\n");
-  const imports = ["encoding/json", ...(text.includes("errors.New") ? ["errors"] : [])];
+  const imports = [
+    "encoding/json",
+    ...(text.includes("errors.New") ? ["errors"] : []),
+    "fmt",
+  ];
   files.set(
     "agents_types.go",
     `${HEADER}\nimport (\n${imports.map(i => `\t"${i}"\n`).join("")})\n\n${text}`
