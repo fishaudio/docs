@@ -31,7 +31,7 @@ const goWord = w =>
 // Characters of an enum value that a constant spells out.
 const SYMBOLS = { "#": "hash", "*": "star", "+": "plus" };
 // Names a generated type cannot use for a field: its own methods.
-const METHODS = new Set(["RawJSON", "MarshalJSON", "UnmarshalJSON", "Format"]);
+const METHODS = new Set(["RawJSON", "MarshalJSON", "UnmarshalJSON", "Format", "LogValue"]);
 const KEYWORDS = new Set(
   (
     "break case chan const continue default defer else fallthrough for func go goto if " +
@@ -117,6 +117,26 @@ class Emitter {
     this.enums = new Map(); // Go name -> values
     this.unions = new Map(); // Go name -> { members, tag, labels }
     this.declared = new Map(); // Go name -> text
+    this.uses = new Map(); // Go name -> the Go types its fields name
+    this.secret = new Set(); // Go names with a sensitive field of their own
+  }
+
+  // The types that hold a credential: a sensitive field of their own, or one
+  // in a field, slice, map, Opt or union member of a type, at any depth.
+  holders() {
+    const uses = new Map(this.uses);
+    for (const [name, u] of this.unions) uses.set(name, new Set(u.members));
+    const out = new Set(this.secret);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [name, names] of uses) {
+        if (!out.has(name) && [...names].some(n => out.has(n))) {
+          out.add(name);
+          grew = true;
+        }
+      }
+    }
+    return out;
   }
 
   // A Go name for a new type; the same name twice is an error.
@@ -242,13 +262,20 @@ class Emitter {
     unique(names, owner);
     const bad = names.find(n => METHODS.has(n) || !/^[A-Z]\w*$/.test(n));
     if (bad) throw new Error(`${owner}: ${bad} cannot be a field`);
-    return fields
-      .map(
-        f =>
+    const uses = new Set();
+    const text = fields
+      .map(f => {
+        const go = this.fieldType(f, owner);
+        for (const n of go.match(/\b[A-Z]\w*/g) ?? []) uses.add(n);
+        if (f.sensitive) this.secret.add(owner);
+        return (
           `${comment(f.description + (f.deprecated ? "\n\nDeprecated: the API no longer uses it." : ""), "\t")}` +
-          `\t${goName(f.name)} ${this.fieldType(f, owner)} \`${tag(f)}:"${f.name}"${f.sensitive ? ' fishaudio:"sensitive"' : ""}\`\n`
-      )
+          `\t${goName(f.name)} ${go} \`${tag(f)}:"${f.name}"${f.sensitive ? ' fishaudio:"sensitive"' : ""}\`\n`
+        );
+      })
       .join("");
+    this.uses.set(owner, uses);
+    return text;
   }
 
   struct(name, description, body, { tags = [], json = true } = {}) {
@@ -437,11 +464,19 @@ export function go(source, { taken = [] } = {}) {
     ...[...e.enums].map(([name, values]) => [name, e.enumText(name, values)]),
     ...[...e.unions].map(([name, u]) => [name, e.unionText(name, u)]),
   ].sort(([a], [b]) => (a < b ? -1 : 1));
-  const text = parts.map(([, t]) => t).join("\n");
+  // slog would write a struct through encoding/json, credential and all: a
+  // type that holds one gives slog the text Format prints instead.
+  const holders = e.holders();
+  const text = parts
+    .map(([name, t]) =>
+      holders.has(name) ? t + logValue(name, e.unions.has(name) ? "u" : "t") : t
+    )
+    .join("\n");
   const imports = [
     "encoding/json",
     ...(text.includes("errors.New") ? ["errors"] : []),
     "fmt",
+    ...(holders.size ? ["log/slog"] : []),
   ];
   files.set(
     "agents_types.go",
@@ -449,6 +484,14 @@ export function go(source, { taken = [] } = {}) {
   );
   return files;
 }
+
+// LogValue for a type that holds a credential: slog's JSONHandler would
+// otherwise marshal it, and MarshalJSON keeps every credential.
+const logValue = (name, recv) => `
+// LogValue gives log/slog the text %+v prints, with each credential shown as
+// [redacted]; slog would otherwise write the object through MarshalJSON.
+func (${recv} ${name}) LogValue() slog.Value { return slog.StringValue(fmt.Sprintf("%+v", ${recv})) }
+`;
 
 function serviceFile({ path, children, operations }, e) {
   const name = serviceName(path);
