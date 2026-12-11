@@ -1,16 +1,380 @@
+<a id="fishaudio.core.models"></a>
+
+# fishaudio.core.models
+
+Response models that accept whatever the API sends.
+
+<a id="fishaudio.core.models.HIDDEN"></a>
+
+#### HIDDEN
+
+How a credential in a response is shown when the model is printed.
+
+<a id="fishaudio.core.models.APIModel"></a>
+
+## APIModel Objects
+
+```python
+class APIModel(BaseModel)
+```
+
+A response object of the API.
+
+The API can add fields and values at any time, so nothing it sends is
+refused: a field this version of the SDK does not know is an attribute
+too, a value of another type than declared is kept as it was sent, and a
+missing field is None.
+
+<a id="fishaudio.core.models.APIModel.to_dict"></a>
+
+#### to\_dict
+
+```python
+def to_dict() -> dict[str, Any]
+```
+
+The JSON object exactly as the API sent it, as a new dict.
+
+<a id="fishaudio.core.models.one_of"></a>
+
+#### one\_of
+
+```python
+def one_of(key: str, models: Mapping[str, type[APIModel]]) -> PlainValidator
+```
+
+Validate an object as the model that its ``key`` field names. An object
+of a kind this version does not know becomes a plain ``APIModel``.
+
+<a id="fishaudio.core.models.json_object"></a>
+
+#### json\_object
+
+```python
+def json_object(response: httpx.Response) -> dict[str, Any]
+```
+
+The response's JSON object. Raises ``APIError`` for any other body.
+
+<a id="fishaudio.core.models.no_content"></a>
+
+#### no\_content
+
+```python
+def no_content(response: httpx.Response) -> None
+```
+
+Check the answer of an operation without a result: no body, or JSON.
+Anything else, such as a proxy's sign-in page, is not the API's answer
+and raises ``APIError``.
+
+<a id="fishaudio.core.models.parse_items"></a>
+
+#### parse\_items
+
+```python
+def parse_items(response: httpx.Response, data: dict[str, Any], key: str,
+                model: type[M]) -> list[M]
+```
+
+Each item of the list ``data[key]`` as ``model``; one that is not an
+object is kept. A page without that list is not the API's answer.
+
+<a id="fishaudio.core.models.parse"></a>
+
+#### parse
+
+```python
+def parse(response: httpx.Response, model: type[M]) -> M
+```
+
+The response's JSON object as ``model``.
+
+<a id="fishaudio.core.retry"></a>
+
+# fishaudio.core.retry
+
+When a request that failed is sent again.
+
+<a id="fishaudio.core.retry.Retry"></a>
+
+#### Retry
+
+How an operation may be resent.
+
+- ``never``: sent once.
+- ``read``: resent when the connection fails and on 408, 429 and 5xx.
+- ``idempotency``: as ``read``, with one ``Idempotency-Key`` on every attempt,
+  and also while the API still works on the first attempt (409).
+
+<a id="fishaudio.core.retry.MAX_RETRY_AFTER"></a>
+
+#### MAX\_RETRY\_AFTER
+
+The longest ``Retry-After`` the SDK waits for, in seconds. A longer one is
+left to the caller, who gets it as ``error.retry_after``.
+
+<a id="fishaudio.core.retry.retry_delay"></a>
+
+#### retry\_delay
+
+```python
+def retry_delay(error: FishAudioError, retry: Retry,
+                resent: int) -> Optional[float]
+```
+
+Seconds to wait before sending the request again, or None to raise
+``error``. ``resent`` is how often it was sent again already.
+
+<a id="fishaudio.core.websocket_options"></a>
+
+# fishaudio.core.websocket\_options
+
+WebSocket-level options for WebSocket connections.
+
+<a id="fishaudio.core.websocket_options.DEFAULT_MAX_MESSAGE_SIZE_BYTES"></a>
+
+#### DEFAULT\_MAX\_MESSAGE\_SIZE\_BYTES
+
+The largest message the SDK accepts from the server unless
+``WebSocketOptions.max_message_size_bytes`` says otherwise: 64 MiB.
+
+The server sends each piece of audio as one message, and how big that is
+depends on the request. With ``latency="balanced"`` or ``"low"`` a message
+holds at most about 3 seconds of audio (measured: 512 KiB of PCM at speed
+0.5). With ``latency="normal"`` a message holds a whole generated segment,
+which grows with the text up to the next sentence break: 540 KB of PCM for
+ordinary sentences, 7.1 MB for 100 words without punctuation at speed 0.5.
+httpx-ws 0.10 closes the connection (code 1009) on a larger message than
+its own default of 64 KiB, which is too small for any of these.
+
+64 MiB is about 12 minutes of 44.1 kHz PCM in one message. It is a guard
+against a broken server or proxy, not a budget: the SDK holds each message
+whole anyway, so memory follows what the server sends, and that follows the
+text you send.
+
+<a id="fishaudio.core.websocket_options.MESSAGE_TOO_BIG"></a>
+
+#### MESSAGE\_TOO\_BIG
+
+WebSocket close code for a message larger than the receiver accepts.
+
+<a id="fishaudio.core.websocket_options.MESSAGE_TOO_BIG_ERROR"></a>
+
+#### MESSAGE\_TOO\_BIG\_ERROR
+
+The error text when httpx-ws closed the connection over a server message.
+
+<a id="fishaudio.core.websocket_options.WebSocketOptions"></a>
+
+## WebSocketOptions Objects
+
+```python
+class WebSocketOptions()
+```
+
+Options for configuring WebSocket connections.
+
+All options except ``additional_headers`` are passed to httpx_ws's
+connect_ws/aconnect_ws functions when they are set. An option left as None
+is not passed, so httpx-ws's own default is used (for
+``max_message_size_bytes`` the SDK's default, see below). For complete
+documentation, see https://frankie567.github.io/httpx-ws/reference/httpx_ws/
+
+**Attributes**:
+
+- `keepalive_ping_timeout_seconds` - Maximum delay the client will wait for an answer
+  to its Ping event. If the delay is exceeded, the connection is closed and
+  the SDK raises ``WebSocketConnectionError``. Default: 20 seconds.
+- `keepalive_ping_interval_seconds` - Interval at which the client will automatically
+  send a Ping event to keep the connection alive. Default: 20 seconds.
+  None means the default, so pings cannot be turned off with this
+  option; to make them rare, pass a large interval.
+- `max_message_size_bytes` - The largest message, in bytes, accepted from the
+  server. A larger one closes the connection with a WebSocketError
+  that says so (with httpx-ws 0.10 and later; older httpx-ws accepts
+  any size). Default: 64 MiB, see ``DEFAULT_MAX_MESSAGE_SIZE_BYTES``.
+  The SDK passes this default itself, so httpx-ws's own default of
+  64 KiB is never used.
+- `queue_size` - Size of the queue where received messages will be held until they
+  are consumed. If the queue is full, the client will stop receiving messages
+  from the server until the queue has room available. Default: 512.
+- `additional_headers` - Extra headers to send on the WebSocket handshake, for
+  example ``{"traceparent": ...}``. They are merged as
+  ``RequestOptions.additional_headers`` are on an HTTP call: an
+  ``Authorization`` here replaces the API key and a ``User-Agent`` is
+  appended to the SDK's own, in any casing; each is sent once, and
+  with two spellings the last one given is used. ``model`` is always
+  the method's argument. The dict is not modified.
+  
+
+**Notes**:
+
+  Descriptions of the httpx_ws options adapted from httpx_ws documentation.
+
+<a id="fishaudio.core.websocket_options.WebSocketOptions.to_httpx_ws_kwargs"></a>
+
+#### to\_httpx\_ws\_kwargs
+
+```python
+def to_httpx_ws_kwargs() -> dict[str, Any]
+```
+
+Convert to kwargs dict for httpx_ws aconnect_ws/connect_ws.
+
+<a id="fishaudio.core.websocket_options.httpx_ws_kwargs"></a>
+
+#### httpx\_ws\_kwargs
+
+```python
+def httpx_ws_kwargs(ws_options: Optional[WebSocketOptions]) -> dict[str, Any]
+```
+
+The httpx-ws connect arguments for ``ws_options``, or for the defaults
+when it is None. Every WebSocket connection of the SDK is opened with these.
+
+<a id="fishaudio.core.websocket_options.disconnect_message"></a>
+
+#### disconnect\_message
+
+```python
+def disconnect_message(code: int, reason: Optional[str]) -> str
+```
+
+The error text for a connection that closed with ``code`` and ``reason``
+while the SDK still expected messages.
+
+<a id="fishaudio.core._sse"></a>
+
+# fishaudio.core.\_sse
+
+Minimal Server-Sent Events decoder.
+
+<a id="fishaudio.core._sse.ServerSentEvent"></a>
+
+## ServerSentEvent Objects
+
+```python
+class ServerSentEvent(NamedTuple)
+```
+
+One dispatched SSE event.
+
+<a id="fishaudio.core._sse.SSEDecoder"></a>
+
+## SSEDecoder Objects
+
+```python
+class SSEDecoder()
+```
+
+Incrementally decode a Server-Sent Events byte stream.
+
+Feed raw response bytes with `feed()`; each call returns the events that
+were completed by those bytes. Lines end with CRLF, LF or CR, the three
+endings the SSE specification allows; other Unicode line separators stay
+inside the payload. An event left unterminated when the stream ends is
+dropped, as the specification requires.
+
+<a id="fishaudio.core._sse.SSEDecoder.feed"></a>
+
+#### feed
+
+```python
+def feed(chunk: bytes) -> list[ServerSentEvent]
+```
+
+Add bytes from the stream and return the events they complete.
+
+<a id="fishaudio.core.pagination"></a>
+
+# fishaudio.core.pagination
+
+Pages of list operations.
+
+<a id="fishaudio.core.pagination._BasePage"></a>
+
+## \_BasePage Objects
+
+```python
+class _BasePage(Generic[T])
+```
+
+**Attributes**:
+
+- `items` - The items of this page
+- `has_more` - Whether there are more pages
+- `next_cursor` - Pass it as ``cursor`` to get the next page. None on the
+  last page
+- `total` - How many items there are on all pages, if the API counted them
+
+<a id="fishaudio.core.pagination._BasePage.to_dict"></a>
+
+#### to\_dict
+
+```python
+def to_dict() -> dict[str, Any]
+```
+
+The JSON object exactly as the API sent it, as a new dict.
+
+<a id="fishaudio.core.pagination.AsyncPager"></a>
+
+## AsyncPager Objects
+
+```python
+class AsyncPager(Generic[T])
+```
+
+A list call of the async client: ``await`` it for one page, or loop over
+it with ``async for`` to get every item. Nothing is sent before that.
+
+<a id="fishaudio.core.omit"></a>
+
+# fishaudio.core.omit
+
+OMIT sentinel for distinguishing None from not-provided parameters.
+
 <a id="fishaudio.core.client_wrapper"></a>
 
 # fishaudio.core.client\_wrapper
 
 HTTP client wrapper for managing requests and authentication.
 
-Install the Python SDK first: `pip install fish-audio-sdk`.
+<a id="fishaudio.core.client_wrapper.FileInput"></a>
+
+#### FileInput
+
+A file to upload: a ``Path``, an open binary file, or a tuple of file name,
+content and optionally content type. The API needs the file's name.
+
+<a id="fishaudio.core.client_wrapper.iter_body"></a>
+
+#### iter\_body
+
+```python
+def iter_body(response: httpx.Response) -> Iterator[bytes]
+```
+
+``response.iter_bytes()``, with a connection that breaks off raising
+``APIConnectionError`` as on the request itself, with the response's
+trace id.
+
+<a id="fishaudio.core.client_wrapper.aiter_body"></a>
+
+#### aiter\_body
+
+```python
+async def aiter_body(response: httpx.Response) -> AsyncIterator[bytes]
+```
+
+``response.aiter_bytes()``, as ``iter_body``.
 
 <a id="fishaudio.core.client_wrapper.PRODUCT"></a>
 
 #### PRODUCT
 
-The SDK's product, `fish-audio-<language>/<version>`: the format every Fish
+The SDK's product, ``fish-audio-<language>/<version>``: the format every Fish
 Audio SDK sends, so the API can tell which SDK and version made a request.
 
 <a id="fishaudio.core.client_wrapper.build_user_agent"></a>
@@ -21,7 +385,7 @@ Audio SDK sends, so the API can tell which SDK and version made a request.
 def build_user_agent(python_version: object, sys_platform: object) -> str
 ```
 
-Return `fish-audio-python/<version> (python <python version>; <os>)`.
+Return ``fish-audio-python/<version> (python <python version>; <os>)``.
 
 Only the runtime, its version and the OS family are included: nothing
 that identifies a person or machine.
@@ -31,7 +395,7 @@ that identifies a person or machine.
 #### USER\_AGENT
 
 The User-Agent the SDK sends, computed once at import, e.g.
-`fish-audio-python/1.7.0 (python 3.12.1; linux)`.
+``fish-audio-python/1.6.0 (python 3.12.1; linux)``.
 
 <a id="fishaudio.core.client_wrapper.user_agent"></a>
 
@@ -41,7 +405,7 @@ The User-Agent the SDK sends, computed once at import, e.g.
 def user_agent(caller: Optional[str] = None) -> str
 ```
 
-Return the User-Agent to send: the SDK's own, then `caller` if set.
+Return the User-Agent to send: the SDK's own, then ``caller`` if set.
 
 A caller's value is appended after the SDK's product and runtime comment
 rather than allowed to replace them, so an app can name itself without
@@ -58,6 +422,17 @@ class BaseClientWrapper()
 
 Base wrapper with shared logic for sync/async clients.
 
+<a id="fishaudio.core.client_wrapper.BaseClientWrapper.url"></a>
+
+#### url
+
+```python
+def url(path: str) -> str
+```
+
+``path`` as the httpx client takes it: with ``base_url`` in front if
+the client is a supplied one that has no base URL of its own.
+
 <a id="fishaudio.core.client_wrapper.BaseClientWrapper.get_headers"></a>
 
 #### get\_headers
@@ -69,11 +444,19 @@ def get_headers(
 
 Build headers including authentication and user agent.
 
-A name in `additional_headers` replaces the SDK's header of that
+A name in ``additional_headers`` replaces the SDK's header of that
 name whatever its case, so the two are never sent side by side. The
-exception is `User-Agent`: one in `additional_headers` (any
+exception is ``User-Agent``: one in ``additional_headers`` (any
 casing), or else one set on a user-supplied httpx client, is appended
-to the SDK's own.
+to the SDK's own. ``Authorization`` and ``User-Agent`` are each sent
+once: given in two spellings, the last one given is used.
+
+<a id="fishaudio.core.client_wrapper.MsgpackField"></a>
+
+#### MsgpackField
+
+Encodes one additional body field of a MessagePack body, by its name:
+returns the value to send, or raises TypeError.
 
 <a id="fishaudio.core.client_wrapper.ClientWrapper"></a>
 
@@ -93,7 +476,7 @@ Wrapper for httpx.Client that handles authentication and error handling.
 def request(method: str,
             path: str,
             *,
-            request_options: Optional[RequestOptions] = None,
+            request_options: Optional[RequestOptionsLike] = None,
             stream: bool = False,
             **kwargs: Any) -> httpx.Response
 ```
@@ -118,7 +501,69 @@ Make an HTTP request with error handling.
 
 **Raises**:
 
-- `APIError` - On non-2xx responses
+- `APIError` - On non-2xx responses (the subclass for the status)
+- `APIConnectionError` - If the connection fails, breaks or times out
+  (APITimeoutError)
+
+<a id="fishaudio.core.client_wrapper.ClientWrapper.send"></a>
+
+#### send
+
+```python
+def send(
+        method: str,
+        path: str,
+        *,
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        body: Any = None,
+        form: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, Any]] = None,
+        retry: Retry = "never",
+        idempotency_key: Optional[str] = None,
+        timeout: Optional[float] = None,
+        request_options: Optional[RequestOptionsLike] = None
+) -> httpx.Response
+```
+
+Send one operation of the API, again if ``retry`` allows it.
+
+**Arguments**:
+
+- `method` - HTTP method
+- `path` - Path, with its ids as ``{name}``
+- `path_params` - The ids, by name
+- `query` - Query parameters. OMIT and None are not sent
+- `body` - JSON body. At its top level OMIT is not sent; None is null
+- `form` - Form fields. OMIT and None are not sent
+- `files` - Files of a multipart form
+- `retry` - When the request is sent again
+- `idempotency_key` - The caller's key, for ``retry="idempotency"``
+- `timeout` - Seconds, for an operation slower than the client's default
+- `request_options` - Request-level overrides
+  
+
+**Raises**:
+
+- `APIError` - As ``request``, for the last attempt
+- `APIConnectionError` - As ``request``, for the last attempt
+
+<a id="fishaudio.core.client_wrapper.ClientWrapper.send_list"></a>
+
+#### send\_list
+
+```python
+def send_list(path: str,
+              *,
+              items: str,
+              model: type[M],
+              path_params: Optional[Mapping[str, Union[str, int]]] = None,
+              query: Optional[Mapping[str, Any]] = None,
+              request_options: Optional[RequestOptionsLike] = None) -> Page[M]
+```
+
+GET a list. ``items`` is the field of the response that holds the
+items, each a ``model``.
 
 <a id="fishaudio.core.client_wrapper.ClientWrapper.client"></a>
 
@@ -139,7 +584,7 @@ Get underlying httpx.Client for advanced usage (e.g., WebSockets).
 def close() -> None
 ```
 
-Close the HTTP client.
+Close the HTTP client, unless it was supplied.
 
 <a id="fishaudio.core.client_wrapper.AsyncClientWrapper"></a>
 
@@ -159,7 +604,7 @@ Wrapper for httpx.AsyncClient that handles authentication and error handling.
 async def request(method: str,
                   path: str,
                   *,
-                  request_options: Optional[RequestOptions] = None,
+                  request_options: Optional[RequestOptionsLike] = None,
                   stream: bool = False,
                   **kwargs: Any) -> httpx.Response
 ```
@@ -184,7 +629,70 @@ Make an async HTTP request with error handling.
 
 **Raises**:
 
-- `APIError` - On non-2xx responses
+- `APIError` - On non-2xx responses (the subclass for the status)
+- `APIConnectionError` - If the connection fails, breaks or times out
+  (APITimeoutError)
+
+<a id="fishaudio.core.client_wrapper.AsyncClientWrapper.send"></a>
+
+#### send
+
+```python
+async def send(
+        method: str,
+        path: str,
+        *,
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        body: Any = None,
+        form: Optional[Mapping[str, Any]] = None,
+        files: Optional[Mapping[str, Any]] = None,
+        retry: Retry = "never",
+        idempotency_key: Optional[str] = None,
+        timeout: Optional[float] = None,
+        request_options: Optional[RequestOptionsLike] = None
+) -> httpx.Response
+```
+
+Send one operation of the API, again if ``retry`` allows it.
+
+**Arguments**:
+
+- `method` - HTTP method
+- `path` - Path, with its ids as ``{name}``
+- `path_params` - The ids, by name
+- `query` - Query parameters. OMIT and None are not sent
+- `body` - JSON body. At its top level OMIT is not sent; None is null
+- `form` - Form fields. OMIT and None are not sent
+- `files` - Files of a multipart form
+- `retry` - When the request is sent again
+- `idempotency_key` - The caller's key, for ``retry="idempotency"``
+- `timeout` - Seconds, for an operation slower than the client's default
+- `request_options` - Request-level overrides
+  
+
+**Raises**:
+
+- `APIError` - As ``request``, for the last attempt
+- `APIConnectionError` - As ``request``, for the last attempt
+
+<a id="fishaudio.core.client_wrapper.AsyncClientWrapper.send_list"></a>
+
+#### send\_list
+
+```python
+def send_list(
+        path: str,
+        *,
+        items: str,
+        model: type[M],
+        path_params: Optional[Mapping[str, Union[str, int]]] = None,
+        query: Optional[Mapping[str, Any]] = None,
+        request_options: Optional[RequestOptionsLike] = None) -> AsyncPager[M]
+```
+
+GET a list. ``items`` is the field of the response that holds the
+items, each a ``model``.
 
 <a id="fishaudio.core.client_wrapper.AsyncClientWrapper.client"></a>
 
@@ -205,7 +713,120 @@ Get underlying httpx.AsyncClient for advanced usage (e.g., WebSockets).
 async def close() -> None
 ```
 
-Close the HTTP client.
+Close the HTTP client, unless it was supplied.
+
+<a id="fishaudio.core.batches"></a>
+
+# fishaudio.core.batches
+
+``client.agents.tests.batches.wait``, the one method of ``client.agents``
+that is not an operation of the API. The generated clients inherit it.
+
+<a id="fishaudio.core.batches._Poll"></a>
+
+## \_Poll Objects
+
+```python
+class _Poll()
+```
+
+When to ask again.
+
+<a id="fishaudio.core.batches._Poll.pause"></a>
+
+#### pause
+
+```python
+def pause(batch: "AgentTestBatch") -> float
+```
+
+Seconds until the next request. The last one is at the deadline.
+
+<a id="fishaudio.core.batches.BatchWait"></a>
+
+## BatchWait Objects
+
+```python
+class BatchWait()
+```
+
+<a id="fishaudio.core.batches.BatchWait.wait"></a>
+
+#### wait
+
+```python
+def wait(
+        agent_id: str,
+        batch_id: str,
+        *,
+        timeout: float = 1800,
+        poll_interval: float = 3,
+        request_options: Optional[RequestOptionsLike] = None
+) -> "AgentTestBatch"
+```
+
+Wait until every run of a test batch has finished, and return the batch
+with its counts and its runs. A completed batch is not a passed one:
+compare ``passed`` with ``run_count``.
+
+**Arguments**:
+
+- `agent_id` - The agent the batch belongs to
+- `batch_id` - The batch, from ``batches.create``
+- `timeout` - Seconds after which it stops asking. A request under way is
+  not cut off; ``request_options`` has the timeout of each
+- `poll_interval` - Seconds between two requests
+- `request_options` - Request-level overrides for each request
+  
+
+**Raises**:
+
+- `BatchTimeoutError` - If the batch is still running after ``timeout``.
+  It goes on running: call ``wait`` again, or ``batches.cancel``
+  to drop the runs that have not started
+
+<a id="fishaudio.core.batches.AsyncBatchWait"></a>
+
+## AsyncBatchWait Objects
+
+```python
+class AsyncBatchWait()
+```
+
+<a id="fishaudio.core.batches.AsyncBatchWait.wait"></a>
+
+#### wait
+
+```python
+async def wait(
+        agent_id: str,
+        batch_id: str,
+        *,
+        timeout: float = 1800,
+        poll_interval: float = 3,
+        request_options: Optional[RequestOptionsLike] = None
+) -> "AgentTestBatch"
+```
+
+Wait until every run of a test batch has finished, and return the batch
+with its counts and its runs. A completed batch is not a passed one:
+compare ``passed`` with ``run_count``.
+
+**Arguments**:
+
+- `agent_id` - The agent the batch belongs to
+- `batch_id` - The batch, from ``batches.create``
+- `timeout` - Seconds after which it stops asking. A request under way is
+  not cut off; ``request_options`` has the timeout of each
+- `poll_interval` - Seconds between two requests
+- `request_options` - Request-level overrides for each request
+  
+
+**Raises**:
+
+- `BatchTimeoutError` - If the batch is still running after ``timeout``.
+  It goes on running: call ``wait`` again, or ``batches.cancel``
+  to drop the runs that have not started
 
 <a id="fishaudio.core.request_options"></a>
 
@@ -223,12 +844,95 @@ class RequestOptions()
 
 Options that can be provided on a per-request basis to override client defaults.
 
+Every call that takes ``request_options`` also takes them as a plain dict
+with the same names, such as ``request_options={"timeout": 30}``.
+
+The ElevenLabs Python SDK names three of the options differently. They
+are accepted here too, as arguments and as dict keys, with the same
+effect: ``timeout_in_seconds`` for ``timeout``,
+``additional_query_parameters`` for ``additional_query_params`` and
+``additional_body_parameters`` for ``additional_body_params``. Both names
+of one option together raise ValueError, also when one is None; a dict
+key that is neither name of an option (such as ElevenLabs'
+``chunk_size``) raises TypeError.
+
 **Attributes**:
 
-- `timeout` - Override the client's default timeout (in seconds)
-- `max_retries` - Accepted but not used: the client does not retry requests
+- `timeout` - Override the client's default timeout (in seconds). It limits
+  each wait of an attempt (to connect, to send, for the next bytes of
+  the response), not the whole call
+- `max_retries` - How many times to send the request again after a failed
+  connection, a 408, a 429 or a 5xx. Only calls that are safe to
+  repeat use it: the reads of ``client.agents``, its outbound call
+  (with an idempotency key), ``account.get_package``,
+  ``account.get_credits``, ``voices.list``, ``voices.get`` and
+  ``client.request`` with GET. They
+  default to 2. Every other call is sent once, whatever this says;
+  to retry one, catch the error and call again, or pass the client
+  an ``httpx_client`` whose transport retries, for example
+  ``FishAudio(httpx_client=httpx.Client(timeout=240.0,
+  transport=httpx.HTTPTransport(retries=3)))``; with
+  ``AsyncFishAudio`` use ``httpx.AsyncClient`` and
+  ``httpx.AsyncHTTPTransport``. A client you pass in keeps its own
+  timeout, which is 5 seconds if you set none. httpx retries only failed
+  connection attempts, not error responses.
 - `additional_headers` - Additional headers to include in the request
-- `additional_query_params` - Additional query parameters to include
+- `additional_query_params` - Additional query parameters to include. They
+  replace a parameter of the call with the same name
+- `additional_body_params` - Additional top-level fields of the JSON, form
+  or MessagePack body, such as one this version of the SDK does not
+  have yet. They replace a field of the call with the same name. On
+  the MessagePack calls (``tts.convert``, ``tts.stream``,
+  ``tts.convert_with_timestamps``, ``tts.stream_with_timestamps``
+  and ``asr.transcribe``), TTS ``references`` are encoded as the
+  ``references`` argument is, so audio stays binary; an ASR field is
+  bytes or a binary file (sent as binary), or a str, int, float or
+  bool. A value that cannot be sent raises TypeError before the
+  request, naming the field. A GET takes none: it raises TypeError
+  
+
+**Example**:
+
+    ```python
+    client.tts.convert(text="Hello", request_options=RequestOptions(timeout=30))
+
+    # The same, as a dict, with the ElevenLabs name
+    client.tts.convert(text="Hello", request_options={"timeout_in_seconds": 30})
+    ```
+
+<a id="fishaudio.core.request_options.RequestOptions.__init__"></a>
+
+#### \_\_init\_\_
+
+```python
+def __init__(*,
+             timeout: Optional[float] = OMIT,
+             max_retries: Optional[int] = None,
+             additional_headers: Optional[dict[str, str]] = None,
+             additional_query_params: Optional[dict[str, str]] = OMIT,
+             additional_body_params: Optional[dict[str, Any]] = OMIT,
+             timeout_in_seconds: Optional[float] = OMIT,
+             additional_query_parameters: Optional[dict[str, Any]] = OMIT,
+             additional_body_parameters: Optional[dict[str, Any]] = OMIT)
+```
+
+**Arguments**:
+
+- `timeout` - See the class
+- `max_retries` - See the class
+- `additional_headers` - See the class
+- `additional_query_params` - See the class
+- `additional_body_params` - See the class
+- `timeout_in_seconds` - The ElevenLabs name of ``timeout``
+- `additional_query_parameters` - The ElevenLabs name of
+  ``additional_query_params``
+- `additional_body_parameters` - The ElevenLabs name of
+  ``additional_body_params``
+  
+
+**Raises**:
+
+- `ValueError` - If both names of one option are given, None included
 
 <a id="fishaudio.core.request_options.RequestOptions.get_timeout"></a>
 
@@ -239,6 +943,56 @@ def get_timeout() -> Optional[httpx.Timeout]
 ```
 
 Convert timeout to httpx.Timeout if set.
+
+<a id="fishaudio.core.request_options.RequestOptionsDict"></a>
+
+## RequestOptionsDict Objects
+
+```python
+class RequestOptionsDict(TypedDict)
+```
+
+``RequestOptions`` as a plain dict, with our names or the ElevenLabs
+names (one of each pair), as every call that takes ``request_options``
+accepts it.
+
+<a id="fishaudio.core.request_options.RequestOptionsLike"></a>
+
+#### RequestOptionsLike
+
+What a ``request_options`` argument takes: a ``RequestOptions``, or a dict
+with our names or the ElevenLabs names. ``RequestOptionsDict`` lists the keys
+for autocomplete; any mapping, such as a dict stored in a variable or one
+typed with the ElevenLabs ``RequestOptions``, is accepted too.
+
+<a id="fishaudio.core.request_options.as_request_options"></a>
+
+#### as\_request\_options
+
+```python
+def as_request_options(
+        request_options: Optional[RequestOptionsLike]
+) -> Optional[RequestOptions]
+```
+
+``request_options`` as a ``RequestOptions``: a mapping is converted, with
+our names or the ElevenLabs names. Anything else is returned as it is.
+
+**Raises**:
+
+- `TypeError` - For a key of a mapping that is not an option
+- `ValueError` - If both names of one option are given
+
+<a id="fishaudio.core.request_options.option_name"></a>
+
+#### option\_name
+
+```python
+def option_name(options: Any, option: str) -> str
+```
+
+The name the caller gave ``option`` of ``options`` under: ours or the
+ElevenLabs one.
 
 <a id="fishaudio.core.iterators"></a>
 
@@ -288,7 +1042,8 @@ This class wraps an iterator of audio bytes and provides a convenient
 ```python
 def __init__(iterator: Iterator[bytes],
              *,
-             on_close: Optional[Callable[[], None]] = None)
+             on_close: Optional[Callable[[], None]] = None,
+             headers: Optional[httpx.Headers] = None)
 ```
 
 Initialize the audio iterator wrapper.
@@ -298,6 +1053,7 @@ Initialize the audio iterator wrapper.
 - `iterator` - The underlying iterator of audio bytes
 - `on_close` - Called by close() to release the underlying resource,
   for example the open HTTP response
+- `headers` - Headers of the HTTP response that opened the stream
 
 <a id="fishaudio.core.iterators.AudioStream.__iter__"></a>
 
@@ -390,7 +1146,8 @@ This class wraps an async iterator of audio bytes and provides a convenient
 ```python
 def __init__(async_iterator: AsyncIterator[bytes],
              *,
-             on_close: Optional[Callable[[], Awaitable[None]]] = None)
+             on_close: Optional[Callable[[], Awaitable[None]]] = None,
+             headers: Optional[httpx.Headers] = None)
 ```
 
 Initialize the async audio iterator wrapper.
@@ -400,6 +1157,7 @@ Initialize the async audio iterator wrapper.
 - `async_iterator` - The underlying async iterator of audio bytes
 - `on_close` - Awaited by aclose() to release the underlying resource,
   for example the open HTTP response
+- `headers` - Headers of the HTTP response that opened the stream
 
 <a id="fishaudio.core.iterators.AsyncAudioStream.__aiter__"></a>
 
@@ -450,6 +1208,31 @@ After calling this method, the iterator cannot be used again.
         f.write(audio)
     ```
 
+<a id="fishaudio.core.iterators._Timeline"></a>
+
+## \_Timeline Objects
+
+```python
+class _Timeline()
+```
+
+Keeps the newest timing snapshot of every text chunk.
+
+<a id="fishaudio.core.iterators._Timeline.duration"></a>
+
+#### duration
+
+```python
+@property
+def duration() -> Optional[float]
+```
+
+End of the last text chunk, or None when the API did not report it.
+
+The API reports audio length only inside timing snapshots. Without a
+snapshot for the last chunk, the end of the audio is unknown: earlier
+chunks would give a length that is too short, and no chunk gives none.
+
 <a id="fishaudio.core.iterators.TTSTimestampStream"></a>
 
 ## TTSTimestampStream Objects
@@ -489,7 +1272,8 @@ instead of iterating to get the complete audio with its final timings.
 ```python
 def __init__(iterator: Iterator[TTSTimestampEvent],
              *,
-             on_close: Optional[Callable[[], None]] = None)
+             on_close: Optional[Callable[[], None]] = None,
+             headers: Optional[httpx.Headers] = None)
 ```
 
 Initialize the stream.
@@ -499,6 +1283,7 @@ Initialize the stream.
 - `iterator` - The underlying iterator of events
 - `on_close` - Called by close() to release the underlying resource,
   for example the open HTTP response
+- `headers` - Headers of the HTTP response that opened the stream
 
 <a id="fishaudio.core.iterators.TTSTimestampStream.segments"></a>
 
@@ -597,7 +1382,8 @@ instead of iterating to get the complete audio with its final timings.
 ```python
 def __init__(async_iterator: AsyncIterator[TTSTimestampEvent],
              *,
-             on_close: Optional[Callable[[], Awaitable[None]]] = None)
+             on_close: Optional[Callable[[], Awaitable[None]]] = None,
+             headers: Optional[httpx.Headers] = None)
 ```
 
 Initialize the stream.
@@ -607,6 +1393,7 @@ Initialize the stream.
 - `async_iterator` - The underlying async iterator of events
 - `on_close` - Awaited by aclose() to release the underlying resource,
   for example the open HTTP response
+- `headers` - Headers of the HTTP response that opened the stream
 
 <a id="fishaudio.core.iterators.AsyncTTSTimestampStream.segments"></a>
 
@@ -665,56 +1452,61 @@ and read `segments` when the stream ends.
 
 - `RuntimeError` - If iteration has already started
 
-<a id="fishaudio.core.websocket_options"></a>
+<a id="fishaudio.core._ws_utils"></a>
 
-# fishaudio.core.websocket\_options
+# fishaudio.core.\_ws\_utils
 
-WebSocket-level options for WebSocket connections.
+Internal helpers for synchronous httpx-ws sessions.
 
-<a id="fishaudio.core.websocket_options.WebSocketOptions"></a>
+<a id="fishaudio.core._ws_utils.interrupt_writes"></a>
 
-## WebSocketOptions Objects
-
-```python
-class WebSocketOptions()
-```
-
-Options for configuring WebSocket connections.
-
-These options are passed directly to httpx_ws's connect_ws/aconnect_ws functions.
-For complete documentation, see https://frankie567.github.io/httpx-ws/reference/httpx_ws/
-
-**Attributes**:
-
-- `keepalive_ping_timeout_seconds` - Maximum delay the client will wait for an answer
-  to its Ping event. If the delay is exceeded, WebSocketNetworkError will be
-  raised and the connection closed. Default: 20 seconds.
-- `keepalive_ping_interval_seconds` - Interval at which the client will automatically
-  send a Ping event to keep the connection alive. Default: 20 seconds. `None`
-  keeps the default; it does not turn the pings off.
-- `max_message_size_bytes` - Message size in bytes to receive from the server.
-  Default: 65536 bytes (64 KiB).
-- `queue_size` - Size of the queue where received messages will be held until they
-  are consumed. If the queue is full, the client will stop receiving messages
-  from the server until the queue has room available. Default: 512.
-  
-
-**Notes**:
-
-  Parameter descriptions adapted from httpx_ws documentation.
-
-<a id="fishaudio.core.websocket_options.WebSocketOptions.to_httpx_ws_kwargs"></a>
-
-#### to\_httpx\_ws\_kwargs
+#### interrupt\_writes
 
 ```python
-def to_httpx_ws_kwargs() -> dict[str, Any]
+def interrupt_writes(ws: Any) -> None
 ```
 
-Convert to kwargs dict for httpx_ws aconnect_ws/connect_ws.
+Make a socket write that is blocked in another thread fail now.
 
-<a id="fishaudio.core.omit"></a>
+A write blocks for as long as the peer does not read, and httpx-ws holds its
+write lock meanwhile, so nothing else can be sent either, not even the close
+frame. Shutting the socket down is the only way to end that from outside.
 
-# fishaudio.core.omit
+<a id="fishaudio.core._ws_utils.drain_reader"></a>
 
-OMIT sentinel for distinguishing None from not-provided parameters.
+#### drain\_reader
+
+```python
+def drain_reader(ws: Any) -> None
+```
+
+Send the close frame, shut the socket down, and wait for httpx-ws's reader
+thread to exit before the session's own ``close()`` frees the fd.
+
+Why this is needed (Linux only in practice):
+
+httpx-ws's sync ``WebSocketSession`` reads on a background thread and closes the
+socket from the calling thread. A read that has *not started yet* is harmless:
+CPython's ``SSLSocket._real_close`` sets ``_sslobj = None`` before closing the
+fd, so a later read falls through to ``socket.recv`` on fd ``-1`` and fails with
+``EBADF``. The problem is the read that is *already in flight*. On Linux,
+``close()`` does not interrupt a thread blocked in ``recv()``. OpenSSL (with
+read_ahead off) fetches a TLS record header and body with separate ``read(fd)``
+calls on the fd number cached in its BIO, so when the server's close-frame reply
+arrives the second ``read()`` can land on a brand-new connection that has since
+reused the same fd number, and that new session fails with
+``[SSL: WRONG_VERSION_NUMBER]`` or a similar TLS error. macOS wakes the blocked
+reader with ``EBADF`` on ``close()``, so it is unaffected.
+
+The fix is to end the in-flight read *before* the fd is freed: send the close
+frame (so the server still sees a clean 1000 close rather than 1006; a peer
+that has stopped reading does not get one, see below), then
+``shutdown(SHUT_RDWR)`` the socket, which wakes the blocked reader with EOF, and
+join the reader thread. The later ``close()`` sees ``LOCAL_CLOSING`` and skips
+sending a second frame.
+
+Residual risk: if httpx-ws has already closed the socket on one of its own error
+paths (keepalive ping timeout, or a sender ``WriteError`` triggering ``close()``),
+the fd is already freed, ``shutdown()`` fails with ``EBADF``, and the in-flight
+read can still race. That can only be fixed inside httpx-ws's ``close()``.
+

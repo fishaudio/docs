@@ -1,0 +1,2265 @@
+---
+title: "Client"
+description: "The Go client, text-to-speech, speech-to-text, voices and account"
+---
+
+# fishaudio
+
+```go
+import "github.com/fishaudio/fish-audio-go"
+```
+
+Package fishaudio is the official Go library for the Fish Audio API: text\-to\-speech, speech\-to\-text, voice cloning and voice agents.
+
+Create a client \(it reads the API key from FISH\_API\_KEY\) and generate audio:
+
+```
+client := fishaudio.NewClient()
+defer client.Close()
+
+audio, err := client.TTS.Convert(ctx, &fishaudio.ConvertParams{
+	Text: "Hello, world!",
+})
+if err != nil {
+	return err
+}
+return os.WriteFile("output.mp3", audio, 0644)
+```
+
+The default model, s3\-pro, is billed. With no API credit, set Model: fishaudio.ModelS3ProFree, the same model at $0 under fair\-use limits.
+
+The services are client.TTS \(text\-to\-speech, also over a WebSocket\), client.ASR \(speech\-to\-text, also realtime\), client.Voices \(voice models\), client.Account \(API credit\) and client.Agents \(voice agents; package webhooks checks the requests they send to your server\).
+
+An HTTP error response, including a refused WebSocket connection, is an \*APIError, or a typed error such as \*PaymentRequiredError that wraps it. An error the server sends on an open WebSocket stream is a \*WebSocketError \(text\-to\-speech\) or an \*ASRRealtimeError \(realtime transcription\). Match them with errors.As.
+
+The guide with usage examples is https://github.com/fishaudio/fish-audio-go/blob/main/docs/guide.md and the API documentation is https://docs.fish.audio.
+
+## Constants
+
+<a id="DefaultBaseURL"></a>
+
+```go
+const (
+    // DefaultBaseURL is the default Fish Audio API base URL.
+    DefaultBaseURL = "https://api.fish.audio"
+
+    // DefaultTimeout is the time limit of each HTTP request when WithTimeout
+    // is not given. It covers the whole request, the response body included,
+    // except for text to speech over HTTP (TTS.Stream, TTS.Convert): there
+    // the response headers must arrive within DefaultTimeout, and then the
+    // SDK cancels the request only when one Read or Close of the audio has
+    // not returned within DefaultTimeout. Each read that returns starts a fresh
+    // limit and there is no limit on the total, which the call's context
+    // bounds; a stream whose reads keep returning is not cut, however long.
+    // With a context type of your own that passes its deadline on late, this
+    // limit's timeout may be reported before the context's error.
+    DefaultTimeout = 240 * time.Second
+
+    // Version is the SDK version.
+    Version = "1.8.2" // x-release-please-version
+)
+```
+
+<a id="Flush"></a>Flush, sent on the text channel of StreamWebSocket, makes the server synthesize the text it has buffered now instead of waiting for more. It keeps its place among the text chunks: text sent before it is in what the server synthesizes, text sent after it is not. It is never sent as text.
+
+```go
+const Flush = "\x00fishaudio:flush\x00"
+```
+
+<a id="Bool"></a>
+## func Bool
+
+```go
+func Bool(v bool) *bool
+```
+
+Bool returns a pointer to v. Optional boolean settings are pointers so that "not set" \(nil, the server default applies\) differs from false.
+
+<a id="Strings"></a>
+## func Strings
+
+```go
+func Strings(v ...string) *[]string
+```
+
+Strings returns a pointer to a slice of the given strings, for optional list settings such as ASRRealtimeParams.LanguageHints. Such a setting is a pointer so that the parameter struct stays comparable with ==.
+
+<a id="ASRCommittedEvent"></a>
+## type ASRCommittedEvent
+
+ASRCommittedEvent is the final transcript of a turn. Every turn has exactly one.
+
+```go
+type ASRCommittedEvent struct {
+    Seq       int `msgpack:"seq"`
+    TurnIndex int `msgpack:"turn_index"`
+    // Text is the final transcript. It can contain speaker tags such as
+    // "<|speaker:0|>" (unless Results.Diarize is false) and sound tags such as
+    // "[laughter]" (unless Results.TagAudioEvents is false). Can be empty.
+    Text string `msgpack:"text"`
+    // Words has word timings when Results.IgnoreTimestamps is false.
+    Words        []ASRWord `msgpack:"words"`
+    Language     string    `msgpack:"language"`
+    LanguageCode string    `msgpack:"language_code"`
+    AudioStartMS int       `msgpack:"audio_start_ms"`
+    AudioEndMS   int       `msgpack:"audio_end_ms"`
+    // Reason is why the turn ended: "eot", "finalize", "silence_timeout",
+    // "max_turn_duration" or "audio_done". Treat an unknown value like "eot".
+    Reason string `msgpack:"reason"`
+    // Degraded is true when the final pass failed and the text comes from the
+    // last draft.
+    Degraded bool `msgpack:"degraded"`
+    // UserTurn is true for the user's turn. Decide whether to answer by this
+    // field. It is true when the server leaves it out.
+    UserTurn bool `msgpack:"user_turn"`
+    // TurnKind is "user", "backchannel" or "other".
+    TurnKind         string `msgpack:"turn_kind"`
+    AudioReceivedMS  int    `msgpack:"audio_received_ms"`
+    AudioProcessedMS int    `msgpack:"audio_processed_ms"`
+    AudioCommittedMS int    `msgpack:"audio_committed_ms"`
+}
+```
+
+<a id="ASRCommittedEvent.EventType"></a>
+### func \(\*ASRCommittedEvent\) EventType
+
+```go
+func (*ASRCommittedEvent) EventType() string
+```
+
+<a id="ASRConfigureParams"></a>
+## type ASRConfigureParams
+
+ASRConfigureParams changes settings during a session. Everything left out keeps its current value.
+
+```go
+type ASRConfigureParams struct {
+    // TurnDetection changes turn detection. Switching Mode without
+    // SilenceTimeoutMS resets the timeout to the new mode's default.
+    TurnDetection *ASRTurnDetection
+    // Results changes what the server sends back.
+    Results *ASRResults
+    // Terms replaces the list of terms. nil keeps the current list; an empty,
+    // non-nil slice clears it.
+    Terms []string
+}
+```
+
+<a id="ASRConfiguredEvent"></a>
+## type ASRConfiguredEvent
+
+ASRConfiguredEvent is the reply to ASRRealtimeStream.Configure.
+
+```go
+type ASRConfiguredEvent struct {
+    Seq int `msgpack:"seq"`
+    // OK is false when nothing changed; Message says why.
+    OK  bool `msgpack:"ok"`
+    // Config is the configuration in effect.
+    Config map[string]interface{} `msgpack:"config"`
+    // Message says why the change was refused, in English, for humans.
+    Message string `msgpack:"message"`
+}
+```
+
+<a id="ASRConfiguredEvent.EventType"></a>
+### func \(\*ASRConfiguredEvent\) EventType
+
+```go
+func (*ASRConfiguredEvent) EventType() string
+```
+
+<a id="ASRContext"></a>
+## type ASRContext
+
+ASRContext gives the model context when a session starts.
+
+```go
+type ASRContext struct {
+    // History is earlier conversation, oldest first, up to 32 items.
+    History []ASRContextItem `msgpack:"history,omitempty"`
+    // Terms are names, products and jargon to recognize: up to 100 terms of
+    // up to 32 characters.
+    Terms []string `msgpack:"terms,omitempty"`
+}
+```
+
+<a id="ASRContextItem"></a>
+## type ASRContextItem
+
+ASRContextItem is one line of conversation, used as context for recognition.
+
+```go
+type ASRContextItem struct {
+    // Role is who said it.
+    Role ASRContextRole `msgpack:"role"`
+    // Text is what was said, up to 2000 characters.
+    Text string `msgpack:"text"`
+}
+```
+
+<a id="ASRContextRole"></a>
+## type ASRContextRole
+
+ASRContextRole is the speaker of an ASRContextItem.
+
+```go
+type ASRContextRole string
+```
+
+<a id="ASRContextRoleUser"></a>
+
+```go
+const (
+    ASRContextRoleUser      ASRContextRole = "user"
+    ASRContextRoleAssistant ASRContextRole = "assistant"
+)
+```
+
+<a id="ASRDraftEvent"></a>
+## type ASRDraftEvent
+
+ASRDraftEvent is a live draft of the open turn, sent when Results.Drafts is on. It is not final: take the final text from ASRCommittedEvent.
+
+```go
+type ASRDraftEvent struct {
+    Seq       int `msgpack:"seq"`
+    TurnIndex int `msgpack:"turn_index"`
+    // Text is the whole turn so far. It replaces the previous draft.
+    Text string `msgpack:"text"`
+    // SettledText is the beginning of Text that the server is confident will
+    // not change. Often empty.
+    SettledText string `msgpack:"settled_text"`
+    // Language is the English name of the detected language, if identified.
+    Language string `msgpack:"language"`
+    // LanguageCode is the ISO 639-1 code of the detected language, if identified.
+    LanguageCode string `msgpack:"language_code"`
+    // AudioMS is the audio position the draft covers up to.
+    AudioMS          int `msgpack:"audio_ms"`
+    AudioReceivedMS  int `msgpack:"audio_received_ms"`
+    AudioProcessedMS int `msgpack:"audio_processed_ms"`
+    AudioCommittedMS int `msgpack:"audio_committed_ms"`
+}
+```
+
+<a id="ASRDraftEvent.EventType"></a>
+### func \(\*ASRDraftEvent\) EventType
+
+```go
+func (*ASRDraftEvent) EventType() string
+```
+
+<a id="ASREOTProbEvent"></a>
+## type ASREOTProbEvent
+
+ASREOTProbEvent reports the end\-of\-turn likelihood, sent when Results.EOTEvents is on.
+
+```go
+type ASREOTProbEvent struct {
+    Seq       int `msgpack:"seq"`
+    TurnIndex int `msgpack:"turn_index"`
+    AudioMS   int `msgpack:"audio_ms"`
+    // Prob is the likelihood that the turn has ended, from 0 to 1.
+    Prob float64 `msgpack:"prob"`
+}
+```
+
+<a id="ASREOTProbEvent.EventType"></a>
+### func \(\*ASREOTProbEvent\) EventType
+
+```go
+func (*ASREOTProbEvent) EventType() string
+```
+
+<a id="ASREagerEndOfTurnEvent"></a>
+## type ASREagerEndOfTurnEvent
+
+ASREagerEndOfTurnEvent says the turn has probably ended, sent when TurnDetection.Eager is on. Start preparing a response; ASRTurnResumedEvent cancels it.
+
+```go
+type ASREagerEndOfTurnEvent struct {
+    Seq       int `msgpack:"seq"`
+    TurnIndex int `msgpack:"turn_index"`
+    // Text is exactly what ASRCommittedEvent will say unless
+    // ASRTurnResumedEvent follows. Can be empty.
+    Text         string `msgpack:"text"`
+    Language     string `msgpack:"language"`
+    LanguageCode string `msgpack:"language_code"`
+    AudioMS      int    `msgpack:"audio_ms"`
+}
+```
+
+<a id="ASREagerEndOfTurnEvent.EventType"></a>
+### func \(\*ASREagerEndOfTurnEvent\) EventType
+
+```go
+func (*ASREagerEndOfTurnEvent) EventType() string
+```
+
+<a id="ASRErrorEvent"></a>
+## type ASRErrorEvent
+
+ASRErrorEvent is an error the session survived \(Recoverable is true\), for example an audio message that was dropped. An error that ends the session is not delivered as an event: it is returned by ASRRealtimeStream.Err as an \*ASRRealtimeError.
+
+```go
+type ASRErrorEvent struct {
+    Seq int `msgpack:"seq"`
+    // Code is an HTTP-style status.
+    Code int `msgpack:"code"`
+    // ErrorType identifies the error, such as "invalid_request". Match on
+    // this field, not on Message.
+    ErrorType string `msgpack:"error_type"`
+    // Message is a short English description, for humans.
+    Message   string `msgpack:"message"`
+    RequestID string `msgpack:"request_id"`
+    // Recoverable is true when the session continues. "server_restarting" is
+    // recoverable but is followed by close code 1012: reconnect.
+    Recoverable bool `msgpack:"recoverable"`
+}
+```
+
+<a id="ASRErrorEvent.EventType"></a>
+### func \(\*ASRErrorEvent\) EventType
+
+```go
+func (*ASRErrorEvent) EventType() string
+```
+
+<a id="ASREvent"></a>
+## type ASREvent
+
+ASREvent is a message from the server in a realtime speech\-to\-text session. Use a type switch on the concrete event types:
+
+```
+switch e := stream.Event().(type) {
+case *fishaudio.ASRDraftEvent:
+    fmt.Println("...", e.Text)
+case *fishaudio.ASRCommittedEvent:
+    fmt.Println(e.Text)
+}
+```
+
+Fields the server left out have their zero value.
+
+```go
+type ASREvent interface {
+    // EventType returns the message type on the wire, such as "committed".
+    EventType() string
+}
+```
+
+<a id="ASRLimits"></a>
+## type ASRLimits
+
+ASRLimits are the limits of a session.
+
+```go
+type ASRLimits struct {
+    // MaxSessionMS is the maximum session length in milliseconds.
+    MaxSessionMS int `msgpack:"max_session_ms"`
+    // MaxTurnMS is the maximum turn length in milliseconds.
+    MaxTurnMS int `msgpack:"max_turn_ms"`
+    // MaxFrameBytes is the maximum size of one message in bytes.
+    MaxFrameBytes int `msgpack:"max_frame_bytes"`
+}
+```
+
+<a id="ASRModel"></a>
+## type ASRModel
+
+ASRModel specifies a speech\-to\-text model.
+
+```go
+type ASRModel string
+```
+
+<a id="ASRModelTranscribe1"></a>
+
+```go
+const (
+    // ASRModelTranscribe1 is the API's default model for file transcription
+    // until it is retired on 2026-12-31.
+    //
+    // Deprecated: transcribe-1 is retired on 2026-12-31; after that date, the
+    // requests it serves, including those with no model header, are served by
+    // transcribe-2-pro. Use ASRModelTranscribe2Pro instead. The string
+    // "transcribe-1" passed directly gets no compile-time notice.
+    ASRModelTranscribe1 ASRModel = "transcribe-1"
+    // ASRModelTranscribe1Pro is the Transcribe 1 Pro model for file transcription.
+    ASRModelTranscribe1Pro ASRModel = "transcribe-1-pro"
+    // ASRModelTranscribe2Pro is the recommended model for file transcription.
+    ASRModelTranscribe2Pro ASRModel = "transcribe-2-pro"
+    // ASRModelTranscribeStream1 is the earlier realtime model. It is what
+    // the API serves when the model name is not one it knows.
+    ASRModelTranscribeStream1 ASRModel = "transcribe-stream-1"
+    // ASRModelTranscribeStream2 is the recommended realtime model, and the
+    // default of ASRService.StreamWebSocket. It also takes ASRResults.TextFormat,
+    // ASRResults.PrimarySpeaker and ASRRealtimeParams.LanguageHints.
+    ASRModelTranscribeStream2 ASRModel = "transcribe-stream-2"
+)
+```
+
+<a id="ASRProOptions"></a>
+## type ASRProOptions
+
+ASRProOptions are the request options of the Pro models \(transcribe\-1\-pro and transcribe\-2\-pro\); TextFormat, Verbatim and Keyterms are for transcribe\-2\-pro only. Other models ignore the options they do not use. An option left at its zero value is not sent, and the API's default applies.
+
+```go
+type ASRProOptions struct {
+    // Diarize controls speaker identification: the "<|speaker:N|>" markers
+    // in Text and SpeakerTurns. Default (nil): on. Bool(false) removes both;
+    // the rest of the transcript does not change.
+    Diarize *bool
+    // TagAudioEvents controls sound and emotion tags such as "[laughter]" in
+    // Text and SpeakerTurns. Default (nil): on. Bool(false) removes them.
+    TagAudioEvents *bool
+    // NumSpeakers is the expected number of speakers, a best-effort hint.
+    // It cannot be combined with MinSpeakers or MaxSpeakers, nor with
+    // Diarize set to Bool(false). 0 sends nothing.
+    NumSpeakers int
+    // MinSpeakers and MaxSpeakers bound the number of speakers, a best-effort
+    // hint. Either may be given alone, or both with MinSpeakers <=
+    // MaxSpeakers; neither may be combined with NumSpeakers, nor with
+    // Diarize set to Bool(false). 0 sends nothing.
+    MinSpeakers int
+    MaxSpeakers int
+    // TextFormat chooses how numbers, dates, times and amounts are written
+    // (transcribe-2-pro only). Empty: the API's default, ASRTextFormatWritten.
+    // With Keyterms set, ASRTextFormatSpoken is not always followed.
+    TextFormat ASRTextFormat
+    // Verbatim keeps filler words, stutters and false starts
+    // (transcribe-2-pro only). Default (nil): kept. Bool(false) leaves them
+    // out.
+    Verbatim *bool
+    // Keyterms are words or short phrases likely to be spoken, such as names
+    // and products, to spell as listed (transcribe-2-pro only): up to 128,
+    // each without an ASCII comma. Each term is sent as its own form field,
+    // in order.
+    Keyterms []string
+}
+```
+
+<a id="ASRProgressEvent"></a>
+## type ASRProgressEvent
+
+ASRProgressEvent carries watermarks only, sent every 5 seconds while the client sends nothing.
+
+```go
+type ASRProgressEvent struct {
+    Seq              int `msgpack:"seq"`
+    AudioReceivedMS  int `msgpack:"audio_received_ms"`
+    AudioProcessedMS int `msgpack:"audio_processed_ms"`
+    AudioCommittedMS int `msgpack:"audio_committed_ms"`
+}
+```
+
+<a id="ASRProgressEvent.EventType"></a>
+### func \(\*ASRProgressEvent\) EventType
+
+```go
+func (*ASRProgressEvent) EventType() string
+```
+
+<a id="ASRRealtimeParams"></a>
+## type ASRRealtimeParams
+
+ASRRealtimeParams contains parameters for a realtime speech\-to\-text session. The zero value is a valid session: transcribe\-stream\-2, 16 kHz audio, auto turn detection, and the server's defaults for everything else.
+
+```go
+type ASRRealtimeParams struct {
+    // Model is the realtime model, sent as the "model" header:
+    // ASRModelTranscribeStream2 (recommended) or ASRModelTranscribeStream1.
+    // Default: ASRModelTranscribeStream2. The API serves any name it does
+    // not know with transcribe-stream-1, without an error:
+    // ASRSessionStartedEvent.Config["model"] is the model serving the
+    // session, and the SDK logs a warning with log/slog when it is not the
+    // model asked for.
+    Model ASRModel
+    // SampleRate is the sample rate of your audio in Hz: 8000, 12000, 16000,
+    // 22050, 24000, 32000, 44100 or 48000. The server converts it, so do not
+    // resample. Default: 16000.
+    SampleRate int
+    // TurnDetection configures when a turn ends.
+    TurnDetection *ASRTurnDetection
+    // Results selects what the server sends back. Transcripts carry speaker
+    // tags such as "<|speaker:0|>" unless Results.Diarize is Bool(false).
+    Results *ASRResults
+    // Context gives the model vocabulary and earlier conversation.
+    Context *ASRContext
+    // ClientReferenceID is your own ID for the session, up to 256 characters.
+    ClientReferenceID string
+    // LanguageHints is for transcribe-stream-2 only. It names the language
+    // you expect, as a code such as "en", so accented speech is transcribed
+    // in the right language. The API takes one code at present: more than
+    // one, or a code it does not support, is an invalid_config error. Set it
+    // with Strings("en"). nil or an empty list is not sent.
+    // transcribe-stream-1 ignores the field without an error.
+    LanguageHints *[]string
+}
+```
+
+<a id="ASRRealtimeStream"></a>
+## type ASRRealtimeStream
+
+ASRRealtimeStream is a realtime speech\-to\-text session.
+
+Iterate it with Next, Event and Err from one goroutine. The control methods \(Finalize, AgentSpeaking, AddContext, ReplaceContext, Configure, Keepalive\) and Close are safe to call from any goroutine.
+
+A control message applies at its position in the audio stream: it is sent after every chunk the session has already taken from the audio channel, and before the chunks still waiting in it, because a waiting control message is always picked before more audio. With an unbuffered channel, a chunk is taken when your send on the channel returns, so Finalize called after that send follows the chunk. A chunk offered at the very moment of the call may land on either side.
+
+The stream ends when the server sends ASRSessionDoneEvent \(after the audio channel is closed\), when the session fails, when ctx is canceled, or when Close is called. The connection is closed by then, whichever it was. When the session ends on this side, the SDK first offers the server a close frame, for at most 250 ms if the server has stopped reading; when the server sent the close frame, the reply to it takes at most 1 s.
+
+```go
+type ASRRealtimeStream struct {
+    // Header holds the headers of the handshake response that opened the
+    // connection, for example x-fish-trace-id. It stays readable after the
+    // session has ended and was closed.
+    Header http.Header `json:"-"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="ASRRealtimeStream.AddContext"></a>
+### func \(\*ASRRealtimeStream\) AddContext
+
+```go
+func (s *ASRRealtimeStream) AddContext(items ...ASRContextItem) error
+```
+
+AddContext adds conversation context, oldest first, up to 32 items: typically each line your agent speaks, as an ASRContextRoleAssistant item, right after the ASRCommittedEvent it answers. Committed user turns are added by the server.
+
+<a id="ASRRealtimeStream.AgentSpeaking"></a>
+### func \(\*ASRRealtimeStream\) AgentSpeaking
+
+```go
+func (s *ASRRealtimeStream) AgentSpeaking(speaking bool) error
+```
+
+AgentSpeaking tells the server that your voice agent started or stopped speaking, so that it can tell an acknowledgement \("mm\-hm", ASRUserBackchannelEvent\) from an interruption \(ASRUserTurnTakenEvent\). Send it only when the value changes.
+
+<a id="ASRRealtimeStream.Close"></a>
+### func \(\*ASRRealtimeStream\) Close
+
+```go
+func (s *ASRRealtimeStream) Close() error
+```
+
+Close ends the session now and closes the connection, without waiting for the open turn to be committed. Events not yet read are dropped, and a goroutine blocked in Next returns false. It is safe to call more than once and after the session has ended.
+
+To end a session normally instead, close the audio channel and keep reading until Next returns false.
+
+<a id="ASRRealtimeStream.Configure"></a>
+### func \(\*ASRRealtimeStream\) Configure
+
+```go
+func (s *ASRRealtimeStream) Configure(params *ASRConfigureParams) error
+```
+
+Configure changes settings during the session. The server answers with an ASRConfiguredEvent; if any value is invalid, nothing is applied and its OK is false.
+
+<a id="ASRRealtimeStream.Done"></a>
+### func \(\*ASRRealtimeStream\) Done
+
+```go
+func (s *ASRRealtimeStream) Done() <-chan struct{}
+```
+
+Done returns a channel that is closed when the session has ended, for any reason: session\_done, a server error, a lost connection, ctx or Close. From then on the SDK reads no more audio, so a goroutine that sends audio should select on Done next to each send:
+
+```
+select {
+case audio <- chunk:
+case <-stream.Done():
+    return
+}
+```
+
+Events received before the end may still be waiting for Next.
+
+<a id="ASRRealtimeStream.Err"></a>
+### func \(\*ASRRealtimeStream\) Err
+
+```go
+func (s *ASRRealtimeStream) Err() error
+```
+
+Err returns the error that ended the session, or nil if it ended normally, has not ended, or was ended by Close.
+
+It is an \*ASRRealtimeError when the server ended the session with an error or closed the connection before session\_done \(its CloseCode is the code of the close frame\), a \*WebSocketError when the connection was lost or a write failed, and an error matching ctx.Err\(\) and context.Cause\(ctx\) \(with errors.Is\) when ctx ended the session.
+
+<a id="ASRRealtimeStream.Event"></a>
+### func \(\*ASRRealtimeStream\) Event
+
+```go
+func (s *ASRRealtimeStream) Event() ASREvent
+```
+
+Event returns the event Next advanced to.
+
+<a id="ASRRealtimeStream.Finalize"></a>
+### func \(\*ASRRealtimeStream\) Finalize
+
+```go
+func (s *ASRRealtimeStream) Finalize() error
+```
+
+Finalize commits the current turn now. Use it for push\-to\-talk \(ASRTurnDetectionManual\) when the button is released.
+
+<a id="ASRRealtimeStream.Keepalive"></a>
+### func \(\*ASRRealtimeStream\) Keepalive
+
+```go
+func (s *ASRRealtimeStream) Keepalive() error
+```
+
+Keepalive keeps an idle session open. It is rarely needed: the WebSocket pings the SDK sends \(WebSocketOptions.PingInterval\) count as activity too.
+
+<a id="ASRRealtimeStream.Next"></a>
+### func \(\*ASRRealtimeStream\) Next
+
+```go
+func (s *ASRRealtimeStream) Next() bool
+```
+
+Next advances to the next event. It returns false when the session has ended; check Err to see whether it ended with an error.
+
+Events the server sent before a normal end or a server\-side failure are all delivered first, including a turn it commits after the error that ends the session \(at the session's duration limit, for one\), and so are the events received before a send failed. After Close, or once a canceled ctx has ended the session, Next returns false at once. What ended the session decides: a ctx canceled after the session had already ended drops nothing.
+
+<a id="ASRRealtimeStream.ReplaceContext"></a>
+### func \(\*ASRRealtimeStream\) ReplaceContext
+
+```go
+func (s *ASRRealtimeStream) ReplaceContext(items ...ASRContextItem) error
+```
+
+ReplaceContext drops the items added before with AddContext or ReplaceContext, then adds items.
+
+<a id="ASRResponse"></a>
+## type ASRResponse
+
+ASRResponse contains the result of speech\-to\-text transcription.
+
+```go
+type ASRResponse struct {
+    // Text is the complete transcription of the audio.
+    Text string `json:"text"`
+    // Duration is the total audio duration in seconds.
+    Duration float64 `json:"duration"`
+    // Segments contains timestamped text segments.
+    Segments []ASRSegment `json:"segments"`
+    // SpeakerTurns lists who spoke when, in order. The Pro models return it
+    // when timestamps are included and ASRProOptions.Diarize is not
+    // Bool(false). SpeakerTurns == nil means the API sent no turns, and a
+    // non-nil empty slice means it looked for speakers and found no speech;
+    // re-encoding with encoding/json does not keep that difference.
+    SpeakerTurns []ASRSpeakerTurn `json:"speaker_turns,omitempty"`
+    // RequestID identifies this request; quote it when reporting a problem
+    // with a transcription. Empty if the API did not return one.
+    RequestID string `json:"request_id,omitempty"`
+    // Header holds the headers of the HTTP response, for example
+    // x-fish-trace-id.
+    Header http.Header `json:"-"`
+}
+```
+
+<a id="ASRResults"></a>
+## type ASRResults
+
+ASRResults selects what the server sends back. A nil field is left out, so the server default \(in ASRRealtimeParams\) or the current value \(in ASRConfigureParams\) applies.
+
+```go
+type ASRResults struct {
+    // Drafts sends live ASRDraftEvent messages while a turn is open.
+    // Default: false.
+    Drafts *bool `msgpack:"drafts,omitempty"`
+    // IgnoreTimestamps set to false adds Words with timings to
+    // ASRCommittedEvent. Default: true.
+    IgnoreTimestamps *bool `msgpack:"ignore_timestamps,omitempty"`
+    // Diarize controls speaker tags such as "<|speaker:0|>" in the text.
+    // Default: true. Set it to Bool(false) for plain text.
+    Diarize *bool `msgpack:"diarize,omitempty"`
+    // TagAudioEvents controls sound tags such as "[laughter]" in the text.
+    // Default: true.
+    TagAudioEvents *bool `msgpack:"tag_audio_events,omitempty"`
+    // VADEvents sends ASRVADEvent messages. Default: false.
+    VADEvents *bool `msgpack:"vad_events,omitempty"`
+    // EOTEvents sends ASREOTProbEvent messages. Default: false.
+    EOTEvents *bool `msgpack:"eot_events,omitempty"`
+    // TextFormat is for transcribe-stream-2 only. It chooses how numbers,
+    // amounts and times are written: ASRTextFormatWritten ("$25 at 3:30 PM",
+    // the default) or ASRTextFormatSpoken ("twenty-five dollars at three
+    // thirty PM"). Set it when the session starts: the API defines it for
+    // the whole session. transcribe-stream-1 refuses the field with an
+    // invalid_config error, so leave it empty there.
+    TextFormat ASRTextFormat `msgpack:"text_format,omitempty"`
+    // PrimarySpeaker is for transcribe-stream-2 only. Bool(true) transcribes
+    // the person speaking to your agent and leaves out other voices in the
+    // background. Default: false. It can be changed with Configure.
+    // transcribe-stream-1 refuses the field, also when it is Bool(false), so
+    // leave it nil there: at the start that is an invalid_config error, and
+    // a Configure that carries it changes nothing (ASRConfiguredEvent.OK is
+    // false, with the reason in Message).
+    PrimarySpeaker *bool `msgpack:"primary_speaker,omitempty"`
+}
+```
+
+<a id="ASRSegment"></a>
+## type ASRSegment
+
+ASRSegment represents a timestamped segment of transcribed text.
+
+```go
+type ASRSegment struct {
+    // Text is the transcribed text for this segment.
+    Text string `json:"text"`
+    // Start is the segment start time in seconds.
+    Start float64 `json:"start"`
+    // End is the segment end time in seconds.
+    End float64 `json:"end"`
+}
+```
+
+<a id="ASRService"></a>
+## type ASRService
+
+ASRService provides speech\-to\-text operations.
+
+```go
+type ASRService struct {
+    // contains filtered or unexported fields
+}
+```
+
+
+<a id="ASRService.StreamWebSocket"></a>
+### func \(\*ASRService\) StreamWebSocket
+
+```go
+func (s *ASRService) StreamWebSocket(ctx context.Context, audio <-chan []byte, params *ASRRealtimeParams, opts *WebSocketOptions) (*ASRRealtimeStream, error)
+```
+
+StreamWebSocket opens a realtime speech\-to\-text session and streams audio to it.
+
+Send 16\-bit little\-endian mono PCM on audio, 20\-40 ms per chunk for live audio, at params.SampleRate. Close the channel when there is no more audio: the server commits the open turn, sends ASRSessionDoneEvent, and the stream ends. StreamWebSocket returns once the server has started the session, so a refused connection \(\*AuthenticationError, \*RateLimitError, ...\) or an invalid configuration \(\*ASRRealtimeError\) is returned here. No audio is read before it returns, so the producer can be started after it.
+
+A chunk sent on audio belongs to the SDK from then on: it is encoded after the send has returned. Send a new slice each time; do not read into one buffer and send it again.
+
+The session can end before the audio does: on a server error, a lost connection, ctx or Close. The SDK then stops reading audio, so a producer must also select on Done, or it blocks on its next send.
+
+Read the returned stream with Next, Event and Err:
+
+```
+audio := make(chan []byte)
+stream, err := client.ASR.StreamWebSocket(ctx, audio, &fishaudio.ASRRealtimeParams{
+    Results: &fishaudio.ASRResults{Drafts: fishaudio.Bool(true), Diarize: fishaudio.Bool(false)},
+}, nil)
+if err != nil {
+    return err
+}
+defer stream.Close()
+go func() {
+    defer close(audio)
+    for chunk := range microphone { // a new slice for each chunk
+        select {
+        case audio <- chunk:
+        case <-stream.Done(): // the session ended early
+            return
+        }
+    }
+}()
+for stream.Next() {
+    switch e := stream.Event().(type) {
+    case *fishaudio.ASRDraftEvent:
+        fmt.Println("...", e.Text)
+    case *fishaudio.ASRCommittedEvent:
+        fmt.Println(e.Text)
+    }
+}
+return stream.Err()
+```
+
+Transcripts start with a speaker tag such as "\<|speaker:0|\>" unless params.Results.Diarize is Bool\(false\).
+
+The connection goes through the proxy that HTTPS\_PROXY, HTTP\_PROXY and NO\_PROXY name, as with net/http, and must be open within 45 seconds, or before ctx's deadline if that is sooner.
+
+Canceling ctx, or reaching its deadline, ends the session at once, at any point from the dial on. The error, returned here or by Err, then matches context.Canceled or context.DeadlineExceeded with errors.Is, and context.Cause\(ctx\) too: to end a session because the audio source failed, cancel ctx with that error \(context.WithCancelCause\). This holds whichever way the end of ctx surfaced, including a connection timeout at ctx's deadline during the dial; that error stays reachable with errors.As. A session that had already ended keeps its own result.
+
+With the default options the SDK sends a WebSocket ping every 20 seconds, which the server counts as activity: a session stays open, and billed, while the audio channel is idle. Close the channel or cancel ctx when your audio source stops, or set opts.PingInterval to 0 to let the server close a session after 30 idle seconds. opts.PingTimeout is not used: a ping that cannot be written ends the session, a missing pong does not.
+
+<a id="ASRService.Transcribe"></a>
+### func \(\*ASRService\) Transcribe
+
+```go
+func (s *ASRService) Transcribe(ctx context.Context, audio []byte, params *TranscribeParams) (*ASRResponse, error)
+```
+
+Transcribe converts audio to text.
+
+Example:
+
+```
+audio, _ := os.ReadFile("audio.mp3")
+result, err := client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{
+    Model:    fishaudio.ASRModelTranscribe2Pro,
+    Language: "en",
+})
+fmt.Println(result.Text)
+```
+
+A plain transcript on transcribe\-2\-pro, without speaker markers or sound tags:
+
+```
+result, err := client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{
+    Model: fishaudio.ASRModelTranscribe2Pro,
+    Pro: &fishaudio.ASRProOptions{
+        Diarize:        fishaudio.Bool(false),
+        TagAudioEvents: fishaudio.Bool(false),
+    },
+})
+```
+
+<a id="ASRSessionDoneEvent"></a>
+## type ASRSessionDoneEvent
+
+ASRSessionDoneEvent is the last event of a session that ended normally.
+
+```go
+type ASRSessionDoneEvent struct {
+    Seq   int             `msgpack:"seq"`
+    Stats ASRSessionStats `msgpack:"stats"`
+}
+```
+
+<a id="ASRSessionDoneEvent.EventType"></a>
+### func \(\*ASRSessionDoneEvent\) EventType
+
+```go
+func (*ASRSessionDoneEvent) EventType() string
+```
+
+<a id="ASRSessionStartedEvent"></a>
+## type ASRSessionStartedEvent
+
+ASRSessionStartedEvent says the session is ready. It is always the first event of a stream.
+
+```go
+type ASRSessionStartedEvent struct {
+    // Seq is the message sequence number, increasing by one per server message.
+    Seq int `msgpack:"seq"`
+    // SessionID is the session's ID.
+    SessionID string `msgpack:"session_id"`
+    // RequestID identifies the session to Fish Audio support.
+    RequestID string `msgpack:"request_id"`
+    // Config is the configuration in effect, with defaults filled in.
+    Config map[string]interface{} `msgpack:"config"`
+    // Limits are the limits of the session.
+    Limits ASRLimits `msgpack:"limits"`
+}
+```
+
+<a id="ASRSessionStartedEvent.EventType"></a>
+### func \(\*ASRSessionStartedEvent\) EventType
+
+```go
+func (*ASRSessionStartedEvent) EventType() string
+```
+
+<a id="ASRSessionStats"></a>
+## type ASRSessionStats
+
+ASRSessionStats summarizes a finished session.
+
+```go
+type ASRSessionStats struct {
+    // AudioMS is the audio received in the session, in milliseconds.
+    AudioMS int `msgpack:"audio_ms"`
+    // Turns counts every committed turn, user turn or not.
+    Turns     int    `msgpack:"turns"`
+    RequestID string `msgpack:"request_id"`
+}
+```
+
+<a id="ASRSpeakerTurn"></a>
+## type ASRSpeakerTurn
+
+ASRSpeakerTurn is one turn of one speaker in a Pro model transcript.
+
+```go
+type ASRSpeakerTurn struct {
+    // Speaker is the label "speaker:N", where N matches the "<|speaker:N|>"
+    // marker in the transcript. Labels hold within one response only.
+    Speaker string `json:"speaker"`
+    // Text is the turn's speech without speaker markers. It keeps sound
+    // tags such as "[laughter]" unless ASRProOptions.TagAudioEvents is Bool(false).
+    Text string `json:"text"`
+    // Start is the turn start time in seconds.
+    Start float64 `json:"start"`
+    // End is the turn end time in seconds.
+    End float64 `json:"end"`
+}
+```
+
+<a id="ASRSpeechStartEvent"></a>
+## type ASRSpeechStartEvent
+
+ASRSpeechStartEvent says a turn opened on voice activity. In auto mode, noise and other voices open turns too: wait for ASRUserTurnTakenEvent before treating it as the user's turn.
+
+```go
+type ASRSpeechStartEvent struct {
+    Seq int `msgpack:"seq"`
+    // TurnIndex is the turn that opened, counting from 0.
+    TurnIndex int `msgpack:"turn_index"`
+    // AudioMS is where the turn starts, slightly before the speech.
+    AudioMS int `msgpack:"audio_ms"`
+}
+```
+
+<a id="ASRSpeechStartEvent.EventType"></a>
+### func \(\*ASRSpeechStartEvent\) EventType
+
+```go
+func (*ASRSpeechStartEvent) EventType() string
+```
+
+<a id="ASRTextFormat"></a>
+## type ASRTextFormat
+
+ASRTextFormat chooses how transcribe\-2\-pro \(file transcription\) and transcribe\-stream\-2 \(realtime\) write numbers, dates, times and amounts.
+
+```go
+type ASRTextFormat string
+```
+
+<a id="ASRTextFormatWritten"></a>
+
+```go
+const (
+    // ASRTextFormatWritten writes them in digits and symbols, such as "3:30"
+    // and "20%". The API's default.
+    ASRTextFormatWritten ASRTextFormat = "written"
+    // ASRTextFormatSpoken writes them in words, the way they were said, such
+    // as "twenty-five dollars".
+    ASRTextFormatSpoken ASRTextFormat = "spoken"
+)
+```
+
+<a id="ASRTurnDetection"></a>
+## type ASRTurnDetection
+
+ASRTurnDetection configures turn detection. Zero\-valued fields are left out, so the server default \(in ASRRealtimeParams\) or the current value \(in ASRConfigureParams\) applies.
+
+```go
+type ASRTurnDetection struct {
+    // Mode is the turn detection mode. Default: ASRTurnDetectionAuto.
+    Mode ASRTurnDetectionMode `msgpack:"mode,omitempty"`
+    // Eager sends ASREagerEndOfTurnEvent in auto mode as soon as a turn has
+    // probably ended. Default: false.
+    Eager *bool `msgpack:"eager,omitempty"`
+    // SilenceTimeoutMS is the silence that ends a turn (vad), or a safety net
+    // (auto, manual). Defaults: auto 5000, vad 700, manual 60000.
+    SilenceTimeoutMS int `msgpack:"silence_timeout_ms,omitempty"`
+}
+```
+
+<a id="ASRTurnDetectionMode"></a>
+## type ASRTurnDetectionMode
+
+ASRTurnDetectionMode selects how the server decides that a turn has ended.
+
+```go
+type ASRTurnDetectionMode string
+```
+
+<a id="ASRTurnDetectionAuto"></a>
+
+```go
+const (
+    // ASRTurnDetectionAuto lets the server's turn detection decide when the
+    // user has finished, and tell user turns from noise and other voices.
+    // This is the default.
+    ASRTurnDetectionAuto ASRTurnDetectionMode = "auto"
+    // ASRTurnDetectionVAD ends a turn after SilenceTimeoutMS of silence.
+    ASRTurnDetectionVAD ASRTurnDetectionMode = "vad"
+    // ASRTurnDetectionManual ends a turn when you call Finalize (push-to-talk).
+    ASRTurnDetectionManual ASRTurnDetectionMode = "manual"
+)
+```
+
+<a id="ASRTurnResumedEvent"></a>
+## type ASRTurnResumedEvent
+
+ASRTurnResumedEvent says the speaker went on after an ASREagerEndOfTurnEvent: discard that text.
+
+```go
+type ASRTurnResumedEvent struct {
+    Seq       int `msgpack:"seq"`
+    TurnIndex int `msgpack:"turn_index"`
+}
+```
+
+<a id="ASRTurnResumedEvent.EventType"></a>
+### func \(\*ASRTurnResumedEvent\) EventType
+
+```go
+func (*ASRTurnResumedEvent) EventType() string
+```
+
+<a id="ASRUserBackchannelEvent"></a>
+## type ASRUserBackchannelEvent
+
+ASRUserBackchannelEvent says the user acknowledged \("mm\-hm"\) without taking the turn, while your agent is speaking \(auto mode only\). Keep talking.
+
+```go
+type ASRUserBackchannelEvent struct {
+    Seq int `msgpack:"seq"`
+    // TurnIndex is the open turn, or the index the next turn will get.
+    TurnIndex int `msgpack:"turn_index"`
+    // AudioMS is where the acknowledgement is in the audio.
+    AudioMS int `msgpack:"audio_ms"`
+}
+```
+
+<a id="ASRUserBackchannelEvent.EventType"></a>
+### func \(\*ASRUserBackchannelEvent\) EventType
+
+```go
+func (*ASRUserBackchannelEvent) EventType() string
+```
+
+<a id="ASRUserTurnTakenEvent"></a>
+## type ASRUserTurnTakenEvent
+
+ASRUserTurnTakenEvent says the server judged that the user is taking their turn \(auto mode only\). For a voice agent that is speaking, this is the signal to stop.
+
+```go
+type ASRUserTurnTakenEvent struct {
+    Seq       int `msgpack:"seq"`
+    TurnIndex int `msgpack:"turn_index"`
+    // AudioMS is where the server judged that the user took the turn.
+    AudioMS int `msgpack:"audio_ms"`
+}
+```
+
+<a id="ASRUserTurnTakenEvent.EventType"></a>
+### func \(\*ASRUserTurnTakenEvent\) EventType
+
+```go
+func (*ASRUserTurnTakenEvent) EventType() string
+```
+
+<a id="ASRVADEvent"></a>
+## type ASRVADEvent
+
+ASRVADEvent reports voice activity, sent when Results.VADEvents is on.
+
+```go
+type ASRVADEvent struct {
+    Seq     int `msgpack:"seq"`
+    AudioMS int `msgpack:"audio_ms"`
+    // Score is the voice activity, from 0 to 1.
+    Score float64 `msgpack:"score"`
+}
+```
+
+<a id="ASRVADEvent.EventType"></a>
+### func \(\*ASRVADEvent\) EventType
+
+```go
+func (*ASRVADEvent) EventType() string
+```
+
+<a id="ASRWord"></a>
+## type ASRWord
+
+ASRWord is one word of a committed transcript, with its timing.
+
+```go
+type ASRWord struct {
+    Text    string `msgpack:"text"`
+    StartMS int    `msgpack:"start_ms"`
+    EndMS   int    `msgpack:"end_ms"`
+}
+```
+
+<a id="AccountService"></a>
+## type AccountService
+
+AccountService provides account and billing operations.
+
+```go
+type AccountService struct {
+    // contains filtered or unexported fields
+}
+```
+
+
+<a id="AccountService.GetCredits"></a>
+### func \(\*AccountService\) GetCredits
+
+```go
+func (s *AccountService) GetCredits(ctx context.Context, params *GetCreditsParams) (*Credits, error)
+```
+
+GetCredits returns the API credit balance.
+
+Example:
+
+```
+credits, err := client.Account.GetCredits(ctx, nil)
+fmt.Printf("Available credits: %s\n", credits.Credit)
+```
+
+<a id="AccountService.GetPackage"></a>
+### func \(\*AccountService\) GetPackage
+
+```go
+func (s *AccountService) GetPackage(ctx context.Context) (*Package, error)
+```
+
+GetPackage returns the user's package information.
+
+Example:
+
+```
+pkg, err := client.Account.GetPackage(ctx)
+fmt.Printf("Balance: %d/%d\n", pkg.Balance, pkg.Total)
+```
+
+<a id="AudioFormat"></a>
+## type AudioFormat
+
+AudioFormat specifies the output audio format.
+
+```go
+type AudioFormat string
+```
+
+<a id="AudioFormatMP3"></a>
+
+```go
+const (
+    AudioFormatMP3  AudioFormat = "mp3"
+    AudioFormatWAV  AudioFormat = "wav"
+    AudioFormatPCM  AudioFormat = "pcm"
+    AudioFormatOpus AudioFormat = "opus"
+)
+```
+
+<a id="AudioStream"></a>
+## type AudioStream
+
+AudioStream wraps an HTTP response for streaming audio data.
+
+It provides two ways to consume audio:
+
+- Iterate chunk\-by\-chunk using Next\(\) and Bytes\(\)
+- Collect all chunks at once using Collect\(\)
+
+A stream is read by one goroutine at a time.
+
+Example:
+
+```
+// Stream chunks
+stream, _ := client.TTS.Stream(ctx, params)
+defer stream.Close()
+for stream.Next() {
+    chunk := stream.Bytes()
+    // process chunk
+}
+if err := stream.Err(); err != nil {
+    // handle error
+}
+
+// Or collect all at once
+stream, _ := client.TTS.Stream(ctx, params)
+audio, err := stream.Collect()
+```
+
+```go
+type AudioStream struct {
+    // Header holds the headers of the HTTP response that opened the stream,
+    // for example x-fish-trace-id. It stays readable after the stream is
+    // closed or has failed.
+    Header http.Header `json:"-"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="AudioStream.Bytes"></a>
+### func \(\*AudioStream\) Bytes
+
+```go
+func (s *AudioStream) Bytes() []byte
+```
+
+Bytes returns the current chunk of audio data. Only valid after a successful call to Next\(\).
+
+<a id="AudioStream.Close"></a>
+### func \(\*AudioStream\) Close
+
+```go
+func (s *AudioStream) Close() error
+```
+
+Close closes the underlying response body. Close a stream you stop reading: an abandoned stream stays open until it is closed or its context ends.
+
+<a id="AudioStream.Collect"></a>
+### func \(\*AudioStream\) Collect
+
+```go
+func (s *AudioStream) Collect() ([]byte, error)
+```
+
+Collect reads all remaining audio data and returns it as a single byte slice. This consumes the stream and closes it automatically.
+
+<a id="AudioStream.Err"></a>
+### func \(\*AudioStream\) Err
+
+```go
+func (s *AudioStream) Err() error
+```
+
+Err returns any error that occurred during iteration.
+
+<a id="AudioStream.Next"></a>
+### func \(\*AudioStream\) Next
+
+```go
+func (s *AudioStream) Next() bool
+```
+
+Next advances to the next chunk of audio data. A read can provide a final chunk and a terminal error together. Check Err after iteration.
+
+<a id="AudioStream.Read"></a>
+### func \(\*AudioStream\) Read
+
+```go
+func (s *AudioStream) Read(p []byte) (n int, err error)
+```
+
+Read implements io.Reader interface.
+
+<a id="Author"></a>
+## type Author
+
+Author represents voice model author information.
+
+```go
+type Author struct {
+    ID       string `json:"_id"`
+    Nickname string `json:"nickname"`
+    Avatar   string `json:"avatar"`
+}
+```
+
+<a id="Client"></a>
+## type Client
+
+Client is the Fish Audio API client.
+
+```go
+type Client struct {
+
+    // Services
+    TTS     *TTSService
+    ASR     *ASRService
+    Voices  *VoicesService
+    Account *AccountService
+    // Agents is the Agent API: agents, sessions, calls, tools and the rest.
+    Agents *AgentsService
+    // contains filtered or unexported fields
+}
+```
+
+<a id="NewClient"></a>
+### func NewClient
+
+```go
+func NewClient(opts ...ClientOption) *Client
+```
+
+NewClient creates a new Fish Audio API client.
+
+If no API key is provided via WithAPIKey, it will fall back to the FISH\_API\_KEY environment variable.
+
+<a id="Client.Close"></a>
+### func \(\*Client\) Close
+
+```go
+func (c *Client) Close() error
+```
+
+Close closes the HTTP client's idle connections.
+
+<a id="Client.Format"></a>
+### func \(Client\) Format
+
+```go
+func (c Client) Format(f fmt.State, _ rune)
+```
+
+Format prints a Client with every verb as its base URL and timeout, never its API key: fmt would otherwise print the key in the unexported apiKey field for %v, %\+v, %\#v and %s.
+
+<a id="Client.Request"></a>
+### func \(\*Client\) Request
+
+```go
+func (c *Client) Request(ctx context.Context, method, path string, params *RequestParams, opts ...RequestOptions) (*Response, error)
+```
+
+Request sends a request to an operation of the API that this version of the SDK has no method for, with the client's key, headers, timeouts and errors: an error status is an error, as for any other call. The body of a success is returned as it came, so it may be JSON, audio or anything else.
+
+A GET is sent again as the reads of client.Agents are; the SDK sends any other method once \(net/http itself may send a HEAD, OPTIONS or TRACE again on a reused connection that closed\).
+
+path is sent as written: escape an id you put in it with url.PathEscape.
+
+```
+resp, err := client.Request(ctx, "GET", "/v1/agent/llm-models", nil)
+…
+var models struct {
+	LLMModels []map[string]any `json:"llm_models"`
+}
+err = resp.JSON(&models)
+```
+
+<a id="ClientOption"></a>
+## type ClientOption
+
+ClientOption is a function that configures the Client.
+
+```go
+type ClientOption func(*Client)
+```
+
+<a id="WithAPIKey"></a>
+### func WithAPIKey
+
+```go
+func WithAPIKey(apiKey string) ClientOption
+```
+
+WithAPIKey sets the API key for authentication.
+
+<a id="WithBaseURL"></a>
+### func WithBaseURL
+
+```go
+func WithBaseURL(url string) ClientOption
+```
+
+WithBaseURL sets a custom base URL for the API.
+
+<a id="WithHTTPClient"></a>
+### func WithHTTPClient
+
+```go
+func WithHTTPClient(httpClient *http.Client) ClientOption
+```
+
+WithHTTPClient sets the HTTP client the SDK uses for HTTP requests; the SDK never modifies it, and nil means the SDK's default client. If the client has no Timeout and WithTimeout is not given, the SDK uses a copy of it with DefaultTimeout \(applied per wait to text to speech, see DefaultTimeout\); a client with its own Timeout is used as given, and that Timeout also covers audio bodies. Whenever the SDK uses a copy \(also with WithTimeout\), it takes it in NewClient, so later changes to the client's fields do not reach the SDK, while the Transport and Jar values the copy holds stay shared.
+
+In the default case the SDK stops a text\-to\-speech request by canceling its context, so a custom Transport must honor the request's context; one that watches only the deprecated Request.Cancel is not stopped by the SDK.
+
+<a id="WithMaxRetries"></a>
+### func WithMaxRetries
+
+```go
+func WithMaxRetries(n int) ClientOption
+```
+
+WithMaxRetries sets how many times a call of client.Agents that may be sent again is sent again, at most: a read, on a lost connection, 408, 429 or 5xx, and a dial \(Agents.Calls.Create\) also while its first attempt is in progress. The default is 2; 0 turns it off. Other writes are always sent once. Text to speech, speech to text, voices and account calls are not affected.
+
+<a id="WithTimeout"></a>
+### func WithTimeout
+
+```go
+func WithTimeout(timeout time.Duration) ClientOption
+```
+
+WithTimeout sets the time limit for each HTTP request, including reading the response body, and wins over the Timeout of a client from WithHTTPClient in either order. WithTimeout\(0\) means no limit. Because the limit covers the body, an audio stream from TTS.Stream or TTS.Convert that lasts longer is cut. Without WithTimeout \(and without a client that has its own Timeout\), text to speech has no total limit: each read of the audio must return within DefaultTimeout \(see DefaultTimeout\).
+
+<a id="ConvertParams"></a>
+## type ConvertParams
+
+ConvertParams contains parameters for TTS conversion.
+
+```go
+type ConvertParams struct {
+    // Text is the text to synthesize into speech (required).
+    Text string `json:"text"`
+    // Model is the TTS model to use. Options: "s3-pro", "s3-pro-free", "s2.1-pro", "drama-3", "s2-pro", "s1" (retires 2026-12-31, then served by "s3-pro"); "s2.1-pro-free" is replaced by "s3-pro-free". Default: "s3-pro".
+    Model Model `json:"model,omitempty"`
+    // ReferenceID is the voice model ID to use.
+    ReferenceID string `json:"reference_id,omitempty"`
+    // References is a list of reference audio for voice cloning.
+    References []ReferenceAudio `json:"references,omitempty"`
+    // Format is the audio output format.
+    Format AudioFormat `json:"format,omitempty"`
+    // Latency is the generation mode.
+    Latency LatencyMode `json:"latency,omitempty"`
+    // Language is the BCP-47 tag of the text's language, such as "en", "es-MX"
+    // or "zh-CN". It changes how text normalization spells out numbers,
+    // dates, units and symbols; it does not change the voice. It is sent as
+    // given and the API checks it. When set, it overrides Config.Language;
+    // when empty, Config.Language is used. When both are empty, the field is
+    // not sent and the API detects the language of each chunk; "auto" asks
+    // for detection even when Config.Language is set.
+    Language string `json:"language,omitempty"`
+    // Speed is a shorthand for setting prosody speed (0.5-2.0).
+    Speed float64 `json:"-"`
+    // Config provides additional TTS configuration.
+    Config *TTSConfig `json:"-"`
+}
+```
+
+<a id="CreateVoiceParams"></a>
+## type CreateVoiceParams
+
+CreateVoiceParams contains parameters for creating a voice.
+
+```go
+type CreateVoiceParams struct {
+    // Title is the voice model name (required).
+    Title string
+    // Voices is a list of audio file bytes for training (required).
+    Voices [][]byte
+    // Description is the voice description.
+    Description string
+    // Texts are the transcripts of the samples in Voices, one per sample, in
+    // the same order. A transcript may contain commas.
+    Texts []string
+    // Tags are tags for categorization, each stored as its own tag.
+    Tags []string
+    // CoverImage is the cover image bytes.
+    CoverImage []byte
+    // Visibility is the visibility setting. Default: "private".
+    Visibility Visibility
+    // TrainMode is the training mode. Default: "fast".
+    TrainMode TrainMode
+    // EnhanceAudioQuality indicates whether to enhance audio quality. Default: true.
+    EnhanceAudioQuality *bool
+}
+```
+
+<a id="Credits"></a>
+## type Credits
+
+Credits represents the user's API credit balance.
+
+```go
+type Credits struct {
+    ID             string `json:"_id"`
+    UserID         string `json:"user_id"`
+    Credit         string `json:"credit"`
+    CreatedAt      string `json:"created_at"`
+    UpdatedAt      string `json:"updated_at"`
+    HasPhoneSHA256 *bool  `json:"has_phone_sha256,omitempty"`
+    HasFreeCredit  *bool  `json:"has_free_credit,omitempty"`
+}
+```
+
+<a id="File"></a>
+## type File
+
+File is a file sent to the Agent API, such as a knowledge source or a background sound:
+
+```
+f, err := os.Open("faq.md")
+…
+source, err := client.Agents.Knowledge.Sources.Create(ctx, &fishaudio.KnowledgeSourcesCreateParams{
+	Source: fishaudio.File{Name: "faq.md", Content: f},
+})
+```
+
+The SDK reads Content to the end before it sends the request, and does not close it.
+
+```go
+type File struct {
+    // Name is the file name the API sees, such as "faq.md".
+    Name string
+    // Content is the file's bytes.
+    Content io.Reader
+    // ContentType is the file's media type. When it is empty, a name ending
+    // in .md or .markdown is sent as text/markdown, .txt or .text as
+    // text/plain (the API refuses a text file sent as binary), .mp3, .wav,
+    // .ogg and .m4a as audio, any other the type the system knows for its
+    // extension, and the rest as application/octet-stream.
+    ContentType string
+}
+```
+
+<a id="GetCreditsParams"></a>
+## type GetCreditsParams
+
+GetCreditsParams contains parameters for getting credits.
+
+```go
+type GetCreditsParams struct {
+    // CheckFreeCredit indicates whether to check free credit availability.
+    CheckFreeCredit bool
+}
+```
+
+<a id="LatencyMode"></a>
+## type LatencyMode
+
+LatencyMode specifies the generation latency mode.
+
+```go
+type LatencyMode string
+```
+
+<a id="LatencyNormal"></a>
+
+```go
+const (
+    LatencyNormal   LatencyMode = "normal"
+    LatencyBalanced LatencyMode = "balanced"
+    // LatencyLow gives earlier first audio on s3-pro. It is not available on
+    // s3-pro-free, which accepts it without a speed-up; s2.1-pro showed no
+    // speed-up either.
+    LatencyLow LatencyMode = "low"
+)
+```
+
+<a id="ListVoicesParams"></a>
+## type ListVoicesParams
+
+ListVoicesParams contains parameters for listing voices.
+
+```go
+type ListVoicesParams struct {
+    // PageSize is the number of results per page. Default: 10.
+    PageSize int
+    // PageNumber is the page number (1-indexed). Default: 1.
+    PageNumber int
+    // Title is the search term, matched against title, description and tags
+    // (with SelfOnly, the title only).
+    Title string
+    // Tags filters by tags.
+    Tags []string
+    // SelfOnly returns only the user's own voices.
+    SelfOnly bool
+    // AuthorID filters by author ID.
+    AuthorID string
+    // Language filters by language(s).
+    Language []string
+    // TitleLanguage filters by title language(s).
+    TitleLanguage []string
+    // SortBy is the sort order: "score" (best match first in a title search of
+    // the public library, which then gives at most 200 matches), "task_count"
+    // (most used first) or "created_at" (newest first). Default: "score" when
+    // Title is set without SelfOnly or AuthorID, else "task_count".
+    SortBy string
+}
+```
+
+<a id="Model"></a>
+## type Model
+
+Model specifies the TTS model to use.
+
+```go
+type Model string
+```
+
+<a id="ModelSpeech15"></a>
+
+```go
+const (
+    // Deprecated: Use ModelS3Pro instead.
+    ModelSpeech15 Model = "speech-1.5"
+    // Deprecated: Use ModelS3Pro instead.
+    ModelSpeech16 Model = "speech-1.6"
+    // ModelS1 is the S1 model.
+    //
+    // Deprecated: s1 retires on 2026-12-31; after that date, requests that
+    // specify it are served by s3-pro. Use ModelS3Pro instead.
+    ModelS1 Model = "s1"
+    // ModelS2Pro is the previous-generation S2 Pro model.
+    ModelS2Pro Model = "s2-pro"
+    // ModelS21Pro is the S2.1 Pro model, the SDK default in v1.2.x.
+    ModelS21Pro Model = "s2.1-pro"
+    // ModelS21ProFree is the free S2.1 Pro model. ModelS3ProFree, the free
+    // tier of S3 Pro, replaces it. Use ModelS3ProFree instead.
+    ModelS21ProFree Model = "s2.1-pro-free"
+    // ModelDrama3 is the Drama 3 model.
+    ModelDrama3 Model = "drama-3"
+    // ModelS3Pro is the S3 Pro model and the SDK default.
+    ModelS3Pro Model = "s3-pro"
+    // ModelS3ProFree is the free tier of S3 Pro: the same model at $0 under
+    // fair-use limits, for testing and prototyping.
+    ModelS3ProFree Model = "s3-pro-free"
+)
+```
+
+<a id="ModelState"></a>
+## type ModelState
+
+ModelState specifies the state of a voice model.
+
+```go
+type ModelState string
+```
+
+<a id="ModelStateCreated"></a>
+
+```go
+const (
+    ModelStateCreated  ModelState = "created"
+    ModelStateTraining ModelState = "training"
+    ModelStateTrained  ModelState = "trained"
+    ModelStateFailed   ModelState = "failed"
+)
+```
+
+<a id="Package"></a>
+## type Package
+
+Package represents the user's prepaid package information.
+
+```go
+type Package struct {
+    ID         string  `json:"_id"`
+    UserID     string  `json:"user_id"`
+    Type       string  `json:"type"`
+    Total      int     `json:"total"`
+    Balance    int     `json:"balance"`
+    CreatedAt  string  `json:"created_at"`
+    UpdatedAt  string  `json:"updated_at"`
+    FinishedAt *string `json:"finished_at,omitempty"`
+}
+```
+
+<a id="PaginatedResponse"></a>
+## type PaginatedResponse
+
+PaginatedResponse wraps paginated API responses.
+
+```go
+type PaginatedResponse[T any] struct {
+    Total int `json:"total"`
+    Items []T `json:"items"`
+}
+```
+
+<a id="Prosody"></a>
+## type Prosody
+
+Prosody contains speech prosody settings \(speed and volume\).
+
+```go
+type Prosody struct {
+    // Speed is the speech speed multiplier. Range: 0.5-2.0. Default: 1.0.
+    Speed float64 `json:"speed,omitempty" msgpack:"speed,omitempty"`
+    // Volume is the volume adjustment in decibels. Range: -20.0 to 20.0. Default: 0.0.
+    Volume float64 `json:"volume,omitempty" msgpack:"volume,omitempty"`
+}
+```
+
+<a id="ReferenceAudio"></a>
+## type ReferenceAudio
+
+ReferenceAudio contains reference audio for voice cloning.
+
+```go
+type ReferenceAudio struct {
+    // Audio is the audio file bytes for the reference sample.
+    Audio []byte `json:"audio" msgpack:"audio"`
+    // Text is the transcription of what is spoken in the reference audio.
+    Text string `json:"text" msgpack:"text"`
+}
+```
+
+<a id="RequestOptions"></a>
+## type RequestOptions
+
+RequestOptions holds per\-call overrides of client defaults. The methods of client.Agents take any number of them as their last arguments; a later one wins for each field it sets, and the maps are merged. The methods of TTS, ASR, Voices and Account do not take them.
+
+```go
+type RequestOptions struct {
+    // Timeout is the longest time one attempt of the call may take, until
+    // the last byte of the response. Zero means the client's, or longer
+    // for an operation that is known to be slow.
+    Timeout time.Duration
+
+    // AdditionalHeaders are extra headers to include in the request. A
+    // User-Agent is appended to the SDK's own.
+    AdditionalHeaders map[string]string
+
+    // AdditionalQueryParams are extra query parameters to include, such as
+    // one this version of the SDK does not have yet.
+    AdditionalQueryParams map[string]string
+
+    // AdditionalBodyParams are extra top-level fields of a JSON body, such
+    // as one this version of the SDK does not have yet. A field of the same
+    // name in the parameters is replaced; an absent Opt or a nil *Opt is
+    // left out. Inside a map or struct value, encoding/json writes an
+    // absent Opt as null (see Opt).
+    AdditionalBodyParams map[string]any
+
+    // MaxRetries is how many times this call is sent again, at most, if it
+    // may be sent again at all; see WithMaxRetries.
+    MaxRetries Opt[int]
+
+    // IdempotencyKey identifies a dial (Agents.Calls.Create), so that
+    // sending it again has no second effect. By default the SDK makes one
+    // per call and uses it on every attempt; pass a key you have stored if
+    // your own code may run the call again. A blank key is refused, and so
+    // is a key on any other operation of client.Agents. Client.Request
+    // sends it as the Idempotency-Key header.
+    IdempotencyKey Opt[string]
+}
+```
+
+<a id="RequestParams"></a>
+## type RequestParams
+
+RequestParams is what Client.Request sends besides the method and path.
+
+```go
+type RequestParams struct {
+    // Query holds the query parameters. A list is sent as one parameter per
+    // item; a nil value, an absent Opt and a null Opt are left out.
+    Query map[string]any
+    // Body is sent as JSON. Not together with Form. In a map, an absent Opt
+    // or a nil *Opt among the top-level entries is left out; deeper down,
+    // encoding/json writes an absent Opt as null (see Opt).
+    Body any
+    // Form is sent as multipart/form-data; a File value is a file.
+    Form map[string]any
+}
+```
+
+<a id="Response"></a>
+## type Response
+
+Response is the answer to Client.Request: its status, headers and whole body.
+
+```go
+type Response struct {
+    StatusCode int
+    Header     http.Header
+    Body       []byte
+}
+```
+
+<a id="Response.JSON"></a>
+### func \(\*Response\) JSON
+
+```go
+func (r *Response) JSON(v any) error
+```
+
+JSON decodes the body into v.
+
+<a id="Sample"></a>
+## type Sample
+
+Sample represents a sample audio for a voice model.
+
+```go
+type Sample struct {
+    Title  string `json:"title"`
+    Text   string `json:"text"`
+    TaskID string `json:"task_id"`
+    Audio  string `json:"audio"`
+}
+```
+
+<a id="StreamParams"></a>
+## type StreamParams
+
+StreamParams contains parameters for TTS streaming.
+
+```go
+type StreamParams struct {
+    // Text is the text to synthesize into speech (required).
+    Text string `json:"text"`
+    // Model is the TTS model to use. Options: "s3-pro", "s3-pro-free", "s2.1-pro", "drama-3", "s2-pro", "s1" (retires 2026-12-31, then served by "s3-pro"); "s2.1-pro-free" is replaced by "s3-pro-free". Default: "s3-pro".
+    Model Model `json:"-"`
+    // ReferenceID is the voice model ID to use.
+    ReferenceID string `json:"reference_id,omitempty"`
+    // References is a list of reference audio for voice cloning.
+    References []ReferenceAudio `json:"references,omitempty"`
+    // Format is the audio output format.
+    Format AudioFormat `json:"format,omitempty"`
+    // Latency is the generation mode.
+    Latency LatencyMode `json:"latency,omitempty"`
+    // Language is the BCP-47 tag of the text's language, such as "en", "es-MX"
+    // or "zh-CN". It changes how text normalization spells out numbers,
+    // dates, units and symbols; it does not change the voice. It is sent as
+    // given and the API checks it. When set, it overrides Config.Language;
+    // when empty, Config.Language is used. When both are empty, the field is
+    // not sent and the API detects the language of each chunk; "auto" asks
+    // for detection even when Config.Language is set.
+    Language string `json:"language,omitempty"`
+    // Speed is a shorthand for setting prosody speed (0.5-2.0).
+    Speed float64 `json:"-"`
+    // Config provides additional TTS configuration.
+    Config *TTSConfig `json:"-"`
+}
+```
+
+<a id="TTSConfig"></a>
+## type TTSConfig
+
+TTSConfig is reusable configuration for text\-to\-speech requests.
+
+```go
+type TTSConfig struct {
+    // Model is the TTS model to use. Options: "s3-pro", "s3-pro-free", "s2.1-pro", "drama-3", "s2-pro", "s1" (retires 2026-12-31, then served by "s3-pro"); "s2.1-pro-free" is replaced by "s3-pro-free". Default: "s3-pro".
+    Model Model `json:"model,omitempty"`
+    // Format is the audio output format. Options: "mp3", "wav", "pcm", "opus". Default: "mp3".
+    Format AudioFormat `json:"format,omitempty"`
+    // SampleRate is the audio sample rate in Hz.
+    SampleRate int `json:"sample_rate,omitempty"`
+    // MP3Bitrate is the MP3 bitrate in kbps. Options: 64, 128, 192. Default: 128.
+    MP3Bitrate int `json:"mp3_bitrate,omitempty"`
+    // OpusBitrate is the Opus bitrate in bits per second, used when Format is "opus".
+    // Options: -1000 (automatic), 24000, 32000, 48000, 64000. When zero, the field is
+    // not sent and the API uses -1000 (automatic).
+    OpusBitrate int `json:"opus_bitrate,omitempty"`
+    // Normalize indicates whether to normalize/clean the input text. Default: true.
+    Normalize *bool `json:"normalize,omitempty"`
+    // Language is the BCP-47 tag of the text's language, such as "en", "es-MX"
+    // or "zh-CN". See ConvertParams.Language.
+    Language string `json:"language,omitempty"`
+    // ChunkLength is the text segment size for processing. Range: 100-300. When
+    // zero, the field is not sent and the API uses 300.
+    ChunkLength int `json:"chunk_length,omitempty"`
+    // Latency is the generation mode. Options: "normal", "balanced", "low"
+    // (LatencyLow, earlier first audio on s3-pro). Default: "balanced".
+    Latency LatencyMode `json:"latency,omitempty"`
+    // ReferenceID is the voice model ID from fish.audio.
+    ReferenceID string `json:"reference_id,omitempty"`
+    // References is a list of reference audio samples for instant voice cloning.
+    References []ReferenceAudio `json:"references,omitempty"`
+    // Prosody contains speech speed and volume settings.
+    Prosody *Prosody `json:"prosody,omitempty"`
+    // TopP is the nucleus sampling parameter. Range: 0.0-1.0. Default: 0.7.
+    TopP float64 `json:"top_p,omitempty"`
+    // Temperature is the randomness in generation. Range: 0.0-1.0. Default: 0.7.
+    Temperature float64 `json:"temperature,omitempty"`
+}
+```
+
+<a id="TTSService"></a>
+## type TTSService
+
+TTSService provides text\-to\-speech operations.
+
+```go
+type TTSService struct {
+    // contains filtered or unexported fields
+}
+```
+
+<a id="TTSService.Convert"></a>
+### func \(\*TTSService\) Convert
+
+```go
+func (s *TTSService) Convert(ctx context.Context, params *ConvertParams) ([]byte, error)
+```
+
+Convert generates speech from text and returns the complete audio. params must not be nil.
+
+
+<a id="TTSService.Stream"></a>
+### func \(\*TTSService\) Stream
+
+```go
+func (s *TTSService) Stream(ctx context.Context, params *StreamParams) (*AudioStream, error)
+```
+
+Stream generates speech from text and returns an audio stream. params must not be nil.
+
+<a id="TTSService.StreamWebSocket"></a>
+### func \(\*TTSService\) StreamWebSocket
+
+```go
+func (s *TTSService) StreamWebSocket(ctx context.Context, textChan <-chan string, params *StreamParams, opts *WebSocketOptions) (*WebSocketAudioStream, error)
+```
+
+StreamWebSocket streams text to speech over WebSocket for real\-time generation.
+
+If the connection cannot be opened or the start message cannot be sent, it returns a nil stream and the error.
+
+The textChan receives text chunks to synthesize. Close the channel to end streaming. textChan must not be nil. Returns a WebSocketAudioStream that can be iterated for audio chunks.
+
+The connection goes through the proxy that HTTPS\_PROXY, HTTP\_PROXY and NO\_PROXY name, as with net/http, and must be open within 45 seconds, or before ctx's deadline if that is sooner.
+
+ctx is passed to the dial, and cancelling it interrupts the start event. It does not end a stream that has started; call Close or CloseWithError to stop one. To stop the stream when ctx ends and have it report why, call CloseWithError from context.AfterFunc:
+
+```
+stop := context.AfterFunc(ctx, func() { stream.CloseWithError(context.Cause(ctx)) })
+defer stop()
+```
+
+A plain Close there would end the stream with Err\(\) == nil, so audio cut short would look complete.
+
+<a id="TrainMode"></a>
+## type TrainMode
+
+TrainMode specifies the training mode for voice models.
+
+```go
+type TrainMode string
+```
+
+<a id="TrainModeFast"></a>
+
+```go
+const (
+    TrainModeFast TrainMode = "fast"
+)
+```
+
+<a id="TranscribeParams"></a>
+## type TranscribeParams
+
+TranscribeParams contains parameters for ASR transcription.
+
+```go
+type TranscribeParams struct {
+    // Model is the ASR model, e.g. ASRModelTranscribe2Pro (recommended). It is
+    // sent as the "model" header. If empty, no header is sent and the request
+    // runs on the API's default model. The default is transcribe-1 until it is
+    // retired on 2026-12-31. After that date, requests without a model are
+    // served and billed as transcribe-2-pro, and transcripts can include
+    // speaker markers and audio-event tags. Set Model, for example to
+    // ASRModelTranscribe2Pro, to choose the model yourself. The SDK prints no
+    // warning for an empty Model.
+    Model ASRModel
+    // Language is the language code (e.g., "en", "zh"). Auto-detected if empty.
+    Language string
+    // IncludeTimestamps indicates whether to include timestamp information. Default: true.
+    IncludeTimestamps *bool
+    // Pro holds the options of the Pro models. nil sends none of them.
+    Pro *ASRProOptions
+}
+```
+
+<a id="UpdateVoiceParams"></a>
+## type UpdateVoiceParams
+
+UpdateVoiceParams contains parameters for updating a voice.
+
+```go
+type UpdateVoiceParams struct {
+    // Title is the new title.
+    Title string
+    // Description is the new description.
+    Description string
+    // CoverImage is the new cover image bytes.
+    CoverImage []byte
+    // Visibility is the new visibility setting.
+    Visibility Visibility
+    // Tags are the new tags.
+    Tags []string
+}
+```
+
+<a id="Visibility"></a>
+## type Visibility
+
+Visibility specifies the visibility of a voice model.
+
+```go
+type Visibility string
+```
+
+<a id="VisibilityPublic"></a>
+
+```go
+const (
+    VisibilityPublic  Visibility = "public"
+    VisibilityUnlist  Visibility = "unlist"
+    VisibilityPrivate Visibility = "private"
+)
+```
+
+<a id="Voice"></a>
+## type Voice
+
+Voice represents a voice model.
+
+```go
+type Voice struct {
+    ID             string     `json:"_id"`
+    Type           string     `json:"type"`
+    Title          string     `json:"title"`
+    Description    string     `json:"description"`
+    CoverImage     string     `json:"cover_image"`
+    TrainMode      TrainMode  `json:"train_mode"`
+    State          ModelState `json:"state"`
+    Tags           []string   `json:"tags"`
+    Samples        []Sample   `json:"samples"`
+    CreatedAt      time.Time  `json:"created_at"`
+    UpdatedAt      time.Time  `json:"updated_at"`
+    Languages      []string   `json:"languages"`
+    Visibility     Visibility `json:"visibility"`
+    LockVisibility bool       `json:"lock_visibility"`
+    LikeCount      int        `json:"like_count"`
+    MarkCount      int        `json:"mark_count"`
+    SharedCount    int        `json:"shared_count"`
+    TaskCount      int        `json:"task_count"`
+    Liked          bool       `json:"liked"`
+    Marked         bool       `json:"marked"`
+    Author         Author     `json:"author"`
+}
+```
+
+<a id="VoicesService"></a>
+## type VoicesService
+
+VoicesService provides voice management operations.
+
+```go
+type VoicesService struct {
+    // contains filtered or unexported fields
+}
+```
+
+<a id="VoicesService.Create"></a>
+### func \(\*VoicesService\) Create
+
+```go
+func (s *VoicesService) Create(ctx context.Context, params *CreateVoiceParams) (*Voice, error)
+```
+
+Create creates/clones a new voice.
+
+<a id="VoicesService.Delete"></a>
+### func \(\*VoicesService\) Delete
+
+```go
+func (s *VoicesService) Delete(ctx context.Context, voiceID string) error
+```
+
+Delete deletes a voice.
+
+
+<a id="VoicesService.Get"></a>
+### func \(\*VoicesService\) Get
+
+```go
+func (s *VoicesService) Get(ctx context.Context, voiceID string) (*Voice, error)
+```
+
+Get returns a voice by ID. A response without the voice's ID is an error: some IDs name another operation of the API rather than a voice.
+
+<a id="VoicesService.List"></a>
+### func \(\*VoicesService\) List
+
+```go
+func (s *VoicesService) List(ctx context.Context, params *ListVoicesParams) (*PaginatedResponse[Voice], error)
+```
+
+List returns available voices/models.
+
+<a id="VoicesService.Update"></a>
+### func \(\*VoicesService\) Update
+
+```go
+func (s *VoicesService) Update(ctx context.Context, voiceID string, params *UpdateVoiceParams) error
+```
+
+Update updates voice metadata.
+
+<a id="WebSocketAudioStream"></a>
+## type WebSocketAudioStream
+
+WebSocketAudioStream wraps WebSocket audio chunks for iteration.
+
+A stream has one result, decided once; the first of these wins:
+
+- the server's finish: nil;
+- the server's error \(a \*WebSocketError\), or the error of the connection or of a text send that failed;
+- CloseWithError\(err\): err;
+- Close: nil.
+
+Audio received before the result was decided belongs to the caller: Next and Read return it, then the result. Collect returns the audio only when the result is nil, otherwise just the error. Two calls change that. Close drops audio not read yet. CloseWithError\(err\) that decides the result drops it too, and the stream then reports err, so the caller cannot mistake part of the audio for all of it; CloseWithError on a stream that has already ended changes nothing, so its audio stays readable.
+
+Keep reading audio until the end, or call Close: the stream holds up to 100 chunks the caller has not read. When the next chunk arrives while 100 wait, the SDK holds it until the caller reads one and meanwhile reads nothing more from the server, so it does not see the server's finish or error either.
+
+A stream that fails reports its error to a caller that reads it to its end. Check for any non\-nil error from Err, Collect or Read.
+
+Use Next, Bytes, Read and Collect from one goroutine. Err and Close may be called from any goroutine. They may be mixed: Read and Next take audio from the same queue, and the rest of a chunk that Read has started comes first, from Read, or from Next as one chunk, or at the start of what Collect returns. Bytes returns the chunk Next last returned, not what Read holds.
+
+Call Close when you stop reading before the stream has ended; it releases the connection. When Next has returned false, or Read has returned an error or io.EOF, the connection is already closed.
+
+```go
+type WebSocketAudioStream struct {
+    // Header holds the headers of the handshake response that opened the
+    // connection, for example x-fish-trace-id. It stays readable after the
+    // stream has ended and was closed.
+    Header http.Header `json:"-"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="WebSocketAudioStream.Bytes"></a>
+### func \(\*WebSocketAudioStream\) Bytes
+
+```go
+func (s *WebSocketAudioStream) Bytes() []byte
+```
+
+Bytes returns the current chunk of audio data.
+
+<a id="WebSocketAudioStream.Close"></a>
+### func \(\*WebSocketAudioStream\) Close
+
+```go
+func (s *WebSocketAudioStream) Close() error
+```
+
+Close ends the stream and releases its connection. When it returns, the connection is closed and the stream's goroutines have exited. Calls made after that get no more audio: Next returns false, and Read returns the error the stream had already ended with, or io.EOF. A Next or Read that was already waiting in another goroutine returns too; it may still return one chunk, or the error the stream had ended with. If the stream had already ended, Err still returns how it ended; if Close decided the result, Err is nil. It is safe to call more than once and from any goroutine.
+
+<a id="WebSocketAudioStream.CloseWithError"></a>
+### func \(\*WebSocketAudioStream\) CloseWithError
+
+```go
+func (s *WebSocketAudioStream) CloseWithError(err error) error
+```
+
+CloseWithError ends the stream at once with err: Err, Collect and Read then report err, as given, and audio not read yet is dropped. Use it when the source of your text failed, instead of closing the text channel \(which finishes the stream normally\), or to end the stream when ctx ends:
+
+```
+stop := context.AfterFunc(ctx, func() { stream.CloseWithError(context.Cause(ctx)) })
+defer stop()
+```
+
+If the stream had already ended, a CloseWithError with a non\-nil err changes nothing: the stream keeps its result, and the audio it had received and not dropped stays readable \(after the server's finish or error, all of it; after Close or an earlier CloseWithError, none\). When another CloseWithError is ending the stream at the same moment, the one that loses returns at once, and the winner's error is already what Err and Read report. Call Close when you are done with the stream.
+
+CloseWithError\(nil\) is Close: it drops the audio not read yet, also after the server's finish. To end a stream normally, close the text channel.
+
+A CloseWithError with a non\-nil err that ends the stream does not wait for the server: the connection is closed without the TLS close\_notify alert, which could otherwise hold it for 5 seconds when the server has stopped reading. Close, and so CloseWithError\(nil\), closes the connection with Go's normal TLS shutdown. CloseWithError always returns nil, and is safe to call more than once and from any goroutine.
+
+An err that is io.EOF itself is returned by Read as io.ErrUnexpectedEOF \(see Read\); Err returns it as given.
+
+<a id="WebSocketAudioStream.Collect"></a>
+### func \(\*WebSocketAudioStream\) Collect
+
+```go
+func (s *WebSocketAudioStream) Collect() ([]byte, error)
+```
+
+Collect reads all audio chunks and returns them as a single byte slice. If the stream ended with an error it returns that error and no audio.
+
+<a id="WebSocketAudioStream.Done"></a>
+### func \(\*WebSocketAudioStream\) Done
+
+```go
+func (s *WebSocketAudioStream) Done() <-chan struct{}
+```
+
+Done is for the goroutine that sends text. It returns a channel that is closed once the stream has ended, for any reason, and the SDK no longer reads the text channel; the connection is closed by then. A producer selects on it at each send, so that it stops when the stream does:
+
+```
+select {
+case textChan <- text:
+case <-stream.Done():
+	return
+}
+```
+
+Done does not wait for the caller to read the audio received before the end. It is not a signal for the reader, though: the SDK sees the server's finish or error only after the audio before it, and when a chunk arrives while 100 unread chunks wait, it holds that chunk and reads nothing more until the caller reads one. A caller that waits for Done before it reads can then wait forever. Read concurrently, or call Close when you give up on the audio. Done does not end the stream; use Close or CloseWithError for that.
+
+Use a new text channel for each stream. Done means the SDK takes nothing more from the channel, not that the producer has stopped: select picks at random among ready cases, so a producer whose send stays ready \(a buffered channel, or another reader of the channel\) can send more than once after Done is closed, and that text goes to whoever reads the channel next.
+
+<a id="WebSocketAudioStream.Err"></a>
+### func \(\*WebSocketAudioStream\) Err
+
+```go
+func (s *WebSocketAudioStream) Err() error
+```
+
+Err returns the error that ended the stream. It is nil until the caller has reached the end of the audio \(Next returned false, or Read returned an error or io.EOF\) or has called Close, and nil after a stream that finished normally or that Close ended. It does not wait for audio.
+
+<a id="WebSocketAudioStream.Next"></a>
+### func \(\*WebSocketAudioStream\) Next
+
+```go
+func (s *WebSocketAudioStream) Next() bool
+```
+
+Next advances to the next chunk of audio data. Returns false when there are no more chunks: the stream finished, failed or was closed. Chunks received before a failure are returned before it.
+
+<a id="WebSocketAudioStream.Read"></a>
+### func \(\*WebSocketAudioStream\) Read
+
+```go
+func (s *WebSocketAudioStream) Read(p []byte) (n int, err error)
+```
+
+Read implements io.Reader interface. After the audio it returns the error that ended the stream, also after Close, or io.EOF if the stream finished normally or Close ended it. A result that is io.EOF itself \(for example from CloseWithError\(io.EOF\)\) is returned as io.ErrUnexpectedEOF, so that io.Copy and io.ReadAll do not take a stream cut short for a complete one; Err returns io.EOF. An error that only wraps io.EOF is returned as it is: io.Copy and io.ReadAll treat only io.EOF itself as the end.
+
+<a id="WebSocketOptions"></a>
+## type WebSocketOptions
+
+WebSocketOptions configures WebSocket connections.
+
+```go
+type WebSocketOptions struct {
+    // PingTimeout is not used by text to speech in this version.
+    // DefaultWebSocketOptions sets it to 20 seconds.
+    PingTimeout time.Duration
+
+    // PingInterval is not used by text to speech in this version.
+    // DefaultWebSocketOptions sets it to 20 seconds.
+    PingInterval time.Duration
+
+    // MaxMessageSize is the largest message in bytes the SDK reads from the
+    // server; it bounds each incoming message, not what the SDK sends. The
+    // size is counted on the wire: a compressed message is measured before
+    // it is decompressed.
+    // Zero means the default (10 MiB). A negative value means no limit.
+    MaxMessageSize int64
+
+    // ReadBufferSize is the size of the read buffer.
+    ReadBufferSize int
+
+    // WriteBufferSize is the size of the write buffer.
+    WriteBufferSize int
+
+    // Header holds extra headers sent on the WebSocket handshake, for
+    // example a W3C traceparent. It is copied when the connection is made.
+    // Other headers are sent as given, with every value.
+    //
+    // Three names are handled differently, in any casing:
+    //   - Authorization replaces the "Bearer <API key>" the client sends
+    //     otherwise. Only the last value of the entry is sent, even when it
+    //     is an empty string. An entry with no values is ignored. If the
+    //     name appears in more than one casing, the entry whose key sorts
+    //     last in byte order and has a value is used.
+    //   - model is ignored: the model is the one the stream parameters
+    //     choose.
+    //   - User-Agent values are appended to the SDK's own User-Agent,
+    //     separated by spaces, with keys in byte order.
+    Header http.Header
+
+    // AutoFlush is used by text to speech. When it is on, the SDK asks the
+    // server to synthesize the text it holds (a flush, see Flush) once the
+    // text channel has been quiet for 300 ms after text that ends a
+    // sentence: after "! ? … 。 ！ ？", or a "." or "．" not after a digit, with
+    // any closing quotes or brackets. It flushes once per pause, and not
+    // after a number such as "3."; an abbreviation such as "Dr." just
+    // before a pause counts as the end of a sentence.
+    // Without it, the server keeps the last sentence until more text, a
+    // Flush or the end of the text. nil means the default, which is on; set
+    // it to a pointer to false to turn it off.
+    AutoFlush *bool
+}
+```
+
+<a id="DefaultWebSocketOptions"></a>
+### func DefaultWebSocketOptions
+
+```go
+func DefaultWebSocketOptions() *WebSocketOptions
+```
+
+DefaultWebSocketOptions returns WebSocketOptions with default values.

@@ -92,8 +92,9 @@ channels:
               type: string
               enum:
                 - transcribe-stream-1
+                - transcribe-stream-2
               default: transcribe-stream-1
-              description: Realtime speech-to-text model. Optional; `transcribe-stream-1` (Preview) is the default and the only realtime model. The legacy name `transcribe-1-pro-realtime` reaches the same model.
+              description: Realtime speech-to-text model. Optional; `transcribe-stream-1` is the default. Send `transcribe-stream-2`, written exactly, to select it; any other value, or no header, gets `transcribe-stream-1`. The legacy name `transcribe-1-pro-realtime` reaches `transcribe-stream-1`.
     description: |
       Realtime speech-to-text channel. Clients stream audio and receive
       transcripts turn by turn, with turn detection, optional live drafts and
@@ -101,7 +102,8 @@ channels:
 
       ## Connection Headers
       - `Authorization: Bearer <api_key>` - Required for authentication (see security section)
-      - `model: transcribe-stream-1` (Preview) - Optional; the default
+      - `model: transcribe-stream-1` - Optional; the default
+      - `model: transcribe-stream-2` - Selects `transcribe-stream-2`
 
       Every message in both directions is one MessagePack map in a binary
       frame, with a `type` field. Send `config` first, wait for
@@ -183,6 +185,8 @@ components:
             description: Optional. Only `1` is valid.
           audio:
             $ref: "#/components/schemas/AsrAudioFormat"
+          language_hints:
+            $ref: "#/components/schemas/AsrLanguageHints"
           turn_detection:
             $ref: "#/components/schemas/AsrTurnDetection"
           results:
@@ -296,6 +300,8 @@ components:
             type: string
             const: configure
             description: Message type identifier
+          language_hints:
+            $ref: "#/components/schemas/AsrLanguageHints"
           turn_detection:
             $ref: "#/components/schemas/AsrTurnDetectionUpdate"
           results:
@@ -318,15 +324,18 @@ components:
         Changes settings during the session. Answered by `configured`. Every
         field is optional, and a field you leave out keeps its current value.
         The one exception: switching `mode` without `silence_timeout_ms`
-        resets it to the new mode's default. If any value is invalid,
-        nothing in the message is applied. `audio` is fixed for the
-        session: a `configure` with an unknown field, with an `audio` that
-        differs from the session's, or with `context.history` gets
-        `configured` with `ok: false`, and nothing in it is applied. An
-        `audio` identical to the session's is accepted. As with `config`,
-        send only the documented fields; `configured.config` shows the
-        settings in effect. When `mode` changes to or from `auto`,
-        `configured` can take a few seconds.
+        resets it to the new mode's default. Send `language_hints: []` on
+        `transcribe-stream-2` to clear an active hint. If any value is
+        invalid, nothing in the message is applied. `audio`,
+        `protocol_version` and `client_reference_id` are fixed for the
+        session: a `configure` with an unknown field, with any of those three
+        differing from the session's, or with `context.history` gets
+        `configured` with `ok: false`, and nothing in it is applied.
+        Repeating `audio`, `protocol_version` or `client_reference_id`
+        unchanged is accepted. As with `config`, send only the documented
+        fields; `configured.config` shows the full settings in effect. When
+        `mode` changes to or from `auto`, `configured` can take a few
+        seconds.
       examples:
         - payload:
             type: configure
@@ -483,7 +492,41 @@ components:
       description: |
         The session is ready. Send audio after this message.
       examples:
-        - payload:
+        - name: transcribe-stream-2
+          payload:
+            type: session_started
+            seq: 0
+            session_id: s_ab12cd34
+            request_id: 0b6f4c1e-7d2a-4e8b-9f3c-5a1d2e3f4b6c
+            config:
+              protocol_version: 1
+              model: transcribe-stream-2
+              audio:
+                format: pcm_s16le
+                sample_rate: 16000
+                channels: 1
+              language_hints:
+                - en
+              turn_detection:
+                mode: auto
+                eager: true
+                silence_timeout_ms: 5000
+              results:
+                drafts: true
+                ignore_timestamps: true
+                diarize: true
+                tag_audio_events: true
+                speaker_turns: false
+                text_format: written
+                primary_speaker: false
+                vad_events: false
+                eot_events: false
+            limits:
+              max_session_ms: 10800000
+              max_turn_ms: 60000
+              max_frame_bytes: 1048576
+        - name: transcribe-stream-1
+          payload:
             type: session_started
             seq: 0
             session_id: s_ab12cd34
@@ -504,10 +547,11 @@ components:
                 ignore_timestamps: true
                 diarize: true
                 tag_audio_events: true
+                speaker_turns: false
                 vad_events: false
                 eot_events: false
             limits:
-              max_session_ms: 3600000
+              max_session_ms: 10800000
               max_turn_ms: 60000
               max_frame_bytes: 1048576
 
@@ -534,11 +578,12 @@ components:
             description: The turn that opened, counting from 0.
           audio_ms:
             type: integer
-            description: Where the turn starts, slightly before the speech.
+            description: Where the turn starts, slightly before the speech or audio.
       description: |
-        A turn opened on voice activity. In auto mode, noise and other voices
-        open turns too: wait for `user_turn_taken` before treating it as the
-        user's turn.
+        A turn opened: voice activity began (in auto and vad mode), or
+        non-silent audio arrived (in manual mode). In auto mode, noise and
+        other voices open turns too: wait for `user_turn_taken` before
+        treating it as the user's turn.
       examples:
         - payload:
             type: speech_start
@@ -593,6 +638,9 @@ components:
           - text
           - settled_text
           - audio_ms
+          - audio_received_ms
+          - audio_processed_ms
+          - audio_committed_ms
         properties:
           type:
             type: string
@@ -613,6 +661,11 @@ components:
               early in a turn and in short turns. Within a turn it normally
               only grows, but the server can occasionally revise it, so render
               from the latest draft.
+          speaker_turns:
+            type: array
+            items:
+              $ref: "#/components/schemas/AsrDraftSpeakerTurn"
+            description: Present when `results.speaker_turns` is `true` and `results.diarize` is not `false`. One entry per speaker tag in `text`, in order.
           language:
             type: string
             description: Optional. English name of the detected language.
@@ -669,6 +722,11 @@ components:
           text:
             type: string
             description: Exactly what `committed` will say unless `turn_resumed` follows. Can be empty.
+          speaker_turns:
+            type: array
+            items:
+              $ref: "#/components/schemas/AsrEagerSpeakerTurn"
+            description: Present when `results.speaker_turns` is `true` and `results.diarize` is not `false`. Matches `committed.speaker_turns` unless `turn_resumed` follows (without `start` or `end`).
           language:
             type: string
           language_code:
@@ -770,6 +828,9 @@ components:
           - degraded
           - user_turn
           - turn_kind
+          - audio_received_ms
+          - audio_processed_ms
+          - audio_committed_ms
         properties:
           type:
             type: string
@@ -787,6 +848,11 @@ components:
             items:
               $ref: "#/components/schemas/AsrWord"
             description: Present when `results.ignore_timestamps` is `false` and the commit is not degraded.
+          speaker_turns:
+            type: array
+            items:
+              $ref: "#/components/schemas/AsrCommittedSpeakerTurn"
+            description: Present when `results.speaker_turns` is `true`, `results.diarize` is not `false`, and the commit is not degraded. One entry per speaker tag in `text`, in order.
           language:
             type: string
           language_code:
@@ -950,10 +1016,26 @@ components:
             seq: 1
             ok: false
             config:
+              protocol_version: 1
+              model: transcribe-stream-2
+              audio:
+                format: pcm_s16le
+                sample_rate: 16000
+                channels: 1
               turn_detection:
                 mode: auto
                 eager: false
                 silence_timeout_ms: 5000
+              results:
+                drafts: false
+                ignore_timestamps: true
+                diarize: true
+                tag_audio_events: true
+                speaker_turns: false
+                text_format: written
+                primary_speaker: false
+                vad_events: false
+                eot_events: false
             message: turn_detection.silence_timeout_ms must be between 3000 and 60000 in auto mode
 
     AsrProgress:
@@ -965,6 +1047,9 @@ components:
         required:
           - type
           - seq
+          - audio_received_ms
+          - audio_processed_ms
+          - audio_committed_ms
         properties:
           type:
             type: string
@@ -1079,6 +1164,10 @@ components:
             type: integer
           stats:
             type: object
+            required:
+              - audio_ms
+              - turns
+              - request_id
             properties:
               audio_ms:
                 type: integer
@@ -1128,6 +1217,24 @@ components:
           const: 1
           description: Mono only.
 
+    AsrLanguageHints:
+      oneOf:
+        - type: array
+          items:
+            type: string
+        - type: "null"
+      description: |
+        `transcribe-stream-2` only. The language you expect in the session,
+        so accented speech is transcribed in the right language: at most
+        one hint from the 52 supported codes (one of those codes, a BCP-47
+        locale built on one such as `ja-JP` or `zh-HK`, or the English
+        language name). In `config`, `[]`
+        or `null` means automatic language detection. In `configure`, `[]`
+        clears an active hint while `null` or omitting the field keeps the
+        current hint. Blank entries, unsupported codes, or multiple distinct
+        codes are refused. `transcribe-stream-1` accepts and ignores a
+        well-typed list of strings.
+
     AsrTurnDetection:
       type: object
       properties:
@@ -1142,7 +1249,7 @@ components:
             auto: the server's turn detection decides when the user has
             finished, and tells user turns from noise and other voices.
             vad: a turn ends after `silence_timeout_ms` of silence.
-            manual: a turn ends when you send `finalize`.
+            manual: a turn opens on non-silent audio and ends when you send `finalize`.
         eager:
           type: boolean
           default: false
@@ -1153,7 +1260,7 @@ components:
             auto: default 5000, allowed 3000–60000 (a safety net for user
             turns). vad: default 700, allowed 300–60000 (the silence that
             ends a turn). manual: default 60000, allowed 300–60000 (a safety
-            net). Checked against the mode it will run under.
+            net after voice activity). Checked against the mode it will run under.
 
     AsrResults:
       type: object
@@ -1180,6 +1287,38 @@ components:
           type: boolean
           default: true
           description: Sound tags such as `[laughter]` in the text; `false` removes them. Only `true` or `false`.
+        speaker_turns:
+          type: boolean
+          default: false
+          description: "`true` adds a structured `speaker_turns` list to `draft`, `eager_end_of_turn` and `committed` (when `diarize` is not `false`). Only `true` or `false`."
+        text_format:
+          oneOf:
+            - type: string
+              enum:
+                - spoken
+                - written
+            - type: "null"
+          default: written
+          description: |
+            `transcribe-stream-2` only. The style for numbers, amounts and
+            times: `spoken` (words, the way they were said) or `written`
+            (digits and symbols). `null` is the same as leaving it out.
+            `transcribe-stream-1` refuses this field, whatever its value,
+            `null` included, with `invalid_config` (or `configured` with
+            `ok: false`).
+        primary_speaker:
+          oneOf:
+            - type: boolean
+            - type: "null"
+          default: false
+          description: |
+            `transcribe-stream-2` only. `true` transcribes the person
+            speaking to your agent and leaves out other voices in the
+            background: it enables acoustic primary-speaker filtering on
+            finalized multi-speaker turns (`eager_end_of_turn` and
+            `committed`). `null` is the same as leaving it out.
+            `transcribe-stream-1` refuses this field (any value, including
+            `false` and `null`) with `invalid_config`.
         vad_events:
           type: boolean
           default: false
@@ -1203,7 +1342,7 @@ components:
             auto: the server's turn detection decides when the user has
             finished, and tells user turns from noise and other voices.
             vad: a turn ends after `silence_timeout_ms` of silence.
-            manual: a turn ends when you send `finalize`.
+            manual: a turn opens on non-silent audio and ends when you send `finalize`.
         eager:
           type: boolean
           description: Send `eager_end_of_turn` in auto mode.
@@ -1213,7 +1352,7 @@ components:
             auto: default 5000, allowed 3000–60000 (a safety net for user
             turns). vad: default 700, allowed 300–60000 (the silence that
             ends a turn). manual: default 60000, allowed 300–60000 (a safety
-            net). Checked against the mode it will run under.
+            net after voice activity). Checked against the mode it will run under.
 
     AsrResultsUpdate:
       description: Result changes in `configure`. Omitted fields keep their current values.
@@ -1237,6 +1376,31 @@ components:
         tag_audio_events:
           type: boolean
           description: Sound tags such as `[laughter]` in the text; `false` removes them. Only `true` or `false`.
+        speaker_turns:
+          type: boolean
+          description: "`true` adds a structured `speaker_turns` list to `draft`, `eager_end_of_turn` and `committed` (when `diarize` is not `false`). Applies to subsequent turns."
+        text_format:
+          oneOf:
+            - type: string
+              enum:
+                - spoken
+                - written
+            - type: "null"
+          description: |
+            `transcribe-stream-2` only. The style for numbers, amounts and
+            times: `spoken` or `written` (`null` keeps the current value).
+            Applies to subsequent turns. `transcribe-stream-1` refuses it with
+            `configured` (`ok: false`).
+        primary_speaker:
+          oneOf:
+            - type: boolean
+            - type: "null"
+          description: |
+            `transcribe-stream-2` only. `true` enables acoustic
+            primary-speaker filtering on finalized multi-speaker turns (`null`
+            keeps the current value). Applies to subsequent turns.
+            `transcribe-stream-1` refuses this field (including `null`) with
+            `configured` (`ok: false`).
         vad_events:
           type: boolean
           description: Send `vad` messages.
@@ -1290,12 +1454,84 @@ components:
         end_ms:
           type: integer
 
+    AsrDraftSpeakerTurn:
+      type: object
+      required:
+        - speaker
+        - new
+      properties:
+        speaker:
+          type: string
+          description: Speaker label such as `speaker:0`.
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Optional confidence in the speaker label (0–1, three decimals). Omitted when unscored.
+        new:
+          type: boolean
+          description: "`true` the first time this speaker number appears in any text of the session."
+
+    AsrEagerSpeakerTurn:
+      type: object
+      required:
+        - speaker
+        - text
+        - new
+      properties:
+        speaker:
+          type: string
+          description: Speaker label such as `speaker:0`.
+        text:
+          type: string
+          description: This speaker's segment of `text`.
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Optional confidence in the speaker label (0–1, three decimals). Omitted when unscored.
+        new:
+          type: boolean
+          description: "`true` the first time this speaker number appears in any text of the session."
+
+    AsrCommittedSpeakerTurn:
+      type: object
+      required:
+        - speaker
+        - text
+        - new
+      properties:
+        speaker:
+          type: string
+          description: Speaker label such as `speaker:0`.
+        text:
+          type: string
+          description: This speaker's segment of `text`.
+        start:
+          type: number
+          description: Start time in seconds (three decimals), present when `ignore_timestamps` is `false` and matched words fall in this segment.
+        end:
+          type: number
+          description: End time in seconds (three decimals), present with `start`.
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Optional confidence in the speaker label (0–1, three decimals). Omitted when unscored.
+        new:
+          type: boolean
+          description: "`true` the first time this speaker number appears in any text of the session."
+
     AsrLimits:
       type: object
+      required:
+        - max_session_ms
+        - max_turn_ms
+        - max_frame_bytes
       properties:
         max_session_ms:
           type: integer
-          description: Maximum session length (3600000).
+          description: Maximum session length (10800000). A session on an `ek-fish-` token also ends when the token's `max_session_duration_seconds` runs out, if that comes first.
         max_turn_ms:
           type: integer
           description: Maximum turn length (60000).

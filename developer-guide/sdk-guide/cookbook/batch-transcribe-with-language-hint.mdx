@@ -12,30 +12,34 @@ import Prerequisites from "/snippets/prerequisites.mdx";
 
 ## Recipe
 
-This recipe uses `transcribe-1-pro`, which handles recordings up to 60 minutes long. Every tab selects it with the `model` request header; without that header, the request is served and billed as `transcribe-1`.
+This recipe uses `transcribe-1-pro`, which handles recordings up to 60 minutes long. Every tab selects it with the `model` request header, which the Python SDK sends for its `model` argument; without that header, the request is served and billed as `transcribe-1`.
 
 Read each file's bytes from disk and pass them to [`asr.transcribe()`](/api-reference/sdk/python/resources#transcribe) with `language` set to a lowercase ISO 639-1 code such as `en`, `zh`, or `ja`. Other forms, such as `en-US` or `English`, may be rejected with 400. Pass `language` when you know the source language. Detection still runs, and the hint does not force the transcript into that language; the hint is reported as `language_code` when the language cannot be determined. See [Language](/features/speech-to-text#language) for details.
 
 Collect one result row per file as you go. If a file cannot be read, its request fails with a network error such as a timeout, or the API returns an error for it, record the error in that file's row and move on to the next file.
 
-Install the Python SDK first: `pip install fish-audio-sdk`.
+Install the Python SDK first: `pip install --upgrade fish-audio-sdk`.
+
+<Note>
+  The `model` argument of `asr.transcribe()` requires `fish-audio-sdk` 1.5.0 or
+  later. The Python examples catch `FishAudioError`, which covers timeouts and
+  network errors since 1.10.0. On 1.5.0 to 1.9.x, a timeout raises httpx's
+  own error: add `import httpx` and `from fishaudio.exceptions import APIError`,
+  and catch `(OSError, httpx.HTTPError, APIError)` instead.
+</Note>
 
 <CodeGroup>
 
 ```python Synchronous
-import httpx
 from fishaudio import FishAudio
 from fishaudio.core import RequestOptions
-from fishaudio.exceptions import APIError
+from fishaudio.exceptions import FishAudioError
 
 client = FishAudio()
 
 paths = ["speech.wav"]  # add more file paths here
 language = "en"
-options = RequestOptions(
-    timeout=900,  # long recordings can take several minutes
-    additional_headers={"model": "transcribe-1-pro"},
-)
+options = RequestOptions(timeout=900)  # long recordings can take several minutes
 
 results = []
 for path in paths:
@@ -44,11 +48,12 @@ for path in paths:
             audio = f.read()
         transcript = client.asr.transcribe(
             audio=audio,
+            model="transcribe-1-pro",
             language=language,
             include_timestamps=False,
             request_options=options,
         )
-    except (OSError, httpx.HTTPError, APIError) as e:
+    except (OSError, FishAudioError) as e:
         # Record the failure and continue with the next file.
         results.append({"file": path, "error": f"{type(e).__name__}: {e}"})
         continue
@@ -72,19 +77,16 @@ if failed:
 ```python Asynchronous
 import asyncio
 
-import httpx
 from fishaudio import AsyncFishAudio
 from fishaudio.core import RequestOptions
-from fishaudio.exceptions import APIError
+from fishaudio.exceptions import FishAudioError
 
 async def main():
     async with AsyncFishAudio() as client:
         paths = ["speech.wav"]  # add more file paths here
         language = "en"
-        options = RequestOptions(
-            timeout=900,  # long recordings can take several minutes
-            additional_headers={"model": "transcribe-1-pro"},
-        )
+        # long recordings can take several minutes
+        options = RequestOptions(timeout=900)
 
         results = []
         for path in paths:
@@ -93,11 +95,12 @@ async def main():
                     audio = f.read()
                 transcript = await client.asr.transcribe(
                     audio=audio,
+                    model="transcribe-1-pro",
                     language=language,
                     include_timestamps=False,
                     request_options=options,
                 )
-            except (OSError, httpx.HTTPError, APIError) as e:
+            except (OSError, FishAudioError) as e:
                 # Record the failure and continue with the next file.
                 results.append({"file": path, "error": f"{type(e).__name__}: {e}"})
                 continue
@@ -137,7 +140,7 @@ for (const path of paths) {
     const audio = new File([await readFile(path)], path);
     const transcript = await client.speechToText.convert(
       // model requires fish-audio 0.2.0 or later
-      { audio, language, model: "transcribe-1-pro" },
+      { audio, language, model: "transcribe-1-pro", ignore_timestamps: true },
       options
     );
     results.push({
@@ -172,7 +175,7 @@ if (failed.length > 0) {
 
 </CodeGroup>
 
-Each call returns an [`ASRResponse`](/api-reference/sdk/python/types#asrresponse-objects) with `.text` and `.duration` (seconds). With `transcribe-1-pro`, `text` can contain inline speaker markers such as `<|speaker:0|>` and cues such as `[laughter]`; see [Speaker markers](/features/speech-to-text#speaker-markers) to split it into turns. This recipe skips timestamps; pass `include_timestamps=True` (Python) or `ignore_timestamps: false` (JavaScript) for word-level `.segments`. In Python, `.language_code` holds the detected language, or your hint when the language cannot be determined (`fish-audio-sdk` 1.4.0 or later).
+Each call returns an [`ASRResponse`](/api-reference/sdk/python/types#asrresponse-objects) with `.text` and `.duration` (seconds). With `transcribe-1-pro`, `text` can contain inline speaker markers such as `<|speaker:0|>` and cues such as `[laughter]`; see [Speaker markers](/features/speech-to-text#speaker-markers) to split it into turns. This recipe skips timestamps; pass `include_timestamps=True` (Python) or leave out `ignore_timestamps: true` (JavaScript) for word-level `.segments`. In Python, `.language_code` holds the detected language, or your hint when the language cannot be determined (`fish-audio-sdk` 1.4.0 or later).
 
 A file that fails is recorded with its error, and the loop continues. After the summary, the script exits with a non-zero status if any file failed, so a scheduled job does not report success. A file that failed with 429, a 5xx status, or a network error such as a timeout is worth retrying later with backoff; for other 4xx errors, fix the file or the request first.
 

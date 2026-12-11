@@ -50,7 +50,7 @@ With **Wait for caller**, the opening line works like this:
 
 | Opening line | The caller speaks first | The caller stays silent |
 |---|---|---|
-| **Fixed message** | The agent lets the caller finish, then says the fixed text as its reply. It does not answer the caller with a separate turn first. | Once `first_message_max_wait_ms` has passed, the agent says the fixed text anyway. Use this when the call must always begin with the same words, such as an AI disclosure. |
+| **Fixed message** | The agent lets the caller finish, then says the fixed text as its reply. It does not answer the caller with a separate turn first. | Once `first_message_max_wait_ms` has passed, the agent says the fixed text anyway. Use this when the call must always begin with the same words. For a recording or AI notice, use a [disclosure](#disclosure). |
 | **Prompt** | The agent lets the caller finish, then replies to what they said, following your prompt instructions. It does not say the default first message. | Once `first_message_max_wait_ms` has passed, the agent generates an opening line from the prompt instructions and says it. |
 
 `first_message_start: wait_for_caller` cannot be combined with `first_message_mode: off`: the agent would have nothing to say, so the Builder offers only **Fixed message** and **Prompt** under **Wait for caller**. The API rejects a configuration that sets both with `422`. When you switch from **Agent first** with **Off** to **Wait for caller**, the Builder moves the opening line to **Prompt**; switching straight back restores **Off**.
@@ -75,6 +75,50 @@ Protected has a cost: a caller who starts talking over the first message cannot 
 </Warning>
 
 With [Echo guard](#echo-guard) on, the first 3 seconds of the first message cannot be interrupted whichever way this is set.
+
+## Disclosure
+
+A disclosure is a notice the agent says before its first message, such as that the call is recorded or that the caller is talking to an AI. The caller cannot interrupt it, and what they say over it is dropped. It is off by default and is said in voice conversations only.
+
+| Mode | What the caller hears |
+|---|---|
+| **Text** | The agent says your text, up to 2,000 characters, with the same `{{placeholders}}` as the first message. It uses the agent's voice and speed unless you set a voice or a speed for the disclosure. |
+| **Audio clip** | Your recording is played. It can be MP3, WAV, OGG, or M4A, up to 90 seconds and 10 MB. You also enter what the clip says. The transcript shows that text, and the agent says it if the clip cannot be played. |
+
+<Tabs className="console-api">
+<Tab title="Console" icon="browser">
+
+On the agent's **Configuration** page, open **Advanced** and go to **Disclosure**.
+
+</Tab>
+<Tab title="API" icon="code">
+
+Set `prompt.disclosure`. For a recording, [upload the clip](/api-reference/endpoint/agent/create-disclosure-clip) first and send its `_id` as `audio_asset_id`.
+
+| Field | Values | Description |
+|---|---|---|
+| `mode` | `off` (default), `text`, `audio` | Whether the agent says a disclosure, and from text or from a clip. |
+| `text` | Up to 2,000 characters | What the agent says, or what the clip says. Required in both modes. |
+| `voice_id` | A voice id, default `null` | The voice in `text` mode. `null` uses the agent's voice. |
+| `speed` | `0.5` to `2.0`, default `null` | The speaking speed in `text` mode. `null` uses `voice.speed`. |
+| `audio_asset_id` | A clip `_id`, default `null` | The clip in `audio` mode. |
+
+```bash
+curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "prompt": {
+      "disclosure": {
+        "mode": "text",
+        "text": "This call is recorded. You are talking to an AI assistant."
+      }
+    }
+  }'
+```
+
+</Tab>
+</Tabs>
 
 ## Voice
 
@@ -267,12 +311,12 @@ The response includes the draft's new `config_hash`. Values outside the document
 
 | Section | What it holds | Documented in |
 |---|---|---|
-| `prompt` | System prompt and first-message settings | This page |
+| `prompt` | System prompt, first-message settings, and the disclosure | This page |
 | `voice` | Voice profile, text-to-speech model, speaking language, expressive mode, background sound, and voice effect | [Voice & language](/agents/build/voice-language), [Background sound & voice effect](/agents/build/background-sound-voice-effect) |
 | `asr` | Speech recognition model, multilingual recognition, strict language, and recognition keyterms | [Voice & language](/agents/build/voice-language#speech-recognition-model) |
 | `conversation` | Call duration, turn-taking, interruption behavior, timezone, and storage | This page; storage in [Conversation history](/agents/monitor/conversation-history#what-gets-stored) |
 | `context` | Facts the platform tells the agent on its own, currently the current date and time | This page |
-| `tools` | Attached webhook tools and system tool switches | [Tools](/agents/build/tools) |
+| `tools` | Attached custom tools and system tool switches | [Tools](/agents/build/tools) |
 | `knowledge_base` | Attached knowledge sources | [Knowledge base](/agents/build/knowledge-base) |
 | `analysis` | Post-call summary, data fields, and success criteria | [Post-call analysis](/agents/monitor/post-call-analysis) |
 | `webhooks` | Post-call webhook delivery and the inbound call webhook | [Webhooks](/agents/monitor/webhooks) |

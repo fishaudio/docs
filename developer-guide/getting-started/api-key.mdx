@@ -1,38 +1,87 @@
 ---
 title: "Get Your API Key"
-description: "Create a Fish Audio account, generate an API key, and make your first request"
+description: "Set up a Scoped or Classic Fish Audio API key, verify your token, and make your first request"
 icon: "key"
 ---
 
-Everything you build with Fish Audio (the API, the Python library, JavaScript) authenticates with a single **API key**. Here's how to get one and make your first call in a couple of minutes.
+Everything you build with Fish Audio (REST APIs, WebSockets, Python SDK, and JavaScript SDK) authenticates with a **Fish Audio API key** (`sk-fish-...`) or, for untrusted browser and mobile clients, a short-lived **one-time ephemeral token** (`ek-fish-...`).
 
-## 1. Create an account and key
+## Choose your credential
 
-<Steps>
-  <Step title="Sign up">
-    [Sign up on fish.audio](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=api-key-page&utm_content=sign-up), create an account, and verify your email.
-  </Step>
-  <Step title="Open Get Started">
-    Sign in and open [Get Started](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=api-key-page&utm_content=get-api-key).
-  </Step>
-  <Step title="Create a key">
-    Click **Get your API key**. The key is created in one click and shown only once, so **copy it and store it securely**.
+| Credential                         | Prefix     | Where to use                         | Key capabilities                                                                                                                                                                     |
+| ---------------------------------- | ---------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Scoped API key** _(recommended)_ | `sk-fish-` | Backends, CI, production services    | Explicit least-privilege scopes, optional per-key USD spend limit, can mint `ek-fish-` one-time tokens (`tokens:mint`)                                                               |
+| **Classic API key**                | `sk-fish-` | Quick prototyping & existing scripts | Broad default access (all scopes except `tokens:mint` and `audit_log:read`), optional per-key USD spend limit                                                                        |
+| **One-time ephemeral token**       | `ek-fish-` | Browsers, mobile & desktop apps      | Single-use, short-lived (30–900 s), minted on your backend via [`POST /v1/auth/tokens`](/api-reference/endpoint/apikey/mint-ephemeral-token) so you never ship `sk-fish-` to clients |
 
-    <Warning>Never commit your API key to version control or share it publicly.</Warning>
-  </Step>
-</Steps>
+<Tip>
+  Building a browser, mobile, or desktop app? Set up a **Scoped API key** with
+  `tokens:mint` on your backend, then follow [One-Time Ephemeral
+  Tokens](/developer-guide/getting-started/ephemeral-tokens) to issue single-use
+  `ek-fish-` tokens to your clients.
+</Tip>
+
+## 1. Create an account and API key
+
+<Tabs>
+  <Tab title="Scoped API key (Recommended)">
+    <Steps>
+      <Step title="Sign up">
+        [Sign up on fish.audio](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=api-key-page&utm_content=sign-up), create an account, and verify your email.
+      </Step>
+      <Step title="Open API Keys">
+        Sign in and open [API Keys](https://fish.audio/app/api-keys/?utm_source=docs&utm_medium=api-key-page&utm_content=create-scoped-key), then click **Create API Key**.
+      </Step>
+      <Step title="Choose scopes and optional spend limit">
+        Keep **Scoped** selected, pick only the scopes your app needs (for example `tts:write`, `stt:write`, or `tokens:mint` for minting one-time tokens), and optionally set a per-key USD spend cap and expiration.
+      </Step>
+      <Step title="Copy your key">
+        Click **Create**. Your `sk-fish-...` key is shown only once, so **copy it and store it securely**.
+
+        <Warning>Never commit your API key to version control or embed it in browser or mobile client code.</Warning>
+      </Step>
+    </Steps>
+
+  </Tab>
+
+  <Tab title="Quick start (1-click Classic key)">
+    <Steps>
+      <Step title="Sign up">
+        [Sign up on fish.audio](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=api-key-page&utm_content=sign-up), create an account, and verify your email.
+      </Step>
+      <Step title="Open Get Started">
+        Sign in and open [Get Started](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=api-key-page&utm_content=get-api-key).
+      </Step>
+      <Step title="Create a key">
+        Click **Get your API key**. A Classic key is created in one click and shown only once, so **copy it and store it securely**.
+
+        <Note>Classic keys cannot mint one-time `ek-fish-` tokens or read audit logs. Switch to a Scoped key on [API Keys](https://fish.audio/app/api-keys/) when moving to production.</Note>
+      </Step>
+    </Steps>
+
+  </Tab>
+</Tabs>
 
 ## 2. Store it as an environment variable
 
 The SDKs and the examples throughout these docs read your key from `FISH_API_KEY`:
 
 ```bash
-export FISH_API_KEY="your_api_key_here"
+export FISH_API_KEY="sk-fish-your_api_key_here"
 ```
 
-This keeps the key out of your code and lets you use different keys for development and production.
+This keeps the key out of your code and lets you use different keys (and spend limits) for development and production.
 
-## 3. Make your first request
+## 3. Verify your key (optional)
+
+Call [`GET /apikey/self`](/api-reference/endpoint/apikey/get-self-api-key) to confirm your key is valid and inspect its `key_type`, `effective_scopes`, and live spend-limit balance (works with any Classic or Scoped key, no extra scope required):
+
+```bash
+curl https://api.fish.audio/apikey/self \
+  -H "Authorization: Bearer $FISH_API_KEY"
+```
+
+## 4. Make your first request
 
 Install the Python SDK first: `pip install fish-audio-sdk`.
 
@@ -41,28 +90,52 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
 from fishaudio import FishAudio
 from fishaudio.utils import save
 
-client = FishAudio()  # reads FISH_API_KEY
-audio = client.tts.convert(text="Hello from Fish Audio!", model="s2.1-pro-free")  # free model
+client = FishAudio() # reads FISH_API_KEY
+audio = client.tts.convert(text="Hello from Fish Audio!", model="s3-pro")
 save(audio, "hello.mp3")
-```
+
+````
 
 ```bash API (curl)
 curl --request POST https://api.fish.audio/v1/tts \
   --header "Authorization: Bearer $FISH_API_KEY" \
   --header "Content-Type: application/json" \
-  --header "model: s2.1-pro-free" \
+  --header "model: s3-pro" \
   --data '{ "text": "Hello from Fish Audio!", "format": "mp3" }' \
   --output hello.mp3
-```
+````
+
 </CodeGroup>
 
 You just generated your first audio. Where to next:
 
 <CardGroup cols={2}>
-  <Card title="Text to Speech" icon="microphone" href="/features/text-to-speech">
+  <Card
+    title="One-Time Ephemeral Tokens"
+    icon="bolt"
+    href="/developer-guide/getting-started/ephemeral-tokens"
+  >
+    Mint single-use `ek-fish-` tokens for browsers, mobile, and desktop apps.
+  </Card>
+  <Card
+    title="Scopes & Spend Limits"
+    icon="shield-halved"
+    href="/developer-guide/getting-started/api-keys-and-scopes"
+  >
+    Configure Classic vs Scoped keys, RBAC scopes, and per-key USD spend caps.
+  </Card>
+  <Card
+    title="Text to Speech"
+    icon="microphone"
+    href="/features/text-to-speech"
+  >
     Voices, formats, speed, and streaming.
   </Card>
-  <Card title="Quick Start" icon="rocket" href="/developer-guide/getting-started/quickstart">
+  <Card
+    title="Quick Start"
+    icon="rocket"
+    href="/developer-guide/getting-started/quickstart"
+  >
     A fuller first-request walkthrough.
   </Card>
   <Card title="Voice Cloning" icon="clone" href="/features/voice-cloning">
@@ -74,5 +147,7 @@ You just generated your first audio. Where to next:
 </CardGroup>
 
 <Tip>
-  **Building with an AI coding agent?** Install the Fish Audio skill so it writes correct SDK/API code: `npx skills add docs.fish.audio`. See [AI Coding Agents](/developer-guide/resources/coding-agents).
+  **Building with an AI coding agent?** Install the Fish Audio skill so it
+  writes correct SDK/API code: `npx skills add docs.fish.audio`. See [AI Coding
+  Agents](/developer-guide/resources/coding-agents).
 </Tip>

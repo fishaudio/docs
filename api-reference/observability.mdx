@@ -68,7 +68,7 @@ TRACEPARENT="00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 curl --request POST https://api.fish.audio/v1/tts \
   --header "Authorization: Bearer $FISH_API_KEY" \
   --header "Content-Type: application/json" \
-  --header "model: s2-pro" \
+  --header "model: s3-pro" \
   --header "traceparent: $TRACEPARENT" \
   --data '{
     "text": "Hello from a traced Fish Audio request.",
@@ -83,6 +83,7 @@ curl --request POST https://api.fish.audio/v1/tts \
 <Tabs>
   <Tab title="Python">
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```python
     import os
     import requests
@@ -95,7 +96,7 @@ curl --request POST https://api.fish.audio/v1/tts \
         headers = {
             "Authorization": f"Bearer {os.environ['FISH_API_KEY']}",
             "Content-Type": "application/json",
-            "model": "s2-pro",
+            "model": "s3-pro",
         }
         inject(headers)
 
@@ -115,6 +116,7 @@ curl --request POST https://api.fish.audio/v1/tts \
   </Tab>
   <Tab title="Node.js">
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```javascript
     import { context, propagation, trace } from "@opentelemetry/api";
 
@@ -127,7 +129,7 @@ curl --request POST https://api.fish.audio/v1/tts \
         const headers = {
           Authorization: `Bearer ${process.env.FISH_API_KEY}`,
           "Content-Type": "application/json",
-          model: "s2-pro",
+          model: "s3-pro",
         };
         propagation.inject(ctx, headers);
 
@@ -170,6 +172,7 @@ provider and exporter.
     at startup. Each Fish Audio request then gets its own child span and
     `traceparent`.
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```python
     from fishaudio import FishAudio
     from opentelemetry import trace
@@ -186,6 +189,7 @@ provider and exporter.
 
     **By hand.** Inject the current span context into `additional_headers`:
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```python
     from fishaudio import FishAudio
     from fishaudio.core import RequestOptions
@@ -209,6 +213,7 @@ provider and exporter.
     request hook. A client you pass in does not get the SDK's `base_url` or
     `timeout`, so set both on it.
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```python
     import httpx
     from fishaudio import FishAudio
@@ -240,6 +245,7 @@ provider and exporter.
     OpenTelemetry before your application loads, for example with
     `node --import ./instrumentation.js app.js`:
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```typescript instrumentation.ts
     import { NodeSDK } from "@opentelemetry/sdk-node";
     import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
@@ -251,6 +257,7 @@ provider and exporter.
     sdk.start();
     ```
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```typescript app.ts
     import { trace } from "@opentelemetry/api";
     import { FishAudioClient } from "fish-audio";
@@ -273,9 +280,11 @@ provider and exporter.
     ```
 
     **By hand.** A client header can be a function. The SDK calls it for every
-    HTTP request and when `speechToText.convertRealtime` connects, so each
-    request carries the span that is active at that moment:
+    HTTP request and when `textToSpeech.convertRealtime` (`fish-audio` 0.4.0 or
+    later) or `speechToText.convertRealtime` connects, so each request carries
+    the span that is active at that moment:
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```typescript
     import { context, propagation, trace } from "@opentelemetry/api";
     import { FishAudioClient } from "fish-audio";
@@ -317,6 +326,7 @@ provider and exporter.
     wrapped with `otelhttp`, and register the W3C propagator. Go's global
     propagator does nothing until you set one.
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```go
     package main
 
@@ -357,6 +367,7 @@ provider and exporter.
     `otelhttp`, add the header in your own `http.RoundTripper`. Register the
     W3C propagator first, as in the example above:
 
+    {/* example: skip needs the OpenTelemetry packages */}
     ```go
     type traceparentTransport struct{ base http.RoundTripper }
 
@@ -373,35 +384,41 @@ provider and exporter.
     )
     ```
 
+    `TTS.StreamWebSocket` does not go through the transport. Pass the header in
+    `WebSocketOptions.Header` (`fish-audio-go` v1.3.0 or later):
+
+    {/* example: skip needs the OpenTelemetry packages */}
+    ```go
+    opts := fishaudio.DefaultWebSocketOptions()
+    opts.Header = http.Header{}
+    otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(opts.Header))
+    stream, err := client.TTS.StreamWebSocket(ctx, textChan, &fishaudio.StreamParams{}, opts)
+    ```
+
   </Tab>
 </Tabs>
 
 <Warning>
-  Some SDK calls cannot carry `traceparent` yet:
-
-- **TypeScript** `textToSpeech.convertRealtime` (`/v1/tts/live`) does not send
-  headers you set on the client. It carries `traceparent` only when
-  `@opentelemetry/instrumentation-http` is active.
-- **Go** `TTS.StreamWebSocket` (`/v1/tts/live`) cannot send `traceparent`.
-- **Go** `TTS.Convert`, `TTS.Stream` and `ASR.Transcribe` do not take
-  per-request headers. Use a custom transport as shown above.
-
-For these calls, use the raw [WebSocket example](#websocket-tracing) or the
-[REST example](#rest-example).
-
+  Before `fish-audio` 0.4.0, `textToSpeech.convertRealtime` does not send
+  headers you set on the client, and before `fish-audio-go` v1.3.0,
+  `TTS.StreamWebSocket` cannot send `traceparent`. Upgrade, or use the raw
+  [WebSocket example](#websocket-tracing). In Go, `TTS.Convert`, `TTS.Stream`
+  and `ASR.Transcribe` do not take per-request headers; use a custom transport
+  as shown above.
 </Warning>
 
 ## WebSocket Tracing
 
 Pass `traceparent` on the WebSocket upgrade request:
 
+{/* example: skip opens a WebSocket and keeps it open for your own messages */}
 ```javascript
 import WebSocket from "ws";
 
 const ws = new WebSocket("wss://api.fish.audio/v1/tts/live", {
   headers: {
     Authorization: `Bearer ${process.env.FISH_API_KEY}`,
-    model: "s2-pro",
+    model: "s3-pro",
     traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
   },
 });
@@ -436,6 +453,81 @@ curl --request POST https://api.fish.audio/v1/tts \
 x-fish-trace-id: 4bf92f3577b34da6a3ce929d0e0e4736
 ```
 
+### Read It with the SDKs
+
+What an SDK call returns carries the response headers, so you can read the
+trace ID of a request that succeeded, or of a stream that broke after it
+started. A header the API did not send reads as missing (`None`, `null`, `""`).
+
+<Tabs>
+  <Tab title="Python">
+
+    Requires `fish-audio-sdk` 1.8.0 or later.
+
+    ```python
+    from fishaudio import FishAudio
+
+    client = FishAudio()
+
+    stream = client.tts.stream(text="Hello from a traced request.")
+    try:
+        audio = stream.collect()
+    finally:
+        trace_id = stream.headers.get("x-fish-trace-id")
+    ```
+
+    The same `headers` attribute is on the streams of
+    `tts.stream_with_timestamps` and `asr.stream_websocket` (empty until the
+    connection opens on the first iteration), and on the results of
+    `tts.convert_with_timestamps` and `asr.transcribe`. `tts.convert` returns
+    only the audio; use `tts.stream` as above. `tts.stream_websocket` does not
+    expose the headers yet.
+
+  </Tab>
+  <Tab title="TypeScript">
+
+    HTTP calls work with any version; `stream.rawResponse` requires
+    `fish-audio` 0.4.0 or later.
+
+    ```typescript
+    import { FishAudioClient } from "fish-audio";
+
+    const client = new FishAudioClient();
+
+    const { data: audio, rawResponse } = await client.textToSpeech
+      .convert({ text: "Hello from a traced request." })
+      .withRawResponse();
+    const traceId = rawResponse.headers.get("x-fish-trace-id");
+    ```
+
+    `speechToText.convert` works the same way. The stream that
+    `speechToText.convertRealtime` returns has the handshake response as
+    `stream.rawResponse` once the first event has arrived.
+    `textToSpeech.convertRealtime` does not expose it yet.
+
+  </Tab>
+  <Tab title="Go">
+
+    Requires `fish-audio-go` v1.3.0 or later.
+
+    ```go
+    stream, err := client.TTS.Stream(ctx, &fishaudio.StreamParams{
+    	Text: "Hello from a traced request.",
+    })
+    if err != nil {
+    	log.Fatal(err)
+    }
+    audio, err := stream.Collect()
+    traceID := stream.Header.Get("x-fish-trace-id") // also set when Collect fails
+    ```
+
+    The stream that `TTS.StreamWebSocket` returns has the same `Header` field,
+    and `ASR.Transcribe` returns the headers as `result.Header`. `TTS.Convert`
+    returns only the audio; use `TTS.Stream` and `Collect` as above.
+
+  </Tab>
+</Tabs>
+
 ## Speech-to-Text Request IDs
 
 `transcribe-1-pro` and `transcribe-2-pro` responses from `POST /v1/asr` include
@@ -443,7 +535,8 @@ a `request_id` field in the JSON body, on success and on their own error
 responses, and the same value in the `x-request-id` response header. Platform
 errors, such as authentication, credit, and concurrency errors, and errors from
 the network edge do not carry it. Include it when you contact support about a
-transcription request. See
+transcription request. The SDKs return it as `request_id` (Python, TypeScript)
+or `RequestID` (Go) on the transcription result. See
 [Speech to Text](/api-reference/endpoint/openapi-v1/speech-to-text#read-the-response).
 
 ## Enterprise Performance Analysis

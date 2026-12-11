@@ -84,6 +84,7 @@ The list is replaced as a whole on each update, so send every endpoint you want 
 | `post_call` | Up to 5 entries, and their `url` values must be unique. A longer list or a repeated URL is rejected with `422`                                                                                                             |
 | `url`       | Required on every entry. Up to 4000 characters. Must resolve to a public address. Localhost, private-network hosts and hostnames that only a private network could resolve (single-label names, names under `.local`, `.internal`, `.svc` or `.arpa`) are rejected with `422`, and the check is repeated at every delivery                                 |
 | `secret`    | Optional signing key, up to 256 characters, set per entry. **Write-only**: reads return `has_secret: true`, never the value. Omit it (or send `null`) to keep the stored secret for the same `url`; send `""` to remove it |
+| `keep_previous_secret_for_seconds` | Optional, `0` to `604800` (7 days). When `secret` replaces the stored secret, the replaced one keeps signing for this many seconds. See [Rotate the secret](#rotate-the-secret) |
 
 <Note>
   Webhook settings are part of the agent configuration, so they follow the
@@ -93,7 +94,7 @@ The list is replaced as a whole on each update, so send every endpoint you want 
 
 ## Payload
 
-Every payload carries the `event` name, a unique `event_id`, and a `session` object with the session facts. `session_id`, `started_at` and `ended_at` use the same names and carry the same values as the [sessions API](/agents/monitor/conversation-history), apart from the time format described [below](#session-fields-and-the-sessions-api). `call.ended` adds `ended_reason` and `llm_endpoint_errors`. `call.analyzed` adds the `analysis` entity and the transcript `items`. `phone_call.dial_finished` adds top-level `dial_status`, `dial_sip_status`, `dial_sip_reason` and `answered_by`. The `session` object is the same on every event. The `phone_call.dial_finished` example shows it in full, the others are shortened.
+Every payload carries the `event` name, a unique `event_id`, and a `session` object with the session facts. `session_id`, `started_at` and `ended_at` use the same names and carry the same values as the [sessions API](/agents/monitor/conversation-history), apart from the time format described [below](#session-fields-and-the-sessions-api). `call.ended` adds `ended_reason`, `llm_endpoint_errors` and `engine_fallbacks`. `call.analyzed` adds the `analysis` entity and the transcript `items`. `phone_call.dial_finished` adds top-level `dial_status`, `dial_sip_status`, `dial_sip_reason` and `answered_by`. The `session` object is the same on every event. The `phone_call.dial_finished` example shows it in full, the others are shortened.
 
 <CodeGroup>
 
@@ -120,7 +121,8 @@ Every payload carries the `event` name, a unique `event_id`, and a `session` obj
     "config_hash": "sha256:9c41…"
   },
   "ended_reason": "user_hangup",
-  "llm_endpoint_errors": []
+  "llm_endpoint_errors": [],
+  "engine_fallbacks": []
 }
 ```
 
@@ -161,6 +163,7 @@ Every payload carries the `event` name, a unique `event_id`, and a `session` obj
     ],
     "error": null,
     "transcript_incomplete": false,
+    "output_limit_reached": false,
     "finished_at": "2026-07-23T12:05:07.250000Z"
   },
   "items": [
@@ -254,6 +257,8 @@ The webhook's `analysis` also carries fields that the session detail does not. N
 
 `call.ended` also carries `llm_endpoint_errors`. It lists the failures of your [custom LLM](/agents/build/custom-llm#see-what-your-endpoint-returned) endpoint during the session, in the same shape as the [sessions API](/agents/monitor/conversation-history#llm-endpoint-errors). It is empty on platform models. It is `null` in the rare case the list could not be read at delivery time.
 
+`call.ended` also carries `engine_fallbacks`. It lists each time the session did not speak with the speech engine or voice the agent is set up with, oldest first, in the same shape as `engine_fallbacks` in [Get Agent Session](/api-reference/endpoint/agent/get-agent-session). It is empty when the session spoke as the agent is set up, and `null` in the rare case the list could not be read at delivery time.
+
 `dial_status` is `answered`, `busy`, `no_answer`, or `failed`. `dial_sip_status` is the final SIP response code of a call that did not connect and `dial_sip_reason` is the reason text sent with it. Both are `null` on answered calls and when the carrier gave none. See [Why a call did not connect](/agents/telephony/outbound-calls#why-a-call-did-not-connect). `answered_by` is deprecated: answering-machine detection has been removed, so it is `unknown` once the call is answered and `null` before (older events may carry `human` or `voicemail`). These facts also appear on the session, alongside `direction` (`inbound` or `outbound`) and `batch_call_id` (reserved, always `null` today). These session fields are present in every webhook payload, with the dial fields `null` on inbound sessions. The `phone_call.dial_finished` snapshot is taken when the dial resolves, so on an answered call `ended_at` and `duration_seconds` are still `null`. The final numbers arrive with `call.ended`.
 
 `caller_number`, `dialed_number` and `sip_call_id` carry the same values as on the [sessions API](/agents/monitor/conversation-history): the E.164 numbers of the call (person-centric on outbound calls, so `caller_number` is the party you dialed) and the SIP `Call-ID` of the call's INVITE. All three are empty strings on web sessions, and `sip_call_id` is also empty on an unanswered outbound dial. `caller_id_withheld` is `true` when the carrier hid the caller's number; `caller_number` is then an empty string. It is `false` on phone and WhatsApp sessions whose number was shown, on outbound calls, and on calls made before the field existed, and `null` on web and other non-call sessions. It is in every `call.ended`, `call.analyzed` and `phone_call.dial_finished` payload, even where the shortened examples leave it out. How to use it against your carrier's records: [Match calls with your SIP records](/agents/telephony/byo-sip#match-calls-with-your-sip-records).
@@ -262,7 +267,7 @@ The webhook's `analysis` also carries fields that the session detail does not. N
 
 `end_user_id` and `metadata` are echoed exactly as you set them when creating the session. Use them to correlate the event with records in your own system. `branch_id` is deprecated. It is an internal configuration-lineage identifier and is safe to ignore, and it is still sent. What lands in `summary`, `data`, and `criteria_results` is defined by your [analysis configuration](/agents/monitor/post-call-analysis).
 
-The example shows a `completed` analysis. `analysis.status` can also be `skipped` (nothing to analyze: the caller never spoke, or analysis is disabled) or `error` (the run failed, with the cause in `analysis.error`); both arrive with `summary: null` and empty `data` / `criteria_results`. Check the status before reading results.
+The example shows a `completed` analysis. `analysis.status` can also be `skipped` (nothing to analyze: the caller never spoke, or analysis is disabled) or `error` (the run failed, with the cause in `analysis.error`); both arrive with `summary: null` and empty `data` / `criteria_results`. Check the status before reading results. If a `completed` analysis reaches its output length limit, `analysis.output_limit_reached` is `true`. Completed entries are kept. Unreached data fields return `null`, and unreached criteria return `unknown`.
 
 ### Session fields and the sessions API
 
@@ -279,18 +284,126 @@ The times are the same instants as in the sessions API but are written different
 
 ## Verify the signature
 
+### With the SDK
+
+The [Python](/api-reference/sdk/python/webhooks), [JavaScript](/api-reference/sdk/javascript/api-reference#webhooks) and [Go](https://github.com/fishaudio/fish-audio-go/blob/main/docs/guide.md#webhooks-inbound-calls-and-tool-requests) SDKs do every step of the check below. `unwrap()` takes the raw request body, the headers, and the entry's secret, and returns the event: `kind` is its name and `payload` its body. A wrong signature, or one more than 5 minutes old, raises `WebhookSignatureError` (in Go, `webhooks.Unwrap` returns a `*webhooks.SignatureError`). `secret` also takes a list (in Go, pass more secrets), so you can accept the new and the old secret while you [rotate](#rotate-the-secret) it. The inbound call webhook is read the same way.
+
+<CodeGroup>
+
+```python Python
+import os
+
+from flask import Flask, request
+from fishaudio.webhooks import WebhookSignatureError, unwrap
+
+app = Flask(__name__)
+
+
+@app.post("/fish-webhooks")
+def fish_webhooks():
+    try:
+        # The raw body: the signature does not cover parsed JSON.
+        event = unwrap(
+            request.get_data(),
+            request.headers,
+            secret=os.environ["FISH_WEBHOOK_SECRET"],
+        )
+    except WebhookSignatureError:
+        return "", 401
+    if event.kind == "call.ended":
+        payload = event.payload
+        print(payload.session.session_id, payload.ended_reason)
+    return "", 204
+```
+
+```javascript JavaScript
+// app/fish-webhooks/route.js in Next.js. unwrap() takes the
+// body and headers of a Fetch Request in any runtime.
+import {
+  unwrap,
+  WebhookSignatureError,
+} from "fish-audio/webhooks";
+
+export async function POST(request) {
+  // The raw body: the signature does not cover parsed JSON.
+  const body = await request.arrayBuffer();
+  let event;
+  try {
+    event = await unwrap(body, request.headers, {
+      secret: process.env.FISH_WEBHOOK_SECRET,
+    });
+  } catch (error) {
+    if (error instanceof WebhookSignatureError) {
+      return new Response(null, { status: 401 });
+    }
+    throw error;
+  }
+  if (event.kind === "call.ended") {
+    const { session, ended_reason } = event.payload;
+    console.log(session.session_id, ended_reason);
+  }
+  return new Response(null, { status: 204 });
+}
+```
+
+```go Go
+import (
+    "errors"
+    "io"
+    "log"
+    "net/http"
+    "os"
+
+    "github.com/fishaudio/fish-audio-go/webhooks"
+)
+
+func fishWebhooks(w http.ResponseWriter, r *http.Request) {
+    // The raw body: the signature does not cover parsed JSON.
+    body, err := io.ReadAll(r.Body)
+    if err != nil {
+        http.Error(w, "cannot read the body", http.StatusBadRequest)
+        return
+    }
+    event, err := webhooks.Unwrap(body, r.Header, os.Getenv("FISH_WEBHOOK_SECRET"))
+    var forged *webhooks.SignatureError
+    if errors.As(err, &forged) {
+        w.WriteHeader(http.StatusUnauthorized)
+        return
+    }
+    if err != nil {
+        http.Error(w, err.Error(), http.StatusBadRequest)
+        return
+    }
+    if ended := event.Payload.OfCallEnded; ended != nil {
+        reason, _ := ended.EndedReason.Get()
+        log.Println(ended.Session.SessionID, reason)
+    }
+    w.WriteHeader(http.StatusNoContent)
+}
+```
+
+</CodeGroup>
+
+### Without the SDK
+
 When an entry has a `secret`, every request to that endpoint carries a signature header with the send time and an HMAC-SHA256 of `{timestamp}.{raw_body}`, keyed with that entry's own secret:
 
 ```http
 X-Fish-Webhook-Signature: t=1784808000,v1=8693a4b9…
 ```
 
+While a [rotation](#rotate-the-secret) is in progress the header carries two `v1` values, one per secret, the new secret's first:
+
+```http
+X-Fish-Webhook-Signature: t=1784808000,v1=86…,v1=2c…
+```
+
 Every post-call request also carries the event's `X-Fish-Webhook-Id` header, the same value as `event_id` in the body. The body is what is signed, so trust `event_id` in a verified body over the header.
 
 `t` is the Unix time (seconds) the request was sent. Each attempt is signed again with its own timestamp over the same body. `v1` is the hex HMAC. Verify in three steps:
 
-1. Parse `t` and `v1` from the header.
-2. Recompute HMAC-SHA256 over the string `{t}.` followed by the **raw request body bytes** (before any JSON parsing or re-serialization) and compare against `v1` in constant time.
+1. Parse `t` and every `v1` from the header.
+2. Recompute HMAC-SHA256 over the string `{t}.` followed by the **raw request body bytes** (before any JSON parsing or re-serialization) and compare against each `v1` in constant time. Accept the request when any of them matches.
 3. Reject requests whose `t` is more than 5 minutes from your clock. Because the timestamp is inside the MAC, a replayed capture can't be refreshed.
 
 <CodeGroup>
@@ -301,49 +414,77 @@ import crypto from "node:crypto";
 const TOLERANCE_SECONDS = 300;
 
 function verifyWebhook(rawBody, signatureHeader, secret) {
-  const elements = new Map(
-    (signatureHeader ?? "").split(",").map(el => el.split("=", 2))
-  );
-  const timestamp = elements.get("t");
-  const signature = elements.get("v1");
+  if (!secret?.trim()) return false; // a blank key proves nothing
+  const timestamps = [];
+  const signatures = [];
+  for (const element of (signatureHeader ?? "").split(",")) {
+    const [key, ...rest] = element.split("=");
+    if (key === "t") timestamps.push(rest.join("="));
+    else if (key === "v1") signatures.push(rest.join("="));
+  }
+  const timestamp = timestamps[0];
+  if (timestamps.length !== 1 || !/^\d+$/.test(timestamp)) {
+    return false;
+  }
   if (
-    !/^\d+$/.test(timestamp ?? "") ||
-    !/^[0-9a-f]{64}$/.test(signature ?? "")
+    Math.abs(Date.now() / 1000 - Number(timestamp)) >
+    TOLERANCE_SECONDS
   ) {
     return false;
   }
-  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > TOLERANCE_SECONDS) {
-    return false;
-  }
-  const expected = crypto
-    .createHmac("sha256", secret)
-    .update(`${timestamp}.`)
-    .update(rawBody)
-    .digest("hex");
-  return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+  const expected = Buffer.from(
+    crypto
+      .createHmac("sha256", secret)
+      .update(`${timestamp}.`)
+      .update(rawBody)
+      .digest("hex")
+  );
+  return signatures.some(
+    signature =>
+      /^[0-9a-f]{64}$/.test(signature) &&
+      crypto.timingSafeEqual(
+        Buffer.from(signature),
+        expected
+      )
+  );
 }
 ```
 
 ```python Python
 import hashlib
 import hmac
+import re
 import time
 
 TOLERANCE_SECONDS = 300
 
-def verify_webhook(raw_body: bytes, signature_header: str, secret: str) -> bool:
-    elements = dict(
-        el.split("=", 1) for el in (signature_header or "").split(",") if "=" in el
-    )
-    timestamp = elements.get("t", "")
-    signature = elements.get("v1", "")
-    if not timestamp.isdigit():
+def verify_webhook(
+    raw_body: bytes, signature_header: str, secret: str
+) -> bool:
+    if not secret.strip():  # a blank key proves nothing
+        return False
+    timestamps, signatures = [], []
+    for element in (signature_header or "").split(","):
+        key, _, value = element.partition("=")
+        if key == "t":
+            timestamps.append(value)
+        elif key == "v1":
+            signatures.append(value)
+    if len(timestamps) != 1:
+        return False
+    timestamp = timestamps[0]
+    if not re.fullmatch(r"[0-9]+", timestamp):
         return False
     if abs(time.time() - int(timestamp)) > TOLERANCE_SECONDS:
         return False
     signed = f"{timestamp}.".encode() + raw_body
-    expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(signature.encode(), expected.encode())
+    expected = hmac.new(
+        secret.encode(), signed, hashlib.sha256
+    ).hexdigest()
+    return any(
+        hmac.compare_digest(v1.encode(), expected.encode())
+        for v1 in signatures
+    )
 ```
 
 </CodeGroup>
@@ -358,6 +499,30 @@ def verify_webhook(raw_body: bytes, signature_header: str, secret: str) -> bool:
   `v1`. Parse the elements you know and ignore the rest, as the snippets above
   do.
 </Note>
+
+### Rotate the secret
+
+To replace a secret without failing deliveries, send the new `secret` together with `keep_previous_secret_for_seconds`. For that many seconds, counted from the update, every request is signed with both secrets, so your endpoint verifies with either one while you deploy the new secret:
+
+```json
+{
+  "webhooks": {
+    "post_call": [
+      {
+        "url": "https://example.com/fish-webhooks",
+        "secret": "your-new-signing-secret",
+        "keep_previous_secret_for_seconds": 86400
+      }
+    ]
+  }
+}
+```
+
+Without `keep_previous_secret_for_seconds`, a new secret replaces the old one at once. While the window is open, reads of the entry return `previous_secret_expires_at`. Sending the entry again without a `secret` keeps the window open; sending `keep_previous_secret_for_seconds: 0` without a new secret ends it. The inbound call webhook's `conversation_init` takes the same field. Like other webhook settings, the change applies to calls after the next [publish](/agents/deploy/versions-publishing).
+
+Calls that started before that publish keep the secrets of the version they ran on. Their deliveries, retries included, are signed with the old secret only, even after the window has closed. A call lasts at most an hour and a delivery is given up after a day, so keep accepting the old secret for two days after you publish, whatever the window.
+
+One case has no time limit: when you [run the analysis again](/api-reference/endpoint/agent/rerun-session-analysis) for a call from before the publish, its `call.analyzed` is signed with that call's version's secrets, which is the old secret once its window has closed. Keep the old secret while you may still rerun such calls, or that delivery fails verification. Rolling the agent back to a version from before the change also brings back its secret.
 
 ## Delivery semantics
 
@@ -428,6 +593,7 @@ curl --request PATCH https://api.fish.audio/v1/agent/agents/YOUR_AGENT_ID/config
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `url`             | Required. Same rules as a `post_call` URL: up to 4000 characters, public address only                                                                                              |
 | `secret`          | Optional signing key, up to 256 characters. Write-only: reads return `has_secret`. When set, requests carry the same [signature header](#verify-the-signature) as post-call events |
+| `keep_previous_secret_for_seconds` | Optional. Same as on a `post_call` entry: see [Rotate the secret](#rotate-the-secret) |
 | `timeout_seconds` | How long the platform waits for your response before connecting the call without variables. `1` to `8`, default `5`                                                                |
 
 Send `"conversation_init": null` to remove the endpoint. Like the rest of the configuration, the change applies to phone calls after the next [publish](/agents/deploy/versions-publishing).
