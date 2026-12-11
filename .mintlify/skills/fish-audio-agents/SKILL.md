@@ -252,7 +252,7 @@ Errors come back as JSON `{ "status": ..., "message": ... }`. A `422` is a list 
 | `409` | `This number is already on the platform` | Pick another number from the search. |
 | `422` | Field errors (`loc` names the field) | Fix those fields. Common causes: `system_prompt` over its model's cap (64,000 tokens, 32,000 on `google/gemma-4-26b-a4b-it`); an explicit `null` in a `PATCH` (omit the field to keep it, send `""` to clear text); an unknown field. |
 | `422` on `/phone-calls` | `reason` such as `destination_not_allowed` | The destination is refused. See `agents/telephony/outbound-calls`, section Errors. |
-| `502`, `503` | An upstream or platform dependency failed | Retry with backoff. A failed number purchase leaves a row with status `error` that is safe to release. |
+| `502` | An upstream dependency failed | Retry with backoff. A failed number purchase leaves a row with status `error` that is safe to release. |
 
 ## Where to look next
 
