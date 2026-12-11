@@ -47,7 +47,7 @@ Required headers:
 
 Optional headers:
 
-- `model`: always send it, and use `s3-pro`, the recommended model. Other values: `s3-pro-free` (the same model at $0 under fair-use limits, for testing, prototyping, and development; `latency: "low"` is not available), `drama-3`, `s2.1-pro`, `s2-pro`, and `s1` (deprecated: S1 will be retired on December 31, 2026, and after that date requests that specify `s1` are served by `s3-pro`; migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`). The header is optional only for backward compatibility: a request without it, or with a value the API does not recognize, is not rejected but is served and billed as `s2.1-pro`, a legacy model. Do not rely on that.
+- `model`: always send it, and use `s3-pro`, the recommended model. Other values: `s3-pro-free` (the same model at $0 under fair-use limits, for testing, prototyping, and development; `latency: "low"` is not available), `drama-3`, `s2.1-pro`, `s2-pro`, and `s1` (deprecated: S1 will be retired on December 31, 2026, and after that date requests that specify `s1` are served by `s3-pro`; migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`). The header is optional only for backward compatibility: a request without it, or with a value the API does not recognize, is not rejected but is served and billed as `s3-pro`. Do not rely on that.
 
 Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set by `format`. Write to a file or pipe to a player. There is **no JSON wrapper** on success.
 
@@ -507,7 +507,7 @@ For low-latency / streaming TTS (e.g. LLM token stream → speech). All frames a
 ### Connection headers
 
 - `Authorization: Bearer <FISH_API_KEY>`
-- `model`: send `s3-pro` (recommended). `s3-pro-free` is the free tier. Other values: `drama-3`, `s2.1-pro`, `s2-pro`, `s1` (deprecated, retires December 31, 2026, then served by `s3-pro`). A request without the header, or with an unrecognized value, is served as `s2.1-pro`.
+- `model`: send `s3-pro` (recommended). `s3-pro-free` is the free tier. Other values: `drama-3`, `s2.1-pro`, `s2-pro`, `s1` (deprecated, retires December 31, 2026, then served by `s3-pro`). A request without the header, or with an unrecognized value, is served as `s3-pro`.
 
 ### Event sequence
 
