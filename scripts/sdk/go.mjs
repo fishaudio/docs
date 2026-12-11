@@ -126,7 +126,7 @@ class Emitter {
         `${where}: ${name} is a name the SDK already has; name it in overlay.yaml`
       );
     }
-    if (this.declared.has(name) || this.enums.has(name)) {
+    if (this.declared.has(name) || this.enums.has(name) || this.unions.has(name)) {
       throw new Error(`${where}: two types named ${name}`);
     }
   }
