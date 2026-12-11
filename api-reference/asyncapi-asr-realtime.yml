@@ -10,7 +10,7 @@ info:
 
     The realtime speech-to-text endpoint streams audio in and transcripts out:
 
-    1. **Client** connects to `/v1/asr/realtime` with auth headers
+    1. **Client** connects to `/v1/asr/realtime`: from a server with the `Authorization` and `model` headers, from a browser with an `ek-fish-` token and `?model=`
     2. **Client** sends `config`, and the **Server** answers with `session_started`
     3. **Client** streams `audio` messages
     4. **Server** sends turn events (`speech_start`, `user_turn_taken`, `eager_end_of_turn`) and a `committed` transcript per turn
@@ -94,7 +94,20 @@ channels:
                 - transcribe-stream-1
                 - transcribe-stream-2
               default: transcribe-stream-1
-              description: Realtime speech-to-text model. Optional; `transcribe-stream-1` is the default. Send `transcribe-stream-2`, written exactly, to select it; any other value, or no header, gets `transcribe-stream-1`. The legacy name `transcribe-1-pro-realtime` reaches `transcribe-stream-1`.
+              description: Realtime speech-to-text model. Optional; `transcribe-stream-1` is the default. Send `transcribe-stream-2`, written exactly, to select it; any other value, or no model, gets `transcribe-stream-1`. A browser, which cannot send headers, uses the `model` query parameter instead.
+        query:
+          type: object
+          properties:
+            model:
+              type: string
+              enum:
+                - transcribe-stream-1
+                - transcribe-stream-2
+              default: transcribe-stream-1
+              description: The model, for a client that cannot send the `model` header, such as a browser. Same values and default as the header. If you also send the header, or the `"model", "<name>"` pair in `Sec-WebSocket-Protocol`, the values must be identical, or the upgrade is refused with `400` (`conflicting_model`). A repeated or malformed value is refused with `400` (`invalid_model_parameter`).
+            token:
+              type: string
+              description: A single-use `ek-fish-` token, for a client that cannot set `Sec-WebSocket-Protocol`. Prefer `["bearer", token]` as the subprotocol list. Any other credential here is refused with `400` (`long_lived_key_in_query_forbidden`).
     description: |
       Realtime speech-to-text channel. Clients stream audio and receive
       transcripts turn by turn, with turn detection, optional live drafts and
@@ -104,6 +117,14 @@ channels:
       - `Authorization: Bearer <api_key>` - Required for authentication (see security section)
       - `model: transcribe-stream-1` - Optional; the default
       - `model: transcribe-stream-2` - Selects `transcribe-stream-2`
+
+      ## From a browser
+      A browser `WebSocket` cannot send headers. Pass a single-use `ek-fish-`
+      token as the subprotocol list `["bearer", token]`, and the model as
+      `?model=transcribe-stream-2` in the URL (or the pair
+      `"model", "transcribe-stream-2"` in the subprotocol list). A token's
+      `max_session_duration_seconds` (default 3,600) can end the session
+      before its 3-hour limit, with close 4008.
 
       Every message in both directions is one MessagePack map in a binary
       frame, with a `type` field. Send `config` first, wait for
@@ -486,7 +507,7 @@ components:
             description: Same as the `x-request-id` response header. Include it when you contact support.
           config:
             type: object
-            description: The effective configuration, with defaults filled in.
+            description: The effective configuration, with defaults filled in. `model` names the model that serves the session.
           limits:
             $ref: "#/components/schemas/AsrLimits"
       description: |
@@ -1550,3 +1571,7 @@ components:
 
         Pass the token in the Authorization header:
         `Authorization: Bearer YOUR_API_KEY`
+
+        From a browser, use a single-use `ek-fish-` token minted on your
+        backend with `POST /v1/auth/tokens`, passed as the WebSocket
+        subprotocol list `["bearer", token]` (or as `?token=`).
