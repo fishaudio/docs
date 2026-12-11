@@ -60,10 +60,60 @@ const CASES = {
   ],
   "a credential marked in a request": [
     ({ spec }) =>
-      (spec.components.schemas.AgentTransferDestinationPatch.properties.auth_password[
+      (spec.components.schemas.PublicSipNumberImportPayload.properties.inbound_auth_password[
         "x-sensitive"
       ] = true),
-    /auth_password: x-sensitive is for a string in a response/,
+    /inbound_auth_password: x-sensitive here is not hidden/,
+  ],
+  "a credential mark on a map of objects": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.mirrors = {
+        type: "object",
+        additionalProperties: { type: "object" },
+        "x-sensitive": true,
+      }),
+    /mirrors: x-sensitive is for a string or a map of strings/,
+  ],
+  "a map of headers in a response with no decision": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.cdn_headers = {
+        type: "object",
+        additionalProperties: { type: "string" },
+      }),
+    /AgentBackgroundSoundPreview\.cdn_headers: the name looks like a credential or headers/,
+  ],
+  "a list of tokens in a response with no decision": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.backup_tokens = {
+        type: "array",
+        items: { type: "string" },
+      }),
+    /AgentBackgroundSoundPreview\.backup_tokens: the name looks like a credential/,
+  ],
+  "a mark that is not true or false": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.secret_value = {
+        type: "string",
+        "x-sensitive": null,
+      }),
+    /secret_value: x-sensitive is true or false, not null/,
+  ],
+  "a credential name in a response with no decision": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/background-sounds/{asset_id}/preview"].get.responses[
+        "200"
+      ].content["application/json"].schema.properties.download_token = {
+        anyOf: [{ type: "string" }, { type: "null" }],
+      }),
+    /AgentBackgroundSoundPreview\.download_token: the name looks like a credential/,
   ],
   "a credential marked inside a field": [
     ({ spec }) =>
@@ -261,12 +311,53 @@ test("each credential is found where the response holds it", () => {
       .filter(o => o.response.sensitive?.length)
       .map(o => [o.name, o.response.sensitive.map(p => p.join("."))])
   );
+  const headers = [
+    "conversation.transfer_destinations.*.headers.*",
+    "llm.custom.headers.*",
+    "llm.fallback.models.*.custom.headers.*",
+  ];
+  const template = [
+    "conversation.transfer_destinations.*.headers.*",
+    "conversation.transfer_destinations.*.auth_password",
+    "webhooks.conversation_init.secret",
+    "webhooks.post_call.*.secret",
+    "llm.custom.api_key",
+    "llm.custom.headers.*",
+    "llm.fallback.models.*.custom.api_key",
+    "llm.fallback.models.*.custom.headers.*",
+  ];
   assert.deepEqual(paths, {
+    "agents.publish": headers.map(p => `config.${p}`),
+    "agents.config.get": headers,
+    "agents.config.update": headers,
+    "agents.versions.get": headers.map(p => `config.${p}`),
+    "agents.tools.create": ["headers.*.value"],
+    "agents.tools.get": ["headers.*.value"],
+    "agents.tools.update": ["headers.*.value"],
+    "agents.tools.test": ["response_headers.*"],
     "agents.tools.rotate_signing_secret": ["secret"],
+    "agents.phone_numbers.list": ["phone_numbers.*.termination_headers.*"],
+    "agents.phone_numbers.create": ["termination_headers.*"],
+    "agents.phone_numbers.get": ["termination_headers.*"],
+    "agents.phone_numbers.update": ["termination_headers.*"],
+    "agents.phone_numbers.update_sip_config": ["termination_headers.*"],
+    "agents.whatsapp_accounts.list": [
+      "accounts.*.webhook_verify_token",
+      "accounts.*.phone_numbers.*.termination_headers.*",
+    ],
+    "agents.whatsapp_accounts.create": [
+      "webhook_verify_token",
+      "phone_numbers.*.termination_headers.*",
+    ],
+    "agents.whatsapp_accounts.get": [
+      "webhook_verify_token",
+      "phone_numbers.*.termination_headers.*",
+    ],
     "agents.sessions.create": ["token"],
     "agents.sessions.listen": ["token"],
     "agents.sessions.get_recording": ["tracks.*.url", "transfers.*.tracks.*.url"],
     "agents.background_sounds.get_preview": ["url"],
+    "agents.templates.get": template.map(p => `content.*.config.${p}`),
   });
 });
 
