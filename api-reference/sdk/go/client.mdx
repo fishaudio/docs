@@ -30,7 +30,7 @@ The default model, s3\-pro, is billed. With no API credit, set Model: fishaudio.
 
 The services are client.TTS \(text\-to\-speech, also over a WebSocket\), client.ASR \(speech\-to\-text, also realtime\), client.Voices \(voice models\), client.Account \(API credit\) and client.Agents \(voice agents; package webhooks checks the requests they send to your server\).
 
-An HTTP error response, including a refused WebSocket connection, is an \*APIError, or a typed error such as \*PaymentRequiredError that wraps it. An error the server sends on an open WebSocket stream is a \*WebSocketError \(text\-to\-speech\) or an \*ASRRealtimeError \(realtime transcription\). Match them with errors.As.
+An HTTP error response, including a refused WebSocket connection, is an \*APIError, or a typed error such as \*PaymentRequiredError that wraps it. If the connection fails or times out before an HTTP response or during a WebSocket dial, errors.As finds an \*APIConnectionError. If the caller's context ends the call, check the context error or its cause instead. An error the server sends on an open WebSocket stream is a \*WebSocketError \(text\-to\-speech\) or an \*ASRRealtimeError \(realtime transcription\). Match them with errors.As.
 
 The guide with usage examples is https://github.com/fishaudio/fish-audio-go/blob/main/docs/guide.md and the API documentation is https://docs.fish.audio.
 
@@ -83,6 +83,59 @@ func Strings(v ...string) *[]string
 ```
 
 Strings returns a pointer to a slice of the given strings, for optional list settings such as ASRRealtimeParams.LanguageHints. Such a setting is a pointer so that the parameter struct stays comparable with ==.
+
+<a id="APIConnectionError"></a>
+## type APIConnectionError
+
+APIConnectionError is returned when a call got no answer from the API because the connection failed: it could not be opened \(refused, host not found, TLS handshake, proxy\), it was lost before the response arrived, or it timed out. It is returned by every service: text to speech and speech to text over HTTP and the opening of their WebSocket streams, voices, account, client.Agents and Client.Request. client.Agents and Client.Request also return it when the connection is lost while they read a 2xx response body, as they read the whole body before they return.
+
+It is not returned when the call's context was canceled or its deadline passed: errors.Is then finds ctx.Err\(\) or, for a context canceled with a cause \(context.WithCancelCause\), the cause. Nor is it returned for an HTTP error status \(an \*APIError\), or for a failure on a WebSocket stream that has opened.
+
+Find it with errors.As. It may be inside an error of another type, which keeps the type it had before this error existed: the \*url.Error that Voices.Create and Voices.Update return, and the \*WebSocketError of ASR.StreamWebSocket. Unwrap gives the underlying error, so errors.Is and errors.As still find the transport's error, such as syscall.ECONNREFUSED, a \*net.OpError or a \*url.Error.
+
+A failed connection does not tell whether the API received the request: a connection lost after the request went out may have been processed, and the message then says so for a write. client.Agents and Client.Request already send a read again on a failed connection \(see WithMaxRetries\); send a write again only if doing it twice is safe.
+
+```go
+type APIConnectionError struct {
+    // contains filtered or unexported fields
+}
+```
+
+<a id="APIConnectionError.Error"></a>
+### func \(\*APIConnectionError\) Error
+
+```go
+func (e *APIConnectionError) Error() string
+```
+
+Error returns the error's text: the call's message with the underlying error's text in it, the same text as before this type existed.
+
+<a id="APIConnectionError.IsFishAudioError"></a>
+### func \(\*APIConnectionError\) IsFishAudioError
+
+```go
+func (e *APIConnectionError) IsFishAudioError()
+```
+
+IsFishAudioError marks it as an error of the SDK.
+
+<a id="APIConnectionError.Timeout"></a>
+### func \(\*APIConnectionError\) Timeout
+
+```go
+func (e *APIConnectionError) Timeout() bool
+```
+
+Timeout reports whether the connection failed because a time limit ran out: the SDK's own \(WithTimeout, RequestOptions.Timeout, the default limit of text to speech, the 45 s limit on opening a WebSocket\) or one of the transport's. It is never the call's context: a canceled context or one whose deadline passed gives no APIConnectionError.
+
+<a id="APIConnectionError.Unwrap"></a>
+### func \(\*APIConnectionError\) Unwrap
+
+```go
+func (e *APIConnectionError) Unwrap() error
+```
+
+Unwrap returns the underlying error.
 
 <a id="ASRCommittedEvent"></a>
 ## type ASRCommittedEvent
@@ -1368,7 +1421,7 @@ In the default case the SDK stops a text\-to\-speech request by canceling its co
 func WithMaxRetries(n int) ClientOption
 ```
 
-WithMaxRetries sets how many times a call of client.Agents that may be sent again is sent again, at most: a read, on a lost connection, 408, 429 or 5xx, and a dial \(Agents.Calls.Create\) also while its first attempt is in progress. The default is 2; 0 turns it off. Other writes are always sent once. Text to speech, speech to text, voices and account calls are not affected.
+WithMaxRetries sets how many times a call of client.Agents, or a GET sent with Client.Request, that may be sent again is sent again, at most: a read, on an \*APIConnectionError that is not a timeout \(no answer, or one lost while it was read\), 408, 429 or 5xx, and a dial \(Agents.Calls.Create\) also while its first attempt is in progress. The default is 2; 0 turns it off. Other writes, and Client.Request with another method, are always sent once. Text to speech, speech to text, voices and account calls are not affected.
 
 <a id="WithTimeout"></a>
 ### func WithTimeout
