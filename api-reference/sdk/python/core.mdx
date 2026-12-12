@@ -335,6 +335,135 @@ it with ``async for`` to get every item. Nothing is sent before that.
 
 OMIT sentinel for distinguishing None from not-provided parameters.
 
+<a id="fishaudio.core._lost"></a>
+
+# fishaudio.core.\_lost
+
+What the message of a lost connection on a write says to do.
+
+When the connection breaks or times out after a write may have reached the
+API, ``send()`` adds one sentence to the error's message. The sentence depends
+on the kind of write, as tested against the live API: a second ``POST`` of a
+create makes a second object, a second ``PATCH`` of an update changes nothing
+more, a second ``DELETE`` answers 404, and so on. Every write operation of the
+SDK has its tag in ``LOST``; one without a tag, and any write sent with
+``client.request()``, gets ``OTHER``, which says only to check.
+
+<a id="fishaudio.core._lost.Lost"></a>
+
+## Lost Objects
+
+```python
+@dataclass(frozen=True)
+class Lost()
+```
+
+The kind of a write, for the message of a lost connection.
+
+<a id="fishaudio.core._lost.Lost.noun"></a>
+
+#### noun
+
+For ``create``: the object, such as ``voice``. For ``billed``:
+``audio`` (text to speech) or ``transcript`` (speech to text).
+
+<a id="fishaudio.core._lost.Lost.plural"></a>
+
+#### plural
+
+For ``create``: the objects, such as ``voices``.
+
+<a id="fishaudio.core._lost.create"></a>
+
+#### create
+
+```python
+def create(noun: str, plural: str) -> Lost
+```
+
+A create: each send makes a new object with a new id.
+
+<a id="fishaudio.core._lost.billed"></a>
+
+#### billed
+
+```python
+def billed(what: Literal["audio", "transcript"]) -> Lost
+```
+
+Text to speech (``audio``) or speech to text (``transcript``): safe to
+send again, but a resend may be billed twice.
+
+<a id="fishaudio.core._lost.UPDATE"></a>
+
+#### UPDATE
+
+The same request twice gives the same result.
+
+<a id="fishaudio.core._lost.DELETE"></a>
+
+#### DELETE
+
+A second send answers 404.
+
+<a id="fishaudio.core._lost.KEYED"></a>
+
+#### KEYED
+
+The API acts once per idempotency key for 24 hours. Only with the caller's own key;
+with a key the SDK made, as ``OTHER``.
+
+<a id="fishaudio.core._lost.OTHER"></a>
+
+#### OTHER
+
+Anything else: check before sending again.
+
+<a id="fishaudio.core._lost.LOST"></a>
+
+#### LOST
+
+The tag of every write operation of the SDK, by method and path template.
+
+<a id="fishaudio.core._lost.tag"></a>
+
+#### tag
+
+```python
+def tag(method: str, template: str) -> Lost
+```
+
+The tag of the operation ``method template``; ``OTHER`` for one
+without a tag.
+
+<a id="fishaudio.core._lost.note"></a>
+
+#### note
+
+```python
+def note(lost: Lost, operation: str, keyed: bool) -> str
+```
+
+The sentence for a lost connection on a write.
+
+**Arguments**:
+
+- `lost` - The kind of the write
+- `operation` - Its method and path template, such as
+  ``POST /v1/agent/agents/{agent_id}/publish``
+- `keyed` - Whether the caller gave the idempotency key (for ``KEYED``)
+
+<a id="fishaudio.core._lost.operation_of"></a>
+
+#### operation\_of
+
+```python
+def operation_of(method: str, template: str) -> str
+```
+
+``METHOD template``, without a query or fragment, as error messages
+name an operation.
+
 <a id="fishaudio.core.client_wrapper"></a>
 
 # fishaudio.core.client\_wrapper
@@ -348,27 +477,52 @@ HTTP client wrapper for managing requests and authentication.
 A file to upload: a ``Path``, an open binary file, or a tuple of file name,
 content and optionally content type. The API needs the file's name.
 
+<a id="fishaudio.core.client_wrapper.MsgpackField"></a>
+
+#### MsgpackField
+
+Encodes one additional body field of a MessagePack body, by its name:
+returns the value to send, or raises TypeError.
+
+<a id="fishaudio.core.client_wrapper.Parts"></a>
+
+#### Parts
+
+The files of a multipart form for ``send(parts=...)``, as ``(field, file)``
+pairs in order: a field may repeat and each file is sent as httpx takes it
+(bytes without a name are sent as ``upload``). Only the SDK's own calls that
+sent such a form before the shared core use it; ``files`` checks each file.
+
 <a id="fishaudio.core.client_wrapper.iter_body"></a>
 
 #### iter\_body
 
 ```python
-def iter_body(response: httpx.Response) -> Iterator[bytes]
+def iter_body(response: httpx.Response) -> _Body
 ```
 
-``response.iter_bytes()``, with a connection that breaks off raising
-``APIConnectionError`` as on the request itself, with the response's
-trace id.
+The body of a response that ``send(stream=True)`` returned, each chunk
+as soon as httpx reads it (no empty chunk). The wait for the next bytes is
+limited by the read timeout of the request, not the whole body. A
+connection that breaks raises ``APIConnectionError``, one that times out
+``APITimeoutError``; for a write whose request may have reached the API,
+the message ends with the sentence of its kind of call. The response
+is closed when the body ends, an error is raised, or the iterator is
+closed, also before its first read. An iterator that is dropped unread
+without ``close()`` leaves the response open, as before: closing it from a
+finalizer could take httpx's pool lock on a thread that already holds it.
 
 <a id="fishaudio.core.client_wrapper.aiter_body"></a>
 
 #### aiter\_body
 
 ```python
-async def aiter_body(response: httpx.Response) -> AsyncIterator[bytes]
+def aiter_body(response: httpx.Response) -> _AsyncBody
 ```
 
-``response.aiter_bytes()``, as ``iter_body``.
+``iter_body`` for ``AsyncClientWrapper.send(stream=True)``, closed with
+``aclose()``. A finalizer cannot await, so an unread iterator that is
+dropped leaves the response open.
 
 <a id="fishaudio.core.client_wrapper.PRODUCT"></a>
 
@@ -451,13 +605,6 @@ casing), or else one set on a user-supplied httpx client, is appended
 to the SDK's own. ``Authorization`` and ``User-Agent`` are each sent
 once: given in two spellings, the last one given is used.
 
-<a id="fishaudio.core.client_wrapper.MsgpackField"></a>
-
-#### MsgpackField
-
-Encodes one additional body field of a MessagePack body, by its name:
-returns the value to send, or raises TypeError.
-
 <a id="fishaudio.core.client_wrapper.ClientWrapper"></a>
 
 ## ClientWrapper Objects
@@ -510,20 +657,24 @@ Make an HTTP request with error handling.
 #### send
 
 ```python
-def send(
-        method: str,
-        path: str,
-        *,
-        path_params: Optional[Mapping[str, Union[str, int]]] = None,
-        query: Optional[Mapping[str, Any]] = None,
-        body: Any = None,
-        form: Optional[Mapping[str, Any]] = None,
-        files: Optional[Mapping[str, Any]] = None,
-        retry: Retry = "never",
-        idempotency_key: Optional[str] = None,
-        timeout: Optional[float] = None,
-        request_options: Optional[RequestOptionsLike] = None
-) -> httpx.Response
+def send(method: str,
+         path: str,
+         *,
+         path_params: Optional[Mapping[str, Union[str, int]]] = None,
+         query: Optional[Mapping[str, Any]] = None,
+         body: Any = None,
+         form: Optional[Mapping[str, Any]] = None,
+         files: Optional[Mapping[str, Any]] = None,
+         parts: Optional[Parts] = None,
+         msgpack: Optional[Mapping[str, Any]] = None,
+         msgpack_field: Optional[MsgpackField] = None,
+         headers: Optional[Mapping[str, str]] = None,
+         retry: Retry = "never",
+         idempotency_key: Optional[str] = None,
+         timeout: Optional[float] = None,
+         request_options: Optional[RequestOptionsLike] = None,
+         stream: bool = False,
+         lost: Optional[Lost] = None) -> httpx.Response
 ```
 
 Send one operation of the API, again if ``retry`` allows it.
@@ -535,12 +686,28 @@ Send one operation of the API, again if ``retry`` allows it.
 - `path_params` - The ids, by name
 - `query` - Query parameters. OMIT and None are not sent
 - `body` - JSON body. At its top level OMIT is not sent; None is null
-- `form` - Form fields. OMIT and None are not sent
-- `files` - Files of a multipart form
+- `form` - Form fields. OMIT and None are not sent; a list is sent
+  as one field per item
+- `files` - Files of a multipart form, by field, each with its name
+- `parts` - Files of a multipart form in order (``Parts``)
+- `msgpack` - MessagePack body, with the additional body fields of
+  ``request_options`` over its top-level fields
+- `msgpack_field` - Encodes one additional field of ``msgpack``
+- `headers` - Headers of the operation, such as ``model``; they win
+  over those of ``request_options``
 - `retry` - When the request is sent again
 - `idempotency_key` - The caller's key, for ``retry="idempotency"``
 - `timeout` - Seconds, for an operation slower than the client's default
 - `request_options` - Request-level overrides
+- `stream` - Return once the response headers arrive and leave the
+  body for ``iter_body`` to read, which closes the response.
+  An error status still reads its body and raises here, so
+  ``retry`` resends it as without ``stream``. Once a 2xx has
+  arrived, ``send`` has returned: a break while the body is
+  read raises from ``iter_body`` and is never sent again
+- `lost` - What the message of a lost connection on a write says
+  to do (``_lost``). By default the tag of the operation in
+  ``_lost.LOST``, else ``OTHER``
   
 
 **Raises**:
@@ -638,20 +805,24 @@ Make an async HTTP request with error handling.
 #### send
 
 ```python
-async def send(
-        method: str,
-        path: str,
-        *,
-        path_params: Optional[Mapping[str, Union[str, int]]] = None,
-        query: Optional[Mapping[str, Any]] = None,
-        body: Any = None,
-        form: Optional[Mapping[str, Any]] = None,
-        files: Optional[Mapping[str, Any]] = None,
-        retry: Retry = "never",
-        idempotency_key: Optional[str] = None,
-        timeout: Optional[float] = None,
-        request_options: Optional[RequestOptionsLike] = None
-) -> httpx.Response
+async def send(method: str,
+               path: str,
+               *,
+               path_params: Optional[Mapping[str, Union[str, int]]] = None,
+               query: Optional[Mapping[str, Any]] = None,
+               body: Any = None,
+               form: Optional[Mapping[str, Any]] = None,
+               files: Optional[Mapping[str, Any]] = None,
+               parts: Optional[Parts] = None,
+               msgpack: Optional[Mapping[str, Any]] = None,
+               msgpack_field: Optional[MsgpackField] = None,
+               headers: Optional[Mapping[str, str]] = None,
+               retry: Retry = "never",
+               idempotency_key: Optional[str] = None,
+               timeout: Optional[float] = None,
+               request_options: Optional[RequestOptionsLike] = None,
+               stream: bool = False,
+               lost: Optional[Lost] = None) -> httpx.Response
 ```
 
 Send one operation of the API, again if ``retry`` allows it.
@@ -663,12 +834,28 @@ Send one operation of the API, again if ``retry`` allows it.
 - `path_params` - The ids, by name
 - `query` - Query parameters. OMIT and None are not sent
 - `body` - JSON body. At its top level OMIT is not sent; None is null
-- `form` - Form fields. OMIT and None are not sent
-- `files` - Files of a multipart form
+- `form` - Form fields. OMIT and None are not sent; a list is sent
+  as one field per item
+- `files` - Files of a multipart form, by field, each with its name
+- `parts` - Files of a multipart form in order (``Parts``)
+- `msgpack` - MessagePack body, with the additional body fields of
+  ``request_options`` over its top-level fields
+- `msgpack_field` - Encodes one additional field of ``msgpack``
+- `headers` - Headers of the operation, such as ``model``; they win
+  over those of ``request_options``
 - `retry` - When the request is sent again
 - `idempotency_key` - The caller's key, for ``retry="idempotency"``
 - `timeout` - Seconds, for an operation slower than the client's default
 - `request_options` - Request-level overrides
+- `stream` - Return once the response headers arrive and leave the
+  body for ``aiter_body`` to read, which closes the response.
+  An error status still reads its body and raises here, so
+  ``retry`` resends it as without ``stream``. Once a 2xx has
+  arrived, ``send`` has returned: a break while the body is
+  read raises from ``aiter_body`` and is never sent again
+- `lost` - What the message of a lost connection on a write says
+  to do (``_lost``). By default the tag of the operation in
+  ``_lost.LOST``, else ``OTHER``
   
 
 **Raises**:
