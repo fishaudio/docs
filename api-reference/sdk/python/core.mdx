@@ -244,61 +244,25 @@ def disconnect_message(code: int, reason: Optional[str]) -> str
 The error text for a connection that closed with ``code`` and ``reason``
 while the SDK still expected messages.
 
-<a id="fishaudio.core._sse"></a>
-
-# fishaudio.core.\_sse
-
-Minimal Server-Sent Events decoder.
-
-<a id="fishaudio.core._sse.ServerSentEvent"></a>
-
-## ServerSentEvent Objects
-
-```python
-class ServerSentEvent(NamedTuple)
-```
-
-One dispatched SSE event.
-
-<a id="fishaudio.core._sse.SSEDecoder"></a>
-
-## SSEDecoder Objects
-
-```python
-class SSEDecoder()
-```
-
-Incrementally decode a Server-Sent Events byte stream.
-
-Feed raw response bytes with `feed()`; each call returns the events that
-were completed by those bytes. Lines end with CRLF, LF or CR, the three
-endings the SSE specification allows; other Unicode line separators stay
-inside the payload. An event left unterminated when the stream ends is
-dropped, as the specification requires.
-
-<a id="fishaudio.core._sse.SSEDecoder.feed"></a>
-
-#### feed
-
-```python
-def feed(chunk: bytes) -> list[ServerSentEvent]
-```
-
-Add bytes from the stream and return the events they complete.
-
 <a id="fishaudio.core.pagination"></a>
 
 # fishaudio.core.pagination
 
 Pages of list operations.
 
-<a id="fishaudio.core.pagination._BasePage"></a>
+<a id="fishaudio.core.pagination.Page"></a>
 
-## \_BasePage Objects
+## Page Objects
 
 ```python
-class _BasePage(Generic[T])
+class Page(Generic[T])
 ```
+
+One page of a list.
+
+Loop over it to get the items of this page and of every later one, which
+are requested as the loop reaches them. Read ``items`` for this page only.
+Other fields of the API's response are attributes under their own names.
 
 **Attributes**:
 
@@ -308,7 +272,40 @@ class _BasePage(Generic[T])
   last page
 - `total` - How many items there are on all pages, if the API counted them
 
-<a id="fishaudio.core.pagination._BasePage.to_dict"></a>
+<a id="fishaudio.core.pagination.Page.to_dict"></a>
+
+#### to\_dict
+
+```python
+def to_dict() -> dict[str, Any]
+```
+
+The JSON object exactly as the API sent it, as a new dict.
+
+<a id="fishaudio.core.pagination.AsyncPage"></a>
+
+## AsyncPage Objects
+
+```python
+class AsyncPage(Generic[T])
+```
+
+One page of a list.
+
+Loop over it with ``async for`` to get the items of this page and of every
+later one, which are requested as the loop reaches them. Read ``items`` for
+this page only. Other fields of the API's response are attributes under
+their own names.
+
+**Attributes**:
+
+- `items` - The items of this page
+- `has_more` - Whether there are more pages
+- `next_cursor` - Pass it as ``cursor`` to get the next page. None on the
+  last page
+- `total` - How many items there are on all pages, if the API counted them
+
+<a id="fishaudio.core.pagination.AsyncPage.to_dict"></a>
 
 #### to\_dict
 
@@ -334,135 +331,6 @@ it with ``async for`` to get every item. Nothing is sent before that.
 # fishaudio.core.omit
 
 OMIT sentinel for distinguishing None from not-provided parameters.
-
-<a id="fishaudio.core._lost"></a>
-
-# fishaudio.core.\_lost
-
-What the message of a lost connection on a write says to do.
-
-When the connection breaks or times out after a write may have reached the
-API, ``send()`` adds one sentence to the error's message. The sentence depends
-on the kind of write, as tested against the live API: a second ``POST`` of a
-create makes a second object, a second ``PATCH`` of an update changes nothing
-more, a second ``DELETE`` answers 404, and so on. Every write operation of the
-SDK has its tag in ``LOST``; one without a tag, and any write sent with
-``client.request()``, gets ``OTHER``, which says only to check.
-
-<a id="fishaudio.core._lost.Lost"></a>
-
-## Lost Objects
-
-```python
-@dataclass(frozen=True)
-class Lost()
-```
-
-The kind of a write, for the message of a lost connection.
-
-<a id="fishaudio.core._lost.Lost.noun"></a>
-
-#### noun
-
-For ``create``: the object, such as ``voice``. For ``billed``:
-``audio`` (text to speech) or ``transcript`` (speech to text).
-
-<a id="fishaudio.core._lost.Lost.plural"></a>
-
-#### plural
-
-For ``create``: the objects, such as ``voices``.
-
-<a id="fishaudio.core._lost.create"></a>
-
-#### create
-
-```python
-def create(noun: str, plural: str) -> Lost
-```
-
-A create: each send makes a new object with a new id.
-
-<a id="fishaudio.core._lost.billed"></a>
-
-#### billed
-
-```python
-def billed(what: Literal["audio", "transcript"]) -> Lost
-```
-
-Text to speech (``audio``) or speech to text (``transcript``): safe to
-send again, but a resend may be billed twice.
-
-<a id="fishaudio.core._lost.UPDATE"></a>
-
-#### UPDATE
-
-The same request twice gives the same result.
-
-<a id="fishaudio.core._lost.DELETE"></a>
-
-#### DELETE
-
-A second send answers 404.
-
-<a id="fishaudio.core._lost.KEYED"></a>
-
-#### KEYED
-
-The API acts once per idempotency key for 24 hours. Only with the caller's own key;
-with a key the SDK made, as ``OTHER``.
-
-<a id="fishaudio.core._lost.OTHER"></a>
-
-#### OTHER
-
-Anything else: check before sending again.
-
-<a id="fishaudio.core._lost.LOST"></a>
-
-#### LOST
-
-The tag of every write operation of the SDK, by method and path template.
-
-<a id="fishaudio.core._lost.tag"></a>
-
-#### tag
-
-```python
-def tag(method: str, template: str) -> Lost
-```
-
-The tag of the operation ``method template``; ``OTHER`` for one
-without a tag.
-
-<a id="fishaudio.core._lost.note"></a>
-
-#### note
-
-```python
-def note(lost: Lost, operation: str, keyed: bool) -> str
-```
-
-The sentence for a lost connection on a write.
-
-**Arguments**:
-
-- `lost` - The kind of the write
-- `operation` - Its method and path template, such as
-  ``POST /v1/agent/agents/{agent_id}/publish``
-- `keyed` - Whether the caller gave the idempotency key (for ``KEYED``)
-
-<a id="fishaudio.core._lost.operation_of"></a>
-
-#### operation\_of
-
-```python
-def operation_of(method: str, template: str) -> str
-```
-
-``METHOD template``, without a query or fragment, as error messages
-name an operation.
 
 <a id="fishaudio.core.client_wrapper"></a>
 
@@ -705,9 +573,13 @@ Send one operation of the API, again if ``retry`` allows it.
   ``retry`` resends it as without ``stream``. Once a 2xx has
   arrived, ``send`` has returned: a break while the body is
   read raises from ``iter_body`` and is never sent again
-- `lost` - What the message of a lost connection on a write says
-  to do (``_lost``). By default the tag of the operation in
-  ``_lost.LOST``, else ``OTHER``
+- `lost` - Internal SDK override for connection error advice when a
+  write may have reached the API. ``None`` selects the tag by
+  HTTP method and path template. For ``agents.calls.create()``,
+  the message says to reuse your own idempotency key within
+  24 hours. If the SDK generated the key for that call, or the
+  write is unknown, it says to check before retrying.
+  Other writes keep their tag's advice regardless of the key.
   
 
 **Raises**:
@@ -853,9 +725,13 @@ Send one operation of the API, again if ``retry`` allows it.
   ``retry`` resends it as without ``stream``. Once a 2xx has
   arrived, ``send`` has returned: a break while the body is
   read raises from ``aiter_body`` and is never sent again
-- `lost` - What the message of a lost connection on a write says
-  to do (``_lost``). By default the tag of the operation in
-  ``_lost.LOST``, else ``OTHER``
+- `lost` - Internal SDK override for connection error advice when a
+  write may have reached the API. ``None`` selects the tag by
+  HTTP method and path template. For ``agents.calls.create()``,
+  the message says to reuse your own idempotency key within
+  24 hours. If the SDK generated the key for that call, or the
+  write is unknown, it says to check before retrying.
+  Other writes keep their tag's advice regardless of the key.
   
 
 **Raises**:
@@ -908,26 +784,6 @@ Close the HTTP client, unless it was supplied.
 
 ``client.agents.tests.batches.wait``, the one method of ``client.agents``
 that is not an operation of the API. The generated clients inherit it.
-
-<a id="fishaudio.core.batches._Poll"></a>
-
-## \_Poll Objects
-
-```python
-class _Poll()
-```
-
-When to ask again.
-
-<a id="fishaudio.core.batches._Poll.pause"></a>
-
-#### pause
-
-```python
-def pause(batch: "AgentTestBatch") -> float
-```
-
-Seconds until the next request. The last one is at the deadline.
 
 <a id="fishaudio.core.batches.BatchWait"></a>
 
@@ -1395,31 +1251,6 @@ After calling this method, the iterator cannot be used again.
         f.write(audio)
     ```
 
-<a id="fishaudio.core.iterators._Timeline"></a>
-
-## \_Timeline Objects
-
-```python
-class _Timeline()
-```
-
-Keeps the newest timing snapshot of every text chunk.
-
-<a id="fishaudio.core.iterators._Timeline.duration"></a>
-
-#### duration
-
-```python
-@property
-def duration() -> Optional[float]
-```
-
-End of the last text chunk, or None when the API did not report it.
-
-The API reports audio length only inside timing snapshots. Without a
-snapshot for the last chunk, the end of the audio is unknown: earlier
-chunks would give a length that is too short, and no chunk gives none.
-
 <a id="fishaudio.core.iterators.TTSTimestampStream"></a>
 
 ## TTSTimestampStream Objects
@@ -1638,62 +1469,4 @@ and read `segments` when the stream ends.
 **Raises**:
 
 - `RuntimeError` - If iteration has already started
-
-<a id="fishaudio.core._ws_utils"></a>
-
-# fishaudio.core.\_ws\_utils
-
-Internal helpers for synchronous httpx-ws sessions.
-
-<a id="fishaudio.core._ws_utils.interrupt_writes"></a>
-
-#### interrupt\_writes
-
-```python
-def interrupt_writes(ws: Any) -> None
-```
-
-Make a socket write that is blocked in another thread fail now.
-
-A write blocks for as long as the peer does not read, and httpx-ws holds its
-write lock meanwhile, so nothing else can be sent either, not even the close
-frame. Shutting the socket down is the only way to end that from outside.
-
-<a id="fishaudio.core._ws_utils.drain_reader"></a>
-
-#### drain\_reader
-
-```python
-def drain_reader(ws: Any) -> None
-```
-
-Send the close frame, shut the socket down, and wait for httpx-ws's reader
-thread to exit before the session's own ``close()`` frees the fd.
-
-Why this is needed (Linux only in practice):
-
-httpx-ws's sync ``WebSocketSession`` reads on a background thread and closes the
-socket from the calling thread. A read that has *not started yet* is harmless:
-CPython's ``SSLSocket._real_close`` sets ``_sslobj = None`` before closing the
-fd, so a later read falls through to ``socket.recv`` on fd ``-1`` and fails with
-``EBADF``. The problem is the read that is *already in flight*. On Linux,
-``close()`` does not interrupt a thread blocked in ``recv()``. OpenSSL (with
-read_ahead off) fetches a TLS record header and body with separate ``read(fd)``
-calls on the fd number cached in its BIO, so when the server's close-frame reply
-arrives the second ``read()`` can land on a brand-new connection that has since
-reused the same fd number, and that new session fails with
-``[SSL: WRONG_VERSION_NUMBER]`` or a similar TLS error. macOS wakes the blocked
-reader with ``EBADF`` on ``close()``, so it is unaffected.
-
-The fix is to end the in-flight read *before* the fd is freed: send the close
-frame (so the server still sees a clean 1000 close rather than 1006; a peer
-that has stopped reading does not get one, see below), then
-``shutdown(SHUT_RDWR)`` the socket, which wakes the blocked reader with EOF, and
-join the reader thread. The later ``close()`` sees ``LOCAL_CLOSING`` and skips
-sending a second frame.
-
-Residual risk: if httpx-ws has already closed the socket on one of its own error
-paths (keepalive ping timeout, or a sender ``WriteError`` triggering ``close()``),
-the fd is already freed, ``shutdown()`` fails with ``EBADF``, and the in-flight
-read can still race. That can only be fixed inside httpx-ws's ``close()``.
 
