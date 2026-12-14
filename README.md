@@ -23,6 +23,17 @@ npm install
 npm run dev
 ```
 
+### CLI reference
+
+With the target [Fish Audio CLI release](https://github.com/fishaudio/fish-audio-cli/releases) on your PATH, run the following offline checks from the docs root. Edit the introduction above the generated marker in `cli/reference.mdx`. The index below it comes from the installed binary's `--help`.
+
+```sh
+fa --version
+node scripts/cli-reference.mjs
+node scripts/cli-reference.mjs --check
+node scripts/sdk-reference/check.mjs cli/*.mdx
+```
+
 ### OpenAPI schema
 
 The REST API reference is generated from `api-reference/openapi.json`.
