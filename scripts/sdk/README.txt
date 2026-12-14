@@ -20,17 +20,24 @@ None of it is a page of the docs: .mintignore keeps these files out of the site.
 The API has a new operation: the check names it. Give it a name in overlay.yaml
 and a row in sdk.yaml, then generate the three SDKs. A name is public once released.
 
-x-sensitive (a signed URL, a token, a secret): the SDKs keep the value for the
-caller and mask it in the object's text form. Python declares the field with
-repr=False and APIModel shows it masked in repr and str; TypeScript gets the
-field's paths in the response (`sensitive` on the operation) and hides them
-from util.inspect (console.log); Go tags the field fishaudio:"sensitive", and
-the Format method of each struct (formatObject in the SDK) prints it as
-[redacted] with %v, %+v, %#v and %s, and never prints RawJSON. A logger that reads the fields or the JSON
-itself still sees the value. The check refuses a mark the SDKs cannot honour:
-inside a field, beside a list's items, in a type that holds itself, or
-anywhere it ends up in no operation's response (a whole response, a paging
-field, an alias a field does not reach).
+x-sensitive (a signed URL, a token, a secret, or a map of header values): the
+SDKs keep the value for the caller and mask it in the object's text form; in
+a map, each value is masked and the names stay readable. Python declares the
+field with repr=False and APIModel shows it masked in repr and str; TypeScript
+gets the field's paths in the response (`sensitive` on the operation) and
+hides them from util.inspect (console.log); Go tags the field
+fishaudio:"sensitive", and the Format method of each struct (formatObject in
+the SDK) prints it as [redacted] with %v, %+v, %#v and %s, and never prints
+RawJSON. A logger that reads the fields or the JSON itself still sees the
+value.
+
+The check refuses a mark the SDKs cannot honour: inside a field, beside a
+list's items, in a type that holds itself, or anywhere it ends up in no
+operation's response (a whole response, a paging field, an alias a field does
+not reach, a type only requests use). It also refuses a response field whose
+name looks like a credential or headers (the backend's own pattern for
+credential header names, plus "header") and that says nothing: mark it
+x-sensitive: true, or x-sensitive: false when it is not secret.
 
 What is generated: one thin method per operation, the types (WebhookPayload is
 any webhook, told apart by `event`; not with --only), and

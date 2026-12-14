@@ -5,7 +5,7 @@ description: "Complete reference for the Fish Audio JavaScript and TypeScript SD
 icon: "book"
 ---
 
-This page describes `fish-audio` 0.11.0. Release notes are on [GitHub](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.11.0).
+This page describes `fish-audio` 0.14.0. Release notes are on [GitHub](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.14.0).
 
 ## Install
 
@@ -27,7 +27,7 @@ const { FishAudioClient } = require("fish-audio");
 
 </CodeGroup>
 
-The WebSocket methods, `textToSpeech.convertRealtime()` and `speechToText.convertRealtime()`, run in Node.js only: browsers cannot set the `Authorization` header on a WebSocket.
+A web app that imports `fish-audio` builds with Vite, esbuild and webpack 5 without a Node.js polyfill. Keep your API key on your server. The SDK's WebSocket methods, `textToSpeech.convertRealtime()` and `speechToText.convertRealtime()`, still run only in Node.js.
 
 ## Client
 
@@ -41,11 +41,13 @@ const fishAudio = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
 
 Without `apiKey`, the client reads `FISH_API_KEY` from the environment. `apiKey` can also be a function or a promise that gives the bare key, without `Bearer `; a function is called for each attempt, retries included, so it can return a rotated key. Pass `baseUrl` to send requests to another address, such as a proxy.
 
-`timeoutInSeconds` and `maxRetries` given to `new FishAudioClient()` are the defaults of `fishAudio.agents` and `fishAudio.request()`. A value passed with a call wins. The other methods take theirs with each call.
+`timeoutInSeconds` and `maxRetries` on `new FishAudioClient()` set the defaults for **all HTTP calls**, including speech, voices, User, Agents and `request()`. A value on the call wins. Setting `maxRetries` does not enable retries for [writes the SDK sends once](#request-options).
+
+The SDK refuses HTTP redirects. If you get a redirect error, check `baseUrl` and your proxy. An absolute `baseUrl` keeps its query parameters. In a browser, the speech, voice and User HTTP methods also accept a relative path such as `"/api/fish"`. Agents and `request()` need an absolute URL.
 
 ### request()
 
-Calls an endpoint the SDK has no method for yet, with the client's key, timeout, retries and errors. `await` it for a JSON response. For any other response, such as audio, `(await fishAudio.request(...).withRawResponse()).body` is its `ArrayBuffer`.
+Calls an endpoint the SDK has no method for yet, with the client's key, timeout and errors. Only `GET` can retry. `await` it for a JSON response. For any other response, such as audio, `(await fishAudio.request(...).withRawResponse()).body` is its `ArrayBuffer`.
 
 ```typescript
 const page = await fishAudio.request("GET", "/v1/agent/agents", {
@@ -58,16 +60,38 @@ Returns: `Promise<unknown>`
 
 ### Request options
 
-Every HTTP method takes a `requestOptions` object as its last argument. Of the realtime WebSocket methods, `speechToText.convertRealtime()` takes `abortSignal`, `timeoutInSeconds` (there, the time to connect, 30 seconds by default) and `headers`, and `textToSpeech.convertRealtime()` takes `headers`, `autoFlush` (see [Text to Speech](#text-to-speech)) and `timeoutInSeconds` (the time to connect, 30 seconds by default). On both, `headers` are sent on the WebSocket handshake.
+Every HTTP method takes a `requestOptions` object as its last argument.
+
+Both `convertRealtime()` methods take `abortSignal`, `headers` for the WebSocket handshake and `timeoutInSeconds` to open the connection (30 seconds by default). [Realtime text to speech](#text-to-speech) also takes `autoFlush`.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `timeoutInSeconds` | `240` | Time for each attempt. For a call that returns a result, it covers the whole response body; for the audio stream of `textToSpeech.convert()`, it ends when the response starts. When it runs out, the call throws `FishAudioTimeoutError`; see [Exceptions](#exceptions). |
-| `maxRetries` | `2` | Retries after a `408`, `429`, or `5xx` response, with exponential backoff. The SDK follows a `Retry-After` header, up to 60 seconds. `0` turns retries off. |
+| `timeoutInSeconds` | `240` | Time for one HTTP attempt, including the response body. For a successful `textToSpeech.convert()`, the timer stops at the headers. [`agents.tools.test()`](#good-to-know) has a longer default. See [Exceptions](#exceptions). |
+| `maxRetries` | `2` | Number of extra attempts when the call can retry. Set `0` to send once. |
 | `abortSignal` | none | An `AbortSignal` that cancels the request. |
-| `headers` | none | Extra headers for this request. |
-| `queryParams` | none | Extra query string parameters for this request. |
+| `headers` | none | Header names are case-insensitive. For example, `accept` on the call replaces `Accept` on the client. For uploads, let the SDK set `Content-Type` with the multipart boundary. |
+| `queryParams` | none | Extra query parameters. The SDK skips `null` and `undefined`. |
+| `additionalBodyParameters` | none | Add or replace top-level fields in a JSON object, a form or the text-to-speech body. Calls without a body, `GET` and `HEAD` ignore this option. |
 | `apiKey` | none | An API key for this request instead of the client's. |
+
+Only Agents and `request()` also accept `bodyParams`. Passing both names with non-null values throws a `TypeError` before the SDK sends the request.
+
+**When the SDK sends a request again**
+
+| HTTP call | When it can retry |
+| --- | --- |
+| Voice and User reads, Agents reads and `request()` with `GET` | A failed connection, `408`, `429` or `5xx`. |
+| `agents.calls.create()` | The same failures as reads, plus `409` with `reason: "idempotency_key_conflict"`. Each attempt uses the same `Idempotency-Key`. |
+| `textToSpeech.convert()`, `speechToText.convert()`, `voices.ivc.create()`, `voices.update()` and `voices.delete()` | Only `408`, `429` or `5xx`. If the connection fails before a status arrives, the SDK does not send the write again. |
+| Other Agents writes and `request()` with any other method | Never, even if you set `maxRetries`. |
+
+If a proxy returns `503` after the API created a voice, a retry can create a second voice. Set `maxRetries: 0` if you want the SDK to send the write only once.
+
+The SDK can retry an HTTP `408`, but it never retries its own timeout or a cancellation. If the connection breaks while the SDK reads a `503` body, it can still retry that status. If the body times out, it throws the status error with a `FishAudioTimeoutError` as `cause`.
+
+The SDK uses exponential backoff by default. **A `Retry-After` over 60 seconds fails at once** with the status error and the wait in `error.retryAfter`. The same limit applies when the SDK uses `X-RateLimit-Reset` instead. The SDK honors waits of 60 seconds or less. For the five writes that retry only on status, a `retry_after` in the body alone sets `error.retryAfter` but does not set the wait.
+
+This example sends the request once and waits up to 30 seconds for the response headers.
 
 ```typescript
 const audio = await fishAudio.textToSpeech.convert(
@@ -83,22 +107,38 @@ const audio = await fishAudio.textToSpeech.convert(
 Generate speech from text.
 
 ```typescript
-const audio = await fishAudio.textToSpeech.convert({ text: "Hello" }, "s3-pro");
+const { data: audio, rawResponse } = await fishAudio.textToSpeech
+  .convert({ text: "Hello" }, "s3-pro")
+  .withRawResponse();
+const requestId = rawResponse.headers.get("x-request-id");
 ```
 
 Parameters: `request` (TTSRequest), `model?` (Backends, default `"s3-pro"`), `requestOptions?` <br />
 Returns: `Promise<ReadableStream<Uint8Array>>`
 
+Use `.withRawResponse()` as above to get the request ID before you read the audio. Once `convert()` returns the stream, `abortSignal` can still stop it. If the connection breaks while you read, the runtime reports the error, for example `TypeError: terminated` in Node.js.
+
 ### convertRealtime()
 Realtime streaming TTS over WebSocket.
 
 ```typescript
+import { RealtimeEvents } from "fish-audio";
+
 async function* textStream() { yield "Hello, "; yield "world!"; }
-const conn = await fishAudio.textToSpeech.convertRealtime({ text: "" }, textStream(), "s3-pro");
+const controller = new AbortController();
+const conn = await fishAudio.textToSpeech.convertRealtime(
+  { text: "" }, textStream(), "s3-pro", { abortSignal: controller.signal },
+);
+conn.on(RealtimeEvents.ERROR, (error) => console.error(error.message));
+// Call controller.abort() when the caller hangs up.
 ```
 
-Parameters: `request` (TTSRequest with `text: ""`), `textStream` (`Iterable<string | FlushEvent>` or `AsyncIterable<string | FlushEvent>`), `backend?` (Backends, default `"s3-pro"`), `requestOptions?` (`{ headers, autoFlush, timeoutInSeconds }`; `headers` are sent on the WebSocket handshake, `timeoutInSeconds` limits opening the connection, default 30) <br />
+Parameters: `request` (TTSRequest with `text: ""`), `textStream` (`Iterable<string | FlushEvent>` or `AsyncIterable<string | FlushEvent>`), `backend?` (Backends, default `"s3-pro"`), `requestOptions?` (`{ headers, autoFlush, timeoutInSeconds, abortSignal }`; `headers` are sent on the WebSocket handshake, `timeoutInSeconds` limits opening the connection, default 30) <br />
 Returns: `Promise<RealtimeConnection>` (`EventEmitter`-like connection) emitting `RealtimeEvents`. Attach a `RealtimeEvents.ERROR` listener: see [RealtimeEvents](#realtimeevents).
+
+The 30-second opening limit includes waiting for the API key, base URL and headers. Before the SDK creates the socket, a timeout rejects the promise with `RealtimeTTSError`. An abort at this stage rejects it with the signal's reason. In both cases, the SDK sends nothing.
+
+During the handshake or a stream, an abort drops the connection and emits `ERROR`, then `CLOSE`. If the reason is an `Error`, the listener receives it directly. Otherwise, the listener receives an `Error` with the reason as `cause`. Between streams, an abort closes the connection without events.
 
 The server keeps the last sentence it has received until more text, a flush or the end of the stream arrives. With `autoFlush` (on by default), the SDK sends one flush when the text sent so far ends a sentence and `textStream` then gives nothing for 300 ms, so that sentence is spoken during the pause. It flushes only after sentence-ending punctuation, not after a number such as `3.`; an abbreviation such as "Dr." just before a pause counts as an end. New text cancels the pending flush. Pass `{ autoFlush: false }` as the fourth argument to turn it off. To flush at a place you choose, yield a `FlushEvent` in `textStream`:
 
@@ -222,7 +262,7 @@ await stream.close(); // end the session and close the connection
 Errors are thrown from the `for await` loop:
 
 - `RealtimeSTTError` when the server ends the session or the connection is lost. It carries `errorType` (such as `unsupported_audio`; match on this field), `statusCode`, `requestId`, `closeCode` and `recoverable`. `statusCode` and `closeCode` are optional: a lost connection has no HTTP status, so they can be `undefined`. A connection that closes with code 1000 before `session_done`, for example closed by a proxy, throws `RealtimeSTTError` with `closeCode: 1000` after the events that arrived, because the transcript may be incomplete.
-- When the connection is refused: the class for its status, as on an HTTP request (see [Status error classes](#status-error-classes)), such as `UnauthorizedError` (401), `PaymentRequiredError` (402) or `TooManyRequestsError` (429), and `FishAudioError` with a `statusCode` for any other status. All of them extend `FishAudioError`, so `err.statusCode` works for each.
+- If the server rejects the WebSocket handshake with an HTTP response, you get the [class for that status](#status-error-classes), such as `UnauthorizedError` (401). If the socket fails to connect without an HTTP response, you get `RealtimeSTTError` with the socket error as `cause`.
 - The audio source's own error when the audio source throws.
 
 ```typescript
@@ -300,7 +340,7 @@ List/search available voice models.
 const results = await fishAudio.voices.search();
 ```
 
-Parameters: `request?` (ModelListRequest) <br />
+Parameters: `request?` (ModelListRequest), `requestOptions?` <br />
 Returns: `ModelListResponse`
 
 ### get()
@@ -310,7 +350,7 @@ Get model details.
 const model = await fishAudio.voices.get("model_id");
 ```
 
-Parameters: `voiceId` (string) <br />
+Parameters: `voiceId` (string), `requestOptions?` <br />
 Returns: `ModelEntity`
 
 ### ivc.create()
@@ -320,7 +360,7 @@ Create a new voice model from audio samples.
 const res = await fishAudio.voices.ivc.create({ title: "My voice", voices: [file], cover_image: image });
 ```
 
-Parameters: `request` (ModelCreateRequest) <br />
+Parameters: `request` (ModelCreateRequest), `requestOptions?` <br />
 Returns: `ModelEntity`
 
 ### update()
@@ -330,8 +370,8 @@ Update model metadata.
 await fishAudio.voices.update("model_id", { title: "New Title" });
 ```
 
-Parameters: `voiceId` (string), `request` (UpdateModelRequest) <br />
-Returns: `UpdateVoiceResponse` (`void`; a failed request throws)
+Parameters: `voiceId` (string), `request` (UpdateModelRequest), `requestOptions?` <br />
+Returns: `UpdateVoiceResponse` (`void` in TypeScript)
 
 ### delete()
 Delete a model.
@@ -340,8 +380,8 @@ Delete a model.
 await fishAudio.voices.delete("model_id");
 ```
 
-Parameters: `voiceId` (string) <br />
-Returns: `DeleteVoiceResponse` (`void`; a failed request throws)
+Parameters: `voiceId` (string), `requestOptions?` <br />
+Returns: `DeleteVoiceResponse` (`void` in TypeScript)
 
 ## User
 
@@ -352,6 +392,7 @@ Check API credit balance.
 await fishAudio.user.get_api_credit();
 ```
 
+Parameters: `requestOptions?` <br />
 Returns: `APICreditResponse`
 
 ### get_package()
@@ -361,6 +402,7 @@ Get subscription package details.
 await fishAudio.user.get_package();
 ```
 
+Parameters: `requestOptions?` <br />
 Returns: `PackageResponse`
 
 ## Agents
@@ -371,6 +413,7 @@ Returns: `PackageResponse`
 | --- | --- |
 | Create, rename, copy or delete an agent | `create`, `update`, `clone`, `delete`; `templates` to start from a ready one |
 | Change its prompt, voice, model or other settings | `config.update` (the draft), `llmModels.list`, `backgroundSounds` |
+| Get a temporary URL to play a background sound | `backgroundSounds.getPreview(assetId)` returns `url` and `expires_at` |
 | Put the draft live, see what is live, go back | `publish`, `versions`, `deployments.list` |
 | Give it documents to answer from | `knowledge.sources`, `knowledge.folders` |
 | Let it call your server or another service | `tools`, `integrations` |
@@ -709,14 +752,14 @@ try {
 
 ### Good to know
 
-- **The SDK never resends a write**, except `calls.create`, with its key. Node's fetch itself sends any request once more after a 421 (Misdirected Request), but a 421 means the server did not process the request, so the write still takes effect at most once. The API itself does not recognise a repeated create: after a `FishAudioTimeoutError` or `FishAudioConnectionError`, look whether it exists before you create it again, with the `list` beside the `create`, such as `agents.tools.list()`.
-- **Reads are sent again** after a failed connection, 408, 429 or 5xx (`maxRetries`, 2 by default), but not after a timeout or when the API asks for a wait of more than 60 s (`error.retryAfter`).
-- **`timeoutInSeconds` bounds one attempt**, to the last byte of the response: 240 by default, longer for a few slow operations.
-- **Options go in the last argument of a call**: `timeoutInSeconds`, `maxRetries`, `abortSignal` or `headers`. Pass the first two to `new FishAudioClient()` for all calls of `agents`.
+- **The only Agents write the SDK retries is `calls.create()`.** It reuses the same key. After a timeout or lost connection on a create, check whether the item exists before you create it again. For example, check `agents.tools.list()`.
+- **Pass options in the last argument.** The client's [HTTP defaults and retry rules](#request-options) apply here too. For `agents.tools.test()`, the SDK uses the larger of 330 seconds and the client timeout. Set `timeoutInSeconds` on the call to override it.
+- **For `agents.tests.batches.wait()`, `timeoutInSeconds` limits the whole wait** (1,800 seconds by default). Each HTTP request still uses the client timeout.
 - **Node's fetch stops waiting after 300 s**, whatever `timeoutInSeconds` says: 300 s without response headers, or without more of the body, ends the call with `FishAudioTimeoutError`. This can cut `tools.test` short, which may take up to 330 s. To wait longer, raise Node's limits with the `undici` package: `setGlobalDispatcher(new Agent({ headersTimeout: 600_000, bodyTimeout: 600_000 }))`.
 - **`undefined` is left out, `null` is sent** in a JSON body. In a query or an upload, both are left out.
 - **Types** are in one namespace: `import type { agents } from "fish-audio"`, then `agents.AgentConfig`. Where the API has a list of values, most types also take any other string, so that new values work; a wrong one in a body is answered with a 422 that names the field (`error.errors`).
-- **An endpoint or field your version does not have yet**: `fishAudio.request("GET", "/v1/new/endpoint")`, and `queryParams` and `bodyParams` in the last argument of a call.
+- **For a field the SDK does not have yet**, use `queryParams` or `additionalBodyParameters`. For a new endpoint, use `fishAudio.request()`.
+- **Keep signed URLs and tokens out of logs.** In Node.js, `console.log` masks the preview URL, recording URLs and session tokens when you print the response object. Reading the field or using `JSON.stringify` still gives the full value.
 
 The [Agents guide](/agents/overview) explains prompts, voices, tools, knowledge and phone numbers, with every option of the API.
 
@@ -1019,7 +1062,7 @@ Events emitted by `textToSpeech.convertRealtime()` connections.
 
 `CLOSE` is emitted once per stream. When the server rejects the request (for example `Reference not found`), the connection drops mid-stream, or your `textStream` throws, `ERROR` is emitted first, then `CLOSE`, and the SDK closes the connection: `send()` then throws `WebSocket is not connected`, so call `convertRealtime()` again for the next stream. Attach an `ERROR` listener: without one, the connection throws that error, as Node.js does for any `"error"` event. Listeners are typed per event, for example `(chunk: Uint8Array) => …` for `AUDIO_CHUNK` and `(error: Error) => …` for `ERROR`.
 
-The `ERROR` of a refused connection is the class for its status, as on an HTTP request (see [Status error classes](#status-error-classes)), and `FishAudioError` with a `statusCode` for any other status. A connection that does not open within 30 seconds (`timeoutInSeconds` in the fourth argument sets another limit) emits a `RealtimeTTSError`, then `CLOSE`. A stream that fails after the connection was made emits a `RealtimeTTSError`. The socket's own error (such as `ECONNREFUSED`) and your `textStream`'s own error are emitted as they are.
+If the server rejects the handshake with an HTTP response, `ERROR` carries the [class for that status](#status-error-classes). If the handshake times out after `convertRealtime()` returns the connection, it emits `ERROR` with a `RealtimeTTSError`, then `CLOSE`. A socket error such as `ECONNREFUSED` or an `Error` thrown by `textStream` reaches the listener unchanged.
 
 `connection.close()` drops the connection after 1 second when the server does not answer the close.
 
@@ -1051,7 +1094,9 @@ Fields: `event` ("stop")
 ## Exceptions
 
 ### FishAudioError
-Generic error with `statusCode`, `body`, `rawResponse`. When the response has them, it also carries `reason` (a machine-readable code such as `concurrency_limit_exceeded`), `errors` (the fields that failed validation), `retryAfter` (seconds) and `requestId`. `statusCode` is `undefined` when the SDK has no usable response, such as after a timeout or a network error.
+Generic error with `statusCode`, `body`, `rawResponse`. When the response has them, it also carries `reason` (a machine-readable code such as `concurrency_limit_exceeded`), `errors` (the fields that failed validation), `retryAfter` (seconds) and `requestId`.
+
+A missing `statusCode` alone does not tell you what failed. For example, an invalid voice ID can fail before the request leaves your app. Check the error class first. Before the headers arrive, the SDK uses a placeholder `rawResponse.status` of `0` for a connection failure or `499` for a timeout or abort. These numbers are not HTTP responses from the API.
 
 ### UnprocessableEntityError
 Thrown for `422` (invalid parameters). Extends `FishAudioError`; `body.message` says what failed. `body.errors`, when present, lists the fields that failed, up to 20, each `{ field, in, code, message }` (for example `voices.search({ page_size: 0 })` gives `field: "page_size"`, `in: "query"`). Some `422` responses have no `errors`, and a response that is not JSON leaves `body` as a string, so check its type before you read fields:
@@ -1063,21 +1108,53 @@ console.error(body?.errors || body?.message || err.body || err.message);
 ```
 
 ### Status error classes
-The HTTP methods throw the class for the response status, each a subclass of `FishAudioError`: `BadRequestError` (400), `UnauthorizedError` (401), `PaymentRequiredError` (402), `ForbiddenError` (403), `NotFoundError` (404), `ConflictError` (409), `UnprocessableEntityError` (422), `TooEarlyError` (425), `TooManyRequestsError` (429) and `ServerError` (500–599). Any other status is a plain `FishAudioError`. The message is the status and the API's reason, such as `HTTP 404: Model not found`, or the status phrase when the body gives no reason; `body` keeps the whole response. `instanceof` does not hold between the package's CommonJS and ES module builds, so check `statusCode` when an error can cross that boundary.
+HTTP status errors extend `FishAudioError`. The SDK throws `BadRequestError` (400), `UnauthorizedError` (401), `PaymentRequiredError` (402), `ForbiddenError` (403), `NotFoundError` (404), `ConflictError` (409), `UnprocessableEntityError` (422), `TooEarlyError` (425), `TooManyRequestsError` (429) and `ServerError` (500–599). Other HTTP error statuses give a plain `FishAudioError`.
+
+The message includes the API's reason, for example `HTTP 404: Model not found`. Without a reason, it uses the status phrase, method and path, for example `HTTP 503: Service Unavailable on POST /v1/tts`. `body` holds the response body when available. `instanceof` does not hold between the package's CommonJS and ES module builds, so check `statusCode` when an error can cross that boundary.
 
 ### FishAudioTimeoutError
-Thrown when a request takes longer than `timeoutInSeconds` to return its response headers. Extends `FishAudioError`; `name` is `"TimeoutError"`, and the message names the endpoint, such as `Timeout exceeded when calling GET /model.`
+The SDK throws `FishAudioTimeoutError` if the headers arrive too late or it times out reading a successful, buffered response. It extends `FishAudioError` and its `name` is `"TimeoutError"`. For example, `GET /model did not answer within 240 s. Pass a larger timeoutInSeconds to wait longer.`
+
+If the SDK times out while reading a successful response, `rawResponse` has the actual headers. If an error body times out, catch the status error instead. For example, a slow `503` body gives you a `ServerError` with a `FishAudioTimeoutError` as `cause`.
 
 ### FishAudioConnectionError
-Thrown by `fishAudio.agents` and `fishAudio.request()` when the connection cannot be made or is lost. Extends `FishAudioError`. Reads are sent again first, and so is `agents.calls.create()`, with its idempotency key; other writes are not.
+Any HTTP method can throw `FishAudioConnectionError` when the connection fails. It extends `FishAudioError`. Its `cause` is the runtime's error. For example, a dropped connection in Node.js can give `Connection failed on GET /model: fetch failed (other side closed).`
+
+If a write may have reached the API, a connection error or timeout adds advice for that call. For example, a text-to-speech connection error can start with `Connection failed on POST /v1/tts: fetch failed (other side closed).`
+
+- `textToSpeech.convert()` adds `The API may have generated the audio; sending it again is safe, but may bill it twice.`
+- `speechToText.convert()` adds `The API may have transcribed the audio; sending it again is safe, but may bill it twice.`
+- `voices.ivc.create()` adds `The API may have created the voice: list your voices before you create it again, or you may get two.`
+- `agents.calls.create()` with your own key adds `Send it again with the same idempotency key within 24 hours: the API places the call once per key in that time.`
+
+See [Request options](#request-options) for which calls the SDK retries before it throws.
 
 ### RealtimeSTTError
 A realtime speech-to-text session failed. Extends `FishAudioError` with `errorType`, `requestId`, `closeCode` and `recoverable`.
 
 ### RealtimeTTSError
-A realtime text-to-speech stream failed: the connection did not open in time, the server sent an error (such as `Reference not found`), or the connection closed before the stream finished. Extends `FishAudioError` with `closeCode` (when the connection closed; 1006 means it was lost) and `rawResponse`, the response to the handshake, whose headers carry the trace ID.
+The connection did not open in time, the server sent an error or the connection closed before the stream finished. `RealtimeTTSError` extends `FishAudioError`. It can include `closeCode` (`1006` for a lost connection) and `rawResponse` if the server answered the handshake.
 
 ## Upgrade notes
+
+Upgrading from 0.13.2 to [0.14.0](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.14.0):
+
+- **The client's `timeoutInSeconds` and `maxRetries` now apply to both HTTP `convert()` methods and to voice creation, updates and deletes.** With `maxRetries: 0`, a `503` from text to speech now means one attempt instead of three. To keep the old defaults for a call, pass `{ timeoutInSeconds: 240, maxRetries: 2 }` on it.
+- **These writes now refuse redirects and stop if `Retry-After` or `X-RateLimit-Reset` asks for more than 60 seconds.** Check `baseUrl` for a redirect. For a long wait, read `error.retryAfter`.
+- **Check custom headers and query parameters on these writes.** A per-call header replaces the client value even if the case differs. The SDK omits `null` query values and sets the multipart `Content-Type` and boundary for uploads.
+- **Catch `FishAudioConnectionError` for a lost connection on these writes.** Before you send one again, read the [advice in the message](#fishaudioconnectionerror). A second request can create a duplicate voice or bill you twice for audio.
+- **A web app can drop the Node.js polyfill and `node-fetch` stub** if it needed them only to bundle `fish-audio` with Vite, esbuild or webpack 5.
+
+Upgrading from 0.12.0 to [0.13.0](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.13.0) (including 0.13.1 and 0.13.2):
+
+- **`voices.get()`, `voices.search()` and both User methods now use the client's timeout and retry settings.** They retry failed connections and throw `FishAudioConnectionError` if the connection still fails. They refuse redirects and stop at once if `Retry-After` exceeds 60 seconds.
+- **Check custom headers and query parameters on these reads.** Header names now match regardless of case, and the SDK omits `null` query values. If you use a relative `baseUrl` for these reads, use 0.13.2 or later.
+
+Upgrading from 0.11.0 to [0.12.0](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.12.0):
+
+- **The realtime text-to-speech timeout now starts when you call `convertRealtime()`.** If a key or header function takes too long, catch `RealtimeTTSError` from the promise. Pass `abortSignal` in the fourth argument to cancel.
+- **`voices.get()`, `voices.update()` and `voices.delete()` reject a blank voice ID, `.` or `..` before sending anything**, even with spaces around the dots.
+- **A `200` with the wrong body can throw `FishAudioError` with `statusCode: 200`.** Voice reads, voice creation, User calls and `speechToText.convert()` expect a JSON object. Voice updates and deletes accept empty bodies or any JSON. If a proxy returns HTML, catch the error instead of checking the result for `ok: false`.
 
 Upgrading from 0.10.0 to 0.11.0:
 
