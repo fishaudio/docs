@@ -445,7 +445,7 @@ const union = list => {
   return of.length === 1 ? of[0] : { kind: "union", of };
 };
 
-// One schema that lists values apart (an enum beside a const) has one list of
+// One anyOf that lists values apart (an enum beside a const) has one list of
 // values. Not for request variants, whose values tell the variants apart.
 const oneEnum = type => {
   const enums = type.of?.filter(t => t.kind === "enum") ?? [];
@@ -671,7 +671,8 @@ class TypeTable {
     this.known(schema, where);
     const options = schema.anyOf ?? schema.oneOf;
     if (options) {
-      return oneEnum(union(options.map(s => this.type(s, direction, where))));
+      const type = union(options.map(s => this.type(s, direction, where)));
+      return schema.anyOf ? oneEnum(type) : type;
     }
     if (Array.isArray(schema.type)) {
       return union(

@@ -428,6 +428,21 @@ test("an enum and a const beside it are one enum", () => {
   });
 });
 
+// Request variants keep their own values: they tell the variants apart.
+test("the values of request variants are not merged", () => {
+  const create = today().operations.find(
+    o => o.name === "agents.phone_numbers.create"
+  );
+  const provider = create.body.fields.find(f => f.name === "provider");
+  assert.deepEqual(provider.type, {
+    kind: "union",
+    of: [
+      { kind: "enum", values: ["twilio"] },
+      { kind: "enum", values: ["sip"] },
+    ],
+  });
+});
+
 // A released Python name must not move to another type because the API grew.
 test("a new type cannot take the name of an existing one", () => {
   const model = today();
