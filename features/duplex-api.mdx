@@ -81,27 +81,37 @@ def caller_audio():
             yield chunk
             time.sleep(0.02)
     # The caller is quiet: the SDK sends silence until
-    # you hang up, or for 30 s at most if no answer comes
+    # you hang up, or 30 s at most if no answer comes
     hang_up.wait(timeout=30)
 
 
 speech = bytearray()
 with client.duplex.converse(
     caller_audio(),
-    audio=DuplexAudioConfig(encoding="pcm_s16le", sample_rate=16000),
+    audio=DuplexAudioConfig(
+        encoding="pcm_s16le", sample_rate=16000
+    ),
 ) as call:
     for event in call:
         if event.type == "audio":
             # The agent's voice: 16-bit mono PCM at 16 kHz
             speech += event.data
-        elif event.type == "turn.committed" and event.kind == "turn":
+        elif (
+            event.type == "turn.committed"
+            and event.kind == "turn"
+        ):
             print("Caller:", event.text)
             # Your LLM's reply: pieces, then last=True
             reply = "We open at eight tomorrow."
-            call.reply_text(f"r-{event.turn_id}", reply, last=True)
+            call.reply_text(
+                f"r-{event.turn_id}", reply, last=True
+            )
         elif event.type == "reply.done":
             # "completed": the whole answer was spoken
-            print(f"Reply {event.status}, caller heard:", event.heard_text)
+            print(
+                f"Reply {event.status}, caller heard:",
+                event.heard_text,
+            )
             # End the caller's audio: the session closes
             hang_up.set()
 
@@ -114,7 +124,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { FishAudioClient } from "fish-audio";
 
-const fishAudio = new FishAudioClient(); // reads FISH_API_KEY
+// Reads FISH_API_KEY
+const fishAudio = new FishAudioClient();
 let hangUp;
 const hungUp = new Promise((resolve) => (hangUp = resolve));
 
@@ -126,7 +137,7 @@ async function* callerAudio() {
     await sleep(20);
   }
   // The caller is quiet: the SDK sends silence until
-  // you hang up, or for 30 s at most if no answer comes
+  // you hang up, or 30 s at most if no answer comes
   await Promise.race([hungUp, sleep(30_000)]);
 }
 
@@ -139,7 +150,10 @@ for await (const event of call) {
   if (event.type === "audio") {
     // The agent's voice: 16-bit mono PCM at 16 kHz
     speech.push(event.data);
-  } else if (event.type === "turn.committed" && event.kind === "turn") {
+  } else if (
+    event.type === "turn.committed" &&
+    event.kind === "turn"
+  ) {
     console.log("Caller:", event.text);
     // Your LLM's reply: pieces, then last: true
     const reply = "We open at eight tomorrow.";
@@ -148,7 +162,10 @@ for await (const event of call) {
       .catch(console.error);
   } else if (event.type === "reply.done") {
     // "completed": the whole answer was spoken
-    console.log(`Reply ${event.status}, caller heard:`, event.heard_text);
+    console.log(
+      `Reply ${event.status}, caller heard:`,
+      event.heard_text,
+    );
     // End the caller's audio: the session closes
     hangUp();
   }
@@ -179,34 +196,37 @@ func main() {
 		log.Fatal(err)
 	}
 
+	ctx := context.Background()
 	audio := make(chan []byte)
-	stream, err := client.Duplex.Converse(context.Background(), audio,
-		&fishaudio.DuplexParams{
-			Audio: fishaudio.DuplexAudioConfig{
-				Encoding:   fishaudio.DuplexEncodingPCMS16LE,
-				SampleRate: 16000,
-			},
-		}, nil)
+	params := &fishaudio.DuplexParams{
+		Audio: fishaudio.DuplexAudioConfig{
+			Encoding:   fishaudio.DuplexEncodingPCMS16LE,
+			SampleRate: 16000,
+		},
+	}
+	stream, err := client.Duplex.Converse(
+		ctx, audio, params, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer stream.Close()
 
-	callerQuiet, hangUp := context.WithCancel(context.Background())
+	callerQuiet, hangUp := context.WithCancel(ctx)
 	defer hangUp()
 	go func() {
 		// The caller's audio ends: the session closes
 		defer close(audio)
 		for i := 0; i < len(question); i += 640 {
+			end := min(i+640, len(question))
 			select {
-			case audio <- question[i:min(i+640, len(question))]:
+			case audio <- question[i:end]:
 			case <-stream.Done():
 				return
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
 		// The caller is quiet: the SDK sends silence until
-		// you hang up, or for 30 s at most if no answer comes
+		// you hang up, or 30 s at most if no answer comes
 		select {
 		case <-callerQuiet.Done():
 		case <-stream.Done():
@@ -221,25 +241,32 @@ func main() {
 			// The agent's voice: 16-bit mono PCM at 16 kHz
 			speech = append(speech, e.Data...)
 		case *fishaudio.DuplexTurnCommittedEvent:
-			if e.Kind == "turn" {
-				fmt.Println("Caller:", e.Text)
-				// Your LLM's reply: pieces, then Last: true
-				reply := "We open at eight tomorrow."
-				last := &fishaudio.DuplexReplyTextOptions{Last: true}
-				if err := stream.ReplyText("r-"+e.TurnID, reply, last); err != nil {
-					log.Fatal(err)
-				}
+			if e.Kind != "turn" {
+				break
+			}
+			fmt.Println("Caller:", e.Text)
+			// Your LLM's reply: pieces, then Last: true
+			reply := "We open at eight tomorrow."
+			opts := &fishaudio.DuplexReplyTextOptions{
+				Last: true,
+			}
+			id := "r-" + e.TurnID
+			err := stream.ReplyText(id, reply, opts)
+			if err != nil {
+				log.Fatal(err)
 			}
 		case *fishaudio.DuplexReplyDoneEvent:
 			// "completed": the whole answer was spoken
-			fmt.Printf("Reply %s, caller heard: %s\n", e.Status, e.HeardText)
+			fmt.Printf("Reply %s, caller heard: %s\n",
+				e.Status, e.HeardText)
 			hangUp()
 		}
 	}
 	if err := stream.Err(); err != nil {
 		log.Fatal(err)
 	}
-	if err := os.WriteFile("agent.pcm", speech, 0o644); err != nil {
+	err = os.WriteFile("agent.pcm", speech, 0o644)
+	if err != nil {
 		log.Fatal(err)
 	}
 }
