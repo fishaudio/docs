@@ -178,6 +178,10 @@ workflow a key of a separate test account.
   the create to finish before it cleans up; a voice whose create finishes
   later, or that a slow cleanup had no time to delete before GitHub killed
   the run, is deleted by a run two or more hours later.
+- A delete the API refuses with 5xx or 429 is tried five times, about a
+  minute, honouring Retry-After. A voice of the run that is still there after
+  that fails the run, with the API's answer in the message; the next run
+  deletes it.
 - The tag in a voice's title is what marks it as the runner's. Use a key of
   an account that is only for tests, and do not give a voice there a title
   ending in `[examples ` and eight hex digits.
