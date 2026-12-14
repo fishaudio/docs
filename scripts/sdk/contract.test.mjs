@@ -416,6 +416,33 @@ function today() {
   return buildModel(spec, YAML.parse(FILES[2]), []);
 }
 
+// The spec can list a value apart, as `anyOf: [{enum}, {const}]`: one enum,
+// so that a released enum type keeps its name and its values.
+test("an enum and a const beside it are one enum", () => {
+  const engine = today()
+    .types.find(t => t.name === "AgentSessionEngineRef")
+    .fields.find(f => f.name === "engine");
+  assert.deepEqual(engine.type, {
+    kind: "enum",
+    values: ["fish_tts", "live3", "realtime"],
+  });
+});
+
+// Request variants keep their own values: they tell the variants apart.
+test("the values of request variants are not merged", () => {
+  const create = today().operations.find(
+    o => o.name === "agents.phone_numbers.create"
+  );
+  const provider = create.body.fields.find(f => f.name === "provider");
+  assert.deepEqual(provider.type, {
+    kind: "union",
+    of: [
+      { kind: "enum", values: ["twilio"] },
+      { kind: "enum", values: ["sip"] },
+    ],
+  });
+});
+
 // A released Python name must not move to another type because the API grew.
 test("a new type cannot take the name of an existing one", () => {
   const model = today();

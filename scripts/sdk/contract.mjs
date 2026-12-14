@@ -445,6 +445,16 @@ const union = list => {
   return of.length === 1 ? of[0] : { kind: "union", of };
 };
 
+// One anyOf that lists values apart (an enum beside a const) has one list of
+// values. Not for request variants, whose values tell the variants apart.
+const oneEnum = type => {
+  const enums = type.of?.filter(t => t.kind === "enum") ?? [];
+  if (enums.length < 2) return type;
+  const values = [...new Set(enums.flatMap(t => t.values))];
+  const rest = type.of.filter(t => t.kind !== "enum");
+  return union([{ kind: "enum", values }, ...rest]);
+};
+
 // A query and a form have no null: leaving the field out is the only way.
 const withoutNull = type =>
   type.kind === "union" ? union(type.of.filter(t => t.kind !== "null")) : type;
@@ -661,7 +671,8 @@ class TypeTable {
     this.known(schema, where);
     const options = schema.anyOf ?? schema.oneOf;
     if (options) {
-      return union(options.map(s => this.type(s, direction, where)));
+      const type = union(options.map(s => this.type(s, direction, where)));
+      return schema.anyOf ? oneEnum(type) : type;
     }
     if (Array.isArray(schema.type)) {
       return union(
