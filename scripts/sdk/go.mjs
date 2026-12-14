@@ -285,9 +285,14 @@ class Emitter {
       .join("");
     // fmt would print RawJSON, and with it every credential in the body:
     // formatObject prints the exported fields, a sensitive one as [redacted].
+    // A parameter type (json: false) has no RawJSON or MarshalJSON.
+    const formatDoc = json
+      ? `// Format prints the exported fields, as fmt would, with a credential the API
+// sent shown as [redacted]; RawJSON and MarshalJSON still have it.`
+      : `// Format prints the exported fields, as fmt would, with a credential shown
+// as [redacted].`;
     const format = `
-// Format prints the exported fields, as fmt would, with a credential the API
-// sent shown as [redacted]; RawJSON and MarshalJSON still have it.
+${formatDoc}
 func (t ${name}) Format(f fmt.State, verb rune) { formatObject(f, verb, t) }
 `;
     const methods = json
