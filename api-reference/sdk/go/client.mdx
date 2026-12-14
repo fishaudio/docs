@@ -56,7 +56,7 @@ const (
     DefaultTimeout = 240 * time.Second
 
     // Version is the SDK version.
-    Version = "1.9.0" // x-release-please-version
+    Version = "1.10.0" // x-release-please-version
 )
 ```
 
@@ -89,7 +89,7 @@ Strings returns a pointer to a slice of the given strings, for optional list set
 
 APIConnectionError is returned when a call got no answer from the API because the connection failed: it could not be opened \(refused, host not found, TLS handshake, proxy\), it was lost before the response arrived, or it timed out. It is returned by every service: text to speech and speech to text over HTTP and the opening of their WebSocket streams, voices, account, client.Agents and Client.Request. client.Agents and Client.Request also return it when the connection is lost while they read a 2xx response body, as they read the whole body before they return.
 
-It is not returned when the call's context was canceled or its deadline passed: errors.Is then finds ctx.Err\(\) or, for a context canceled with a cause \(context.WithCancelCause\), the cause. Nor is it returned for an HTTP error status \(an \*APIError\), or for a failure on a WebSocket stream that has opened.
+It is not returned when the call's context was canceled or its deadline passed. errors.Is then finds ctx.Err\(\) for client.Agents and Client.Request, and both ctx.Err\(\) and context.Cause\(ctx\) for the opening of a WebSocket stream. The other HTTP calls return what net/http returns: from Go 1.23 context.Cause\(ctx\) only, so for a context canceled with a cause \(context.WithCancelCause\) errors.Is finds the cause and not context.Canceled; before Go 1.23, ctx.Err\(\). Nor is it returned for an HTTP error status \(an \*APIError\), or for a failure on a WebSocket stream that has opened.
 
 Find it with errors.As. It may be inside an error of another type, which keeps the type it had before this error existed: the \*url.Error that Voices.Create and Voices.Update return, and the \*WebSocketError of ASR.StreamWebSocket. Unwrap gives the underlying error, so errors.Is and errors.As still find the transport's error, such as syscall.ECONNREFUSED, a \*net.OpError or a \*url.Error.
 
@@ -1293,6 +1293,50 @@ func (s *AudioStream) Read(p []byte) (n int, err error)
 
 Read implements io.Reader interface.
 
+<a id="AuthService"></a>
+## type AuthService
+
+AuthService holds client.Auth: tokens for clients that must not hold an API key.
+
+```go
+type AuthService struct {
+    // Tokens mints one-time tokens.
+    Tokens *AuthTokensService
+}
+```
+
+<a id="AuthTokensService"></a>
+## type AuthTokensService
+
+AuthTokensService mints one\-time ek\-fish\- tokens.
+
+```go
+type AuthTokensService struct {
+    // contains filtered or unexported fields
+}
+```
+
+<a id="AuthTokensService.Create"></a>
+### func \(\*AuthTokensService\) Create
+
+```go
+func (s *AuthTokensService) Create(ctx context.Context, params *CreateEphemeralTokenParams, opts ...RequestOptions) (*EphemeralToken, error)
+```
+
+Create mints a one\-time ek\-fish\- token for a browser, mobile or desktop client, so it connects to Fish Audio without your API key. Call it on your server, with a Scoped API key that has tokens:mint and every scope in Scopes; a Classic key gets a \*PermissionError \(403, classic\_key\_cannot\_mint\). Each token works for one request or one WebSocket connection. The SDK never sends it again.
+
+Example:
+
+```
+// On your server, with a Scoped key that has tokens:mint
+minted, err := client.Auth.Tokens.Create(ctx, &fishaudio.CreateEphemeralTokenParams{
+	Scopes:         []string{"stt:write"},
+	TTLSeconds:     fishaudio.Value(120),
+	AllowedOrigins: fishaudio.Value([]string{"https://app.example.com"}),
+})
+// Hand minted.Token to the browser.
+```
+
 <a id="Author"></a>
 ## type Author
 
@@ -1317,8 +1361,11 @@ type Client struct {
     // Services
     TTS     *TTSService
     ASR     *ASRService
+    Duplex  *DuplexService
     Voices  *VoicesService
     Account *AccountService
+    // Auth mints one-time tokens for browser, mobile and desktop clients.
+    Auth *AuthService
     // Agents is the Agent API: agents, sessions, calls, tools and the rest.
     Agents *AgentsService
     // contains filtered or unexported fields
@@ -1466,6 +1513,31 @@ type ConvertParams struct {
 }
 ```
 
+<a id="CreateEphemeralTokenParams"></a>
+## type CreateEphemeralTokenParams
+
+CreateEphemeralTokenParams is what to mint: the fields of POST /v1/auth/tokens.
+
+```go
+type CreateEphemeralTokenParams struct {
+    // Scopes is what the token may do: tts:write, stt:write,
+    // voice_design:write, realtime:write or agents:session.
+    Scopes []string `json:"scopes"`
+    // TTLSeconds is how long the token can wait to be used, 30 to 900. The
+    // API's default is 900.
+    TTLSeconds Opt[int] `json:"ttl_seconds"`
+    // MaxSessionDurationSeconds is how long a WebSocket session on the token
+    // can last, 60 to 14400. The API's default is 3600.
+    MaxSessionDurationSeconds Opt[int] `json:"max_session_duration_seconds"`
+    // AllowedOrigins are the browser origins the token works from, such as
+    // https://app.example.com. Leave it out for a client that sends no Origin
+    // header, such as a mobile app.
+    AllowedOrigins Opt[[]string] `json:"allowed_origins"`
+    // EndUserID is your identifier for the end user, for audit.
+    EndUserID Opt[string] `json:"end_user_id"`
+}
+```
+
 <a id="CreateVoiceParams"></a>
 ## type CreateVoiceParams
 
@@ -1511,6 +1583,937 @@ type Credits struct {
     HasFreeCredit  *bool  `json:"has_free_credit,omitempty"`
 }
 ```
+
+<a id="DuplexAgentSnapshot"></a>
+## type DuplexAgentSnapshot
+
+DuplexAgentSnapshot is the agent's state when a turn event was sent.
+
+```go
+type DuplexAgentSnapshot struct {
+    ReplyID string `msgpack:"reply_id"`
+    // State is "idle", "pending", "speaking", "interrupted", "completed",
+    // "partial" or "failed".
+    State     string `msgpack:"state"`
+    HeardText string `msgpack:"heard_text"`
+    // Basis is "aligned" or "estimated".
+    Basis string `msgpack:"basis"`
+}
+```
+
+<a id="DuplexAgentSpeechEvent"></a>
+## type DuplexAgentSpeechEvent
+
+DuplexAgentSpeechEvent: the agent made a sound of its own, kind "backchannel" or "own".
+
+```go
+type DuplexAgentSpeechEvent struct {
+    Seq     int    `msgpack:"seq"`
+    Kind    string `msgpack:"kind"`
+    StartMS int    `msgpack:"start_ms"`
+    EndMS   int    `msgpack:"end_ms"`
+}
+```
+
+<a id="DuplexAgentSpeechEvent.EventType"></a>
+### func \(\*DuplexAgentSpeechEvent\) EventType
+
+```go
+func (*DuplexAgentSpeechEvent) EventType() string
+```
+
+<a id="DuplexAudioConfig"></a>
+## type DuplexAudioConfig
+
+DuplexAudioConfig is the format of the caller's audio and of the agent's.
+
+```go
+type DuplexAudioConfig struct {
+    // Encoding of the caller's audio. Required.
+    Encoding DuplexEncoding
+    // SampleRate of the caller's audio in Hz: 8000, 16000, 24000, 44100 or
+    // 48000. Required.
+    SampleRate int
+    // OutputSampleRate of the agent's audio in Hz, which is always 16-bit
+    // mono PCM. 0 means the same as SampleRate.
+    OutputSampleRate int
+    // NoiseCancellation asks the server to denoise the caller's audio before
+    // it listens. DuplexSessionStartedEvent.NoiseCancellation says whether it
+    // is on.
+    NoiseCancellation bool
+}
+```
+
+<a id="DuplexAudioEvent"></a>
+## type DuplexAudioEvent
+
+DuplexAudioEvent is the agent's audio: 16\-bit little\-endian mono PCM at the output sample rate, silence included.
+
+```go
+type DuplexAudioEvent struct {
+    Seq  int    `msgpack:"seq"`
+    Data []byte `msgpack:"data"`
+}
+```
+
+<a id="DuplexAudioEvent.EventType"></a>
+### func \(\*DuplexAudioEvent\) EventType
+
+```go
+func (*DuplexAudioEvent) EventType() string
+```
+
+<a id="DuplexBackchannel"></a>
+## type DuplexBackchannel
+
+DuplexBackchannel tunes the agent's backchannels.
+
+```go
+type DuplexBackchannel struct {
+    // Strength is how readily the agent backchannels, 1 to 10. 0 means the
+    // server's default.
+    Strength int
+}
+```
+
+<a id="DuplexEncoding"></a>
+## type DuplexEncoding
+
+DuplexEncoding is the encoding of the caller's audio in a Duplex session.
+
+```go
+type DuplexEncoding string
+```
+
+<a id="DuplexEncodingPCMS16LE"></a>
+
+```go
+const (
+    // DuplexEncodingPCMS16LE is 16-bit signed little-endian mono PCM.
+    DuplexEncodingPCMS16LE DuplexEncoding = "pcm_s16le"
+    // DuplexEncodingMulaw is 8-bit G.711 µ-law, as on a phone line, at
+    // 8000 Hz only. The SDK does not check the rate; the server refuses
+    // others.
+    DuplexEncodingMulaw DuplexEncoding = "mulaw"
+)
+```
+
+<a id="DuplexError"></a>
+## type DuplexError
+
+DuplexError is how a Duplex session ends abnormally: an error event the server could not recover from, a close with a code other than 1000, a session.start the server refused, no session.started within 30 seconds, an audio chunk over the session's message limit, or an event that does not decode. A sender \(ReplyText, ...\) also returns one when the session is not open, and ReplyText when the text is over the session's limit.
+
+```go
+type DuplexError struct {
+    // Code is the server's error code, such as "invalid_session_start", or
+    // "" when the error does not come from the server's error event.
+    Code string
+    // Message is a short English description, for humans.
+    Message string
+    // Recoverable is the server's recoverable flag, or nil when the error
+    // does not come from the server's error event.
+    Recoverable *bool
+    // CloseCode is the WebSocket close code, such as 4400 or 4408, or 0 when
+    // the connection did not close with one.
+    CloseCode int
+    // SessionID is the session_id of session.started, or "" before it.
+    SessionID string
+}
+```
+
+<a id="DuplexError.Error"></a>
+### func \(\*DuplexError\) Error
+
+```go
+func (e *DuplexError) Error() string
+```
+
+
+
+<a id="DuplexError.IsFishAudioError"></a>
+### func \(\*DuplexError\) IsFishAudioError
+
+```go
+func (e *DuplexError) IsFishAudioError()
+```
+
+IsFishAudioError marks it as an error of the SDK.
+
+<a id="DuplexErrorEvent"></a>
+## type DuplexErrorEvent
+
+DuplexErrorEvent is an error the session survived, such as "invalid\_message". An error that ends the session is not delivered as an event: the stream ends with a \*DuplexError.
+
+```go
+type DuplexErrorEvent struct {
+    Seq         int    `msgpack:"seq"`
+    Code        string `msgpack:"code"`
+    Message     string `msgpack:"message"`
+    Recoverable bool   `msgpack:"recoverable"`
+    Lane        string `msgpack:"lane"`
+}
+```
+
+<a id="DuplexErrorEvent.EventType"></a>
+### func \(\*DuplexErrorEvent\) EventType
+
+```go
+func (*DuplexErrorEvent) EventType() string
+```
+
+<a id="DuplexEvent"></a>
+## type DuplexEvent
+
+DuplexEvent is a message from the server in a Duplex session. Use a type switch on the concrete types, such as \*DuplexTurnCommittedEvent.
+
+```go
+type DuplexEvent interface {
+    // EventType returns the message type on the wire, such as
+    // "turn.committed".
+    EventType() string
+}
+```
+
+<a id="DuplexLimits"></a>
+## type DuplexLimits
+
+DuplexLimits are the limits of a session. A limit the server leaves out is 0.
+
+```go
+type DuplexLimits struct {
+    MaxSessionS     int `msgpack:"max_session_s"`
+    IdleS           int `msgpack:"idle_s"`
+    MaxTextBytes    int `msgpack:"max_text_bytes"`
+    MaxHeldBytes    int `msgpack:"max_held_bytes"`
+    MaxHeldS        int `msgpack:"max_held_s"`
+    MaxMessageBytes int `msgpack:"max_message_bytes"`
+}
+```
+
+<a id="DuplexNoiseCancellation"></a>
+## type DuplexNoiseCancellation
+
+DuplexNoiseCancellation says whether the caller's audio is denoised, and the listening delay that adds.
+
+```go
+type DuplexNoiseCancellation struct {
+    On      *bool `msgpack:"on"`
+    DelayMS *int  `msgpack:"delay_ms"`
+}
+```
+
+<a id="DuplexOwnSpeech"></a>
+## type DuplexOwnSpeech
+
+DuplexOwnSpeech chooses whether the agent makes sounds of its own, such as breaths, between replies.
+
+```go
+type DuplexOwnSpeech string
+```
+
+<a id="DuplexOwnSpeechNatural"></a>
+
+```go
+const (
+    // DuplexOwnSpeechNatural lets the agent breathe and backchannel. This is
+    // the server's default.
+    DuplexOwnSpeechNatural DuplexOwnSpeech = "natural"
+    // DuplexOwnSpeechQuiet keeps the agent silent between replies.
+    DuplexOwnSpeechQuiet DuplexOwnSpeech = "quiet"
+)
+```
+
+<a id="DuplexParams"></a>
+## type DuplexParams
+
+DuplexParams are the settings of a Duplex session: the fields of session.start, and whether the SDK fills gaps in the caller's audio with silence. A zero value is left out of session.start, so the server's default applies: every zero value is the API's default or not a valid value.
+
+```go
+type DuplexParams struct {
+    // Audio is the format of the caller's audio. Encoding and SampleRate are
+    // required.
+    Audio DuplexAudioConfig
+    // Voice is the voice of the agent; nil means the server's default voice.
+    Voice *DuplexVoice
+    // Language is the language the agent speaks: en, zh, ja, es, pt, fr, de
+    // or ko. Empty means the server's default, en. The caller is
+    // transcribed in the language they speak, whatever this is.
+    Language string
+    // Turns chooses which turn events the server sends besides
+    // turn.committed. turn.eager (Eager) is the one a voice agent wants.
+    Turns *DuplexTurns
+    // OwnSpeech chooses whether the agent breathes and backchannels on its
+    // own. Empty means the server's default, natural.
+    OwnSpeech DuplexOwnSpeech
+    // Backchannel tunes how readily the agent backchannels.
+    Backchannel *DuplexBackchannel
+    // Playback tells the server how much audio your side buffers before
+    // the caller hears it, so that heard_text is right on an interruption.
+    Playback *DuplexPlayback
+    // SessionEnding sends DuplexSessionEndingEvent 120 s and 30 s before
+    // the session's time limit.
+    SessionEnding bool
+
+    // DisableSilenceFill turns off the SDK's silence fill. It is not sent.
+    // The caller's audio is the session's clock, and the server closes the
+    // session with 4408 after 30 s without it. While the fill is on, when
+    // the audio sent falls more than 200 ms behind real time (since
+    // session.started, or since ResumeListening after a pause), the SDK
+    // sends silence of 20 to 100 ms to catch up. It never adds silence while
+    // your audio keeps up with real time, nor while listening is paused.
+    //
+    // The fill only fills gaps: it cannot slow a source that runs ahead of
+    // real time, nor repair jitter. A delay of more than 200 ms becomes
+    // added silence, and the late audio is still sent after it. Pace your
+    // audio in real time; for a source that is bursty or faster than real
+    // time, such as a file read without pacing, turn the fill off.
+    DisableSilenceFill bool
+}
+```
+
+<a id="DuplexPlayback"></a>
+## type DuplexPlayback
+
+DuplexPlayback describes your playback.
+
+```go
+type DuplexPlayback struct {
+    // DelayMS is the audio your side buffers before the caller hears it, 0 to
+    // 2000 ms.
+    DelayMS int
+}
+```
+
+<a id="DuplexReplyDoneEvent"></a>
+## type DuplexReplyDoneEvent
+
+DuplexReplyDoneEvent ends every reply. Put HeardText, never UnheardText, in your LLM's history: it is what the caller heard.
+
+```go
+type DuplexReplyDoneEvent struct {
+    Seq     int    `msgpack:"seq"`
+    ReplyID string `msgpack:"reply_id"`
+    // Status is "completed", "interrupted", "partial", "replaced",
+    // "rejected" or "failed".
+    Status      string `msgpack:"status"`
+    Reason      string `msgpack:"reason"`
+    By          string `msgpack:"by"`
+    HeardText   string `msgpack:"heard_text"`
+    UnheardText string `msgpack:"unheard_text"`
+    HeardChars  int    `msgpack:"heard_chars"`
+    Basis       string `msgpack:"basis"`
+    AudioEndMS  *int   `msgpack:"audio_end_ms"`
+}
+```
+
+<a id="DuplexReplyDoneEvent.EventType"></a>
+### func \(\*DuplexReplyDoneEvent\) EventType
+
+```go
+func (*DuplexReplyDoneEvent) EventType() string
+```
+
+<a id="DuplexReplyInterruptedEvent"></a>
+## type DuplexReplyInterruptedEvent
+
+DuplexReplyInterruptedEvent: a reply stopped before its end. Stop playing the audio you queued for it.
+
+```go
+type DuplexReplyInterruptedEvent struct {
+    Seq     int    `msgpack:"seq"`
+    ReplyID string `msgpack:"reply_id"`
+    // By is "caller", "client" or "replaced".
+    By        string `msgpack:"by"`
+    HeardText string `msgpack:"heard_text"`
+    Basis     string `msgpack:"basis"`
+    Final     bool   `msgpack:"final"`
+}
+```
+
+<a id="DuplexReplyInterruptedEvent.EventType"></a>
+### func \(\*DuplexReplyInterruptedEvent\) EventType
+
+```go
+func (*DuplexReplyInterruptedEvent) EventType() string
+```
+
+<a id="DuplexReplyProgressEvent"></a>
+## type DuplexReplyProgressEvent
+
+DuplexReplyProgressEvent says how much of a reply has been spoken.
+
+```go
+type DuplexReplyProgressEvent struct {
+    Seq         int    `msgpack:"seq"`
+    ReplyID     string `msgpack:"reply_id"`
+    SpokenChars int    `msgpack:"spoken_chars"`
+    Basis       string `msgpack:"basis"`
+}
+```
+
+<a id="DuplexReplyProgressEvent.EventType"></a>
+### func \(\*DuplexReplyProgressEvent\) EventType
+
+```go
+func (*DuplexReplyProgressEvent) EventType() string
+```
+
+<a id="DuplexReplyStartedEvent"></a>
+## type DuplexReplyStartedEvent
+
+DuplexReplyStartedEvent: the agent started speaking a reply.
+
+```go
+type DuplexReplyStartedEvent struct {
+    Seq     int    `msgpack:"seq"`
+    ReplyID string `msgpack:"reply_id"`
+    AtMS    int    `msgpack:"at_ms"`
+}
+```
+
+<a id="DuplexReplyStartedEvent.EventType"></a>
+### func \(\*DuplexReplyStartedEvent\) EventType
+
+```go
+func (*DuplexReplyStartedEvent) EventType() string
+```
+
+<a id="DuplexReplyTextOptions"></a>
+## type DuplexReplyTextOptions
+
+DuplexReplyTextOptions are the optional fields of a reply.text message.
+
+```go
+type DuplexReplyTextOptions struct {
+    // For names the eager_id or turn_id the reply answers. On an eager_id,
+    // the server prepares the speech and holds it until turn.committed
+    // approves it. It belongs on the first frame of a reply only; the SDK
+    // leaves the same For off later frames of the reply ID, so passing it
+    // every time is safe. A For other than the first frame's (one where the
+    // first frame had none included) is refused with a *DuplexError, and
+    // nothing is sent. Leaving For out of a later frame is always fine.
+    For string
+    // Flush speaks the text received so far without ending the reply, for
+    // a short line before a slow tool call.
+    Flush bool
+    // Last marks the end of the reply's text.
+    Last bool
+}
+```
+
+<a id="DuplexService"></a>
+## type DuplexService
+
+DuplexService is the Duplex API: a voice conversation over one WebSocket, with your own LLM.
+
+```go
+type DuplexService struct {
+    // contains filtered or unexported fields
+}
+```
+
+<a id="DuplexService.Converse"></a>
+### func \(\*DuplexService\) Converse
+
+```go
+func (s *DuplexService) Converse(ctx context.Context, audio <-chan []byte, params *DuplexParams, opts *WebSocketOptions) (*DuplexStream, error)
+```
+
+Converse opens a Duplex session \(wss://api.fish.audio/v1/duplex/converse\): one WebSocket for one call. Send the caller's audio on audio, in the encoding and sample rate of params.Audio, and read the server's events from the returned stream: turns of the caller, and the agent's speech \(DuplexAudioEvent\). Send your LLM's reply with ReplyText.
+
+Converse sends session.start with the fields of params and returns once session.started has arrived, so a refused connection \(\*AuthenticationError, \*PaymentRequiredError, \*PermissionError, \*RateLimitError\) or a refused session.start \(\*DuplexError\) is returned here. If session.started does not arrive within 30 seconds, or the server closes the connection before it \(with any code, 1000 included\), it returns a \*DuplexError. No audio is read before session.started has arrived. params.Audio.Encoding and params.Audio.SampleRate are required; without them Converse returns an error before dialing.
+
+A chunk sent on audio belongs to the SDK from then on, and is sent as one frame, as it is: send a new slice each time, 20 to 100 ms of audio. Close the channel when the call ends: the SDK closes the session, delivers the events that arrive before the server's close, and the stream ends without an error, unless the server's close code says otherwise. The session can end before the audio does \(an error, ctx, Close\); the SDK then stops reading audio, so a producer must also select on Done, or it blocks on its next send.
+
+The caller's audio is the session's clock. Unless params.DisableSilenceFill is set, the SDK sends silence while your audio falls behind real time, so a source that pauses does not end the session.
+
+Canceling ctx, or reaching its deadline, ends the session at once, at any point from the dial on. The error, returned here or by Err, then matches ctx.Err\(\) and context.Cause\(ctx\) with errors.Is. A session that had already ended keeps its own result.
+
+opts.Header adds handshake headers; a model header there is dropped: the path selects the model. opts.PingInterval and opts.PingTimeout are not used: the audio keeps the session alive.
+
+<a id="DuplexSessionEndingEvent"></a>
+## type DuplexSessionEndingEvent
+
+DuplexSessionEndingEvent: the session reaches its time limit in InS seconds.
+
+```go
+type DuplexSessionEndingEvent struct {
+    Seq int `msgpack:"seq"`
+    InS int `msgpack:"in_s"`
+}
+```
+
+<a id="DuplexSessionEndingEvent.EventType"></a>
+### func \(\*DuplexSessionEndingEvent\) EventType
+
+```go
+func (*DuplexSessionEndingEvent) EventType() string
+```
+
+<a id="DuplexSessionStartedEvent"></a>
+## type DuplexSessionStartedEvent
+
+DuplexSessionStartedEvent is always the first event: the session is live, with these limits, text rules and audio formats.
+
+```go
+type DuplexSessionStartedEvent struct {
+    Seq               int                     `msgpack:"seq"`
+    SessionID         string                  `msgpack:"session_id"`
+    Limits            DuplexLimits            `msgpack:"limits"`
+    TextRules         DuplexTextRules         `msgpack:"text_rules"`
+    Audio             DuplexStartedAudio      `msgpack:"audio"`
+    NoiseCancellation DuplexNoiseCancellation `msgpack:"noise_cancellation"`
+}
+```
+
+<a id="DuplexSessionStartedEvent.EventType"></a>
+### func \(\*DuplexSessionStartedEvent\) EventType
+
+```go
+func (*DuplexSessionStartedEvent) EventType() string
+```
+
+<a id="DuplexStartedAudio"></a>
+## type DuplexStartedAudio
+
+DuplexStartedAudio is the audio format in effect.
+
+```go
+type DuplexStartedAudio struct {
+    Encoding         DuplexEncoding `msgpack:"encoding"`
+    SampleRate       int            `msgpack:"sample_rate"`
+    OutputSampleRate int            `msgpack:"output_sample_rate"`
+}
+```
+
+<a id="DuplexStream"></a>
+## type DuplexStream
+
+DuplexStream is a Duplex session.
+
+Read it with Next, Event and Err from one goroutine. ReplyText, CancelReply, PauseListening, ResumeListening and Close are safe to call from any goroutine; each hands its message to the connection in call order with the audio, ahead of audio still waiting in the channel.
+
+Close it when you are done with it \(defer stream.Close\(\)\): leaving the loop with break does not end the session.
+
+```go
+type DuplexStream struct {
+    // Header holds the headers of the handshake response, for example
+    // x-fish-trace-id. It stays readable after the session has ended.
+    Header http.Header `json:"-"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="DuplexStream.CancelReply"></a>
+### func \(\*DuplexStream\) CancelReply
+
+```go
+func (s *DuplexStream) CancelReply(replyID string) error
+```
+
+CancelReply cancels a reply that is being spoken or held \(reply.cancel\).
+
+<a id="DuplexStream.Close"></a>
+### func \(\*DuplexStream\) Close
+
+```go
+func (s *DuplexStream) Close() error
+```
+
+Close ends the session now: events not yet read are dropped, and a goroutine blocked in Next returns false. It sends a close frame \(code 1000\) and waits at most 1 s for the server's close, then drops the connection. It is safe to call more than once, from any goroutine, and after the session has ended. Leaving the loop with break does not close the session: defer stream.Close\(\).
+
+To end a call so that the agent's last words are heard, read until the DuplexReplyDoneEvent with that reply's ReplyID and let your playback drain \(with the silence fill on, an audio channel that just waits keeps the session open\), then close the audio channel and read until Next returns false.
+
+<a id="DuplexStream.Done"></a>
+### func \(\*DuplexStream\) Done
+
+```go
+func (s *DuplexStream) Done() <-chan struct{}
+```
+
+Done returns a channel that is closed once the session has ended, for any reason, and the SDK has stopped reading the audio channel. From then on nothing reads it, so a goroutine that sends audio should select on Done next to each send:
+
+```
+select {
+case audio <- chunk:
+case <-stream.Done():
+    return
+}
+```
+
+Events received before the end may still be waiting for Next.
+
+<a id="DuplexStream.Err"></a>
+### func \(\*DuplexStream\) Err
+
+```go
+func (s *DuplexStream) Err() error
+```
+
+Err returns the error that ended the session, or nil if it ended normally \(the server closed with 1000, also after your audio channel was closed\), has not ended, or was ended by Close.
+
+It is a \*DuplexError when the server ended the session with an error or another close code, a \*WebSocketError when the connection was lost or a write failed, and an error matching ctx.Err\(\) and context.Cause\(ctx\) \(with errors.Is\) when ctx ended the session.
+
+<a id="DuplexStream.Event"></a>
+### func \(\*DuplexStream\) Event
+
+```go
+func (s *DuplexStream) Event() DuplexEvent
+```
+
+Event returns the event Next advanced to.
+
+<a id="DuplexStream.Next"></a>
+### func \(\*DuplexStream\) Next
+
+```go
+func (s *DuplexStream) Next() bool
+```
+
+Next advances to the next event. It returns false when the session has ended; check Err to see whether it ended with an error. The first event is always a \*DuplexSessionStartedEvent.
+
+Events the server sent before the session ended are all delivered first. After Close, or once a canceled ctx has ended the session, Next returns false at once.
+
+<a id="DuplexStream.PauseListening"></a>
+### func \(\*DuplexStream\) PauseListening
+
+```go
+func (s *DuplexStream) PauseListening() error
+```
+
+PauseListening stops the server from listening to the caller \(listen.pause\), during a transfer or keypad entry, for example. The idle limit becomes 300 s, and the silence fill stops at once. Audio you send is still sent while paused, and the server does not listen to it: stop sending it yourself if the caller must not be heard.
+
+<a id="DuplexStream.ReplyText"></a>
+### func \(\*DuplexStream\) ReplyText
+
+```go
+func (s *DuplexStream) ReplyText(replyID, text string, opts *DuplexReplyTextOptions) error
+```
+
+ReplyText sends text of your LLM's reply for the agent to speak \(reply.text\), at most the session's DuplexLimits.MaxTextBytes \(4,096 by default\) per call. Send a reply in pieces under one replyID \(1 to 64 characters\), the last with opts.Last. A new replyID replaces the reply being spoken.
+
+Text over the limit is refused with a \*DuplexError, and nothing is sent; the session goes on. When the session is not open, ReplyText returns a \*DuplexError and sends nothing.
+
+<a id="DuplexStream.ResumeListening"></a>
+### func \(\*DuplexStream\) ResumeListening
+
+```go
+func (s *DuplexStream) ResumeListening() error
+```
+
+ResumeListening starts listening again \(listen.resume\). After a pause, the silence fill counts from here, so the pause is not filled; a resume while listening changes nothing.
+
+<a id="DuplexTextRules"></a>
+## type DuplexTextRules
+
+DuplexTextRules say how your LLM should write text for the voice, for its prompt.
+
+```go
+type DuplexTextRules struct {
+    // Numbers is "spoken" (write numbers as words) or "written".
+    Numbers string `msgpack:"numbers"`
+    // AckInT false means: do not open replies with "Okay" or "Sure", the
+    // voice adds its own acknowledgement.
+    AckInT *bool `msgpack:"ack_in_t"`
+    // Avoid lists punctuation to leave out, such as "colon".
+    Avoid []string `msgpack:"avoid"`
+}
+```
+
+<a id="DuplexTurnBackchannelEvent"></a>
+## type DuplexTurnBackchannelEvent
+
+DuplexTurnBackchannelEvent: the caller said "mm\-hm" while the agent spoke.
+
+```go
+type DuplexTurnBackchannelEvent struct {
+    Seq  int    `msgpack:"seq"`
+    Text string `msgpack:"text"`
+    AtMS int    `msgpack:"at_ms"`
+}
+```
+
+<a id="DuplexTurnBackchannelEvent.EventType"></a>
+### func \(\*DuplexTurnBackchannelEvent\) EventType
+
+```go
+func (*DuplexTurnBackchannelEvent) EventType() string
+```
+
+<a id="DuplexTurnCommittedEvent"></a>
+## type DuplexTurnCommittedEvent
+
+DuplexTurnCommittedEvent is the caller's final turn.
+
+```go
+type DuplexTurnCommittedEvent struct {
+    Seq      int    `msgpack:"seq"`
+    TurnID   string `msgpack:"turn_id"`
+    Text     string `msgpack:"text"`
+    Language string `msgpack:"language"`
+    // Kind is "turn" or "aside"; an aside does not cancel a committed reply.
+    Kind string `msgpack:"kind"`
+    // ApprovedEagerID is the eager turn this commits, whose held reply is
+    // released.
+    ApprovedEagerID string              `msgpack:"approved_eager_id"`
+    LeadMS          *int                `msgpack:"lead_ms"`
+    Agent           DuplexAgentSnapshot `msgpack:"agent"`
+}
+```
+
+<a id="DuplexTurnCommittedEvent.EventType"></a>
+### func \(\*DuplexTurnCommittedEvent\) EventType
+
+```go
+func (*DuplexTurnCommittedEvent) EventType() string
+```
+
+<a id="DuplexTurnDroppedEvent"></a>
+## type DuplexTurnDroppedEvent
+
+DuplexTurnDroppedEvent: a sound of the caller was not a turn.
+
+```go
+type DuplexTurnDroppedEvent struct {
+    Seq    int    `msgpack:"seq"`
+    TurnID string `msgpack:"turn_id"`
+    // Reason is "nonuser", "filler", "backchannel", "echo", "no_commit" or
+    // "asr_lost".
+    Reason string              `msgpack:"reason"`
+    Agent  DuplexAgentSnapshot `msgpack:"agent"`
+}
+```
+
+<a id="DuplexTurnDroppedEvent.EventType"></a>
+### func \(\*DuplexTurnDroppedEvent\) EventType
+
+```go
+func (*DuplexTurnDroppedEvent) EventType() string
+```
+
+<a id="DuplexTurnEagerEvent"></a>
+## type DuplexTurnEagerEvent
+
+DuplexTurnEagerEvent: the caller paused and has probably finished. Start your LLM on Text, and answer with ReplyText\(..., For: EagerID\).
+
+```go
+type DuplexTurnEagerEvent struct {
+    Seq      int                 `msgpack:"seq"`
+    EagerID  string              `msgpack:"eager_id"`
+    TurnID   string              `msgpack:"turn_id"`
+    Text     string              `msgpack:"text"`
+    Language string              `msgpack:"language"`
+    Agent    DuplexAgentSnapshot `msgpack:"agent"`
+}
+```
+
+<a id="DuplexTurnEagerEvent.EventType"></a>
+### func \(\*DuplexTurnEagerEvent\) EventType
+
+```go
+func (*DuplexTurnEagerEvent) EventType() string
+```
+
+<a id="DuplexTurnInterimEvent"></a>
+## type DuplexTurnInterimEvent
+
+DuplexTurnInterimEvent is a draft of the caller's turn.
+
+```go
+type DuplexTurnInterimEvent struct {
+    Seq      int    `msgpack:"seq"`
+    TurnID   string `msgpack:"turn_id"`
+    Text     string `msgpack:"text"`
+    Language string `msgpack:"language"`
+}
+```
+
+<a id="DuplexTurnInterimEvent.EventType"></a>
+### func \(\*DuplexTurnInterimEvent\) EventType
+
+```go
+func (*DuplexTurnInterimEvent) EventType() string
+```
+
+<a id="DuplexTurnResumedEvent"></a>
+## type DuplexTurnResumedEvent
+
+DuplexTurnResumedEvent: the caller went on speaking after a DuplexTurnEagerEvent; the eager turn will not be committed.
+
+```go
+type DuplexTurnResumedEvent struct {
+    Seq     int    `msgpack:"seq"`
+    EagerID string `msgpack:"eager_id"`
+}
+```
+
+<a id="DuplexTurnResumedEvent.EventType"></a>
+### func \(\*DuplexTurnResumedEvent\) EventType
+
+```go
+func (*DuplexTurnResumedEvent) EventType() string
+```
+
+<a id="DuplexTurnSpeechEndedEvent"></a>
+## type DuplexTurnSpeechEndedEvent
+
+DuplexTurnSpeechEndedEvent: that sound ended.
+
+```go
+type DuplexTurnSpeechEndedEvent struct {
+    Seq    int    `msgpack:"seq"`
+    TurnID string `msgpack:"turn_id"`
+}
+```
+
+<a id="DuplexTurnSpeechEndedEvent.EventType"></a>
+### func \(\*DuplexTurnSpeechEndedEvent\) EventType
+
+```go
+func (*DuplexTurnSpeechEndedEvent) EventType() string
+```
+
+<a id="DuplexTurnSpeechStartedEvent"></a>
+## type DuplexTurnSpeechStartedEvent
+
+DuplexTurnSpeechStartedEvent: the server started tracking a sound of the caller, which may not become a turn.
+
+```go
+type DuplexTurnSpeechStartedEvent struct {
+    Seq    int    `msgpack:"seq"`
+    TurnID string `msgpack:"turn_id"`
+    AtMS   int    `msgpack:"at_ms"`
+}
+```
+
+<a id="DuplexTurnSpeechStartedEvent.EventType"></a>
+### func \(\*DuplexTurnSpeechStartedEvent\) EventType
+
+```go
+func (*DuplexTurnSpeechStartedEvent) EventType() string
+```
+
+<a id="DuplexTurns"></a>
+## type DuplexTurns
+
+DuplexTurns chooses the turn events the server sends. Each is off unless set.
+
+```go
+type DuplexTurns struct {
+    // Eager sends DuplexTurnEagerEvent as soon as the caller pauses, and
+    // DuplexTurnResumedEvent if they go on, so that your LLM can start early.
+    Eager bool
+    // Backchannel sends DuplexTurnBackchannelEvent when the caller says
+    // "mm-hm" while the agent speaks.
+    Backchannel bool
+    // Interim sends DuplexTurnInterimEvent drafts of the caller's turn.
+    Interim bool
+    // SpeechStarted sends DuplexTurnSpeechStartedEvent and
+    // DuplexTurnSpeechEndedEvent for each sound of the caller.
+    SpeechStarted bool
+}
+```
+
+<a id="DuplexUnknownEvent"></a>
+## type DuplexUnknownEvent
+
+DuplexUnknownEvent is a server message of a type this version of the SDK does not know. A later version that knows the type delivers it as its own type instead, so handle events with a default branch.
+
+```go
+type DuplexUnknownEvent struct {
+    // Type is the message's type on the wire.
+    Type string
+    // Raw is the whole message, as decoded from MessagePack.
+    Raw map[string]any
+}
+```
+
+<a id="DuplexUnknownEvent.EventType"></a>
+### func \(\*DuplexUnknownEvent\) EventType
+
+```go
+func (e *DuplexUnknownEvent) EventType() string
+```
+
+EventType returns the message's type on the wire.
+
+<a id="DuplexVoice"></a>
+## type DuplexVoice
+
+DuplexVoice is the voice of the agent.
+
+```go
+type DuplexVoice struct {
+    // ReferenceID is the ID of a voice in the Fish Audio voice library, 1
+    // to 128 characters.
+    ReferenceID string
+}
+```
+
+<a id="EphemeralToken"></a>
+## type EphemeralToken
+
+EphemeralToken is a one\-time ek\-fish\- token, for a browser, mobile or desktop client to connect to Fish Audio directly. Printing it with fmt, or logging it with log/slog, shows Token as \[redacted\]; the field and RawJSON hold the value, and so does its JSON encoding, which slog's JSON handler uses for a value inside a map, slice or struct.
+
+```go
+type EphemeralToken struct {
+    // Token is the token (ek-fish-...). The API returns it once.
+    Token string `json:"token" fishaudio:"sensitive"`
+    // TokenID identifies the token (etk_...); it is not secret.
+    TokenID string `json:"token_id"`
+    // ExpiresAt is when the token can no longer be redeemed (UTC, RFC 3339).
+    ExpiresAt string `json:"expires_at"`
+    // ExpiresIn is the number of seconds from minting until ExpiresAt.
+    ExpiresIn int `json:"expires_in"`
+    // Scopes are the scopes the token carries.
+    Scopes []string `json:"scopes"`
+    // SingleUse is whether the token is used up by its first request or
+    // connection.
+    SingleUse bool `json:"single_use"`
+    // MaxSessionDurationSeconds is how long a WebSocket session on the token
+    // can last.
+    MaxSessionDurationSeconds int `json:"max_session_duration_seconds"`
+    // Header holds the headers of the HTTP response.
+    Header http.Header `json:"-"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="EphemeralToken.Format"></a>
+### func \(EphemeralToken\) Format
+
+```go
+func (t EphemeralToken) Format(f fmt.State, verb rune)
+```
+
+Format prints the fields, as fmt would, with Token shown as \[redacted\].
+
+<a id="EphemeralToken.LogValue"></a>
+### func \(EphemeralToken\) LogValue
+
+```go
+func (t EphemeralToken) LogValue() slog.Value
+```
+
+LogValue gives log/slog the text %\+v prints, with Token shown as \[redacted\] and without the response headers; slog would otherwise write the object as JSON, with the token.
+
+<a id="EphemeralToken.RawJSON"></a>
+**func \(EphemeralToken\) RawJSON**
+
+```go
+func (t EphemeralToken) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field, the token included.
+
+<a id="EphemeralToken.UnmarshalJSON"></a>
+**func \(\*EphemeralToken\) UnmarshalJSON**
+
+```go
+func (t *EphemeralToken) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON, and leaves a field of an unexpected type at its zero value, as the types of the Agent API do, so that the answer never fails as a whole and never puts its body, with the token, into an error. Token is the string at the exact key "token": encoding/json would also take "Token" or "TOKEN".
 
 <a id="File"></a>
 ## type File
