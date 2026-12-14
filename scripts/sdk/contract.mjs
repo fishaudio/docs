@@ -440,16 +440,19 @@ function response({ name, op, items, types, fail }) {
 }
 
 const union = list => {
-  let flat = list.flatMap(t => (t.kind === "union" ? t.of : [t]));
-  // Values listed apart (an enum beside a const) are one list of values.
-  const enums = flat.filter(t => t.kind === "enum");
-  if (enums.length > 1) {
-    const values = [...new Set(enums.flatMap(t => t.values))];
-    flat = flat.map(t => (t === enums[0] ? { kind: "enum", values } : t));
-    flat = flat.filter(t => t.kind !== "enum" || t.values === values);
-  }
+  const flat = list.flatMap(t => (t.kind === "union" ? t.of : [t]));
   const of = [...new Map(flat.map(t => [JSON.stringify(t), t])).values()];
   return of.length === 1 ? of[0] : { kind: "union", of };
+};
+
+// One schema that lists values apart (an enum beside a const) has one list of
+// values. Not for request variants, whose values tell the variants apart.
+const oneEnum = type => {
+  const enums = type.of?.filter(t => t.kind === "enum") ?? [];
+  if (enums.length < 2) return type;
+  const values = [...new Set(enums.flatMap(t => t.values))];
+  const rest = type.of.filter(t => t.kind !== "enum");
+  return union([{ kind: "enum", values }, ...rest]);
 };
 
 // A query and a form have no null: leaving the field out is the only way.
@@ -668,7 +671,7 @@ class TypeTable {
     this.known(schema, where);
     const options = schema.anyOf ?? schema.oneOf;
     if (options) {
-      return union(options.map(s => this.type(s, direction, where)));
+      return oneEnum(union(options.map(s => this.type(s, direction, where))));
     }
     if (Array.isArray(schema.type)) {
       return union(
