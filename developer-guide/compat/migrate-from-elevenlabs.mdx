@@ -1,7 +1,7 @@
 ---
 title: "Migrate from ElevenLabs to Fish Audio"
 sidebarTitle: "From ElevenLabs"
-description: "Move ElevenLabs API code to Fish Audio by changing the base URL and key: voice and model mapping, text-to-speech, timestamps, realtime streaming, and speech-to-text."
+description: "Move ElevenLabs API code to Fish Audio by changing the base URL and key: voice and model mapping, text-to-speech, timestamps, realtime streaming, and speech-to-text. Voice agents move to the Fish Audio SDK, call by call."
 icon: "waveform-lines"
 ---
 
@@ -377,6 +377,215 @@ at all. Every other status is raised by the compatibility layer itself.
   `{"status": "provider_error", "message": "Invalid sample rate 22050 for
   format audio/mpeg…"}` comes from synthesis itself.
 </Accordion>
+
+## Voice agents
+
+The compatibility endpoint covers speech, not agents. To move an ElevenLabs
+voice agent, switch from `client.conversational_ai` in the ElevenLabs SDK to
+`client.agents` in the Fish Audio SDK. Most calls keep their name and their
+place: agents, tools, knowledge sources, phone numbers and tests are created,
+read, listed, updated and deleted the same way, and an outbound call is one
+call, as before. The notes in the tables say where a call behaves differently.
+
+Two things change:
+
+1. **An agent starts as a draft.** Call `publish` before you start sessions
+   with it, and again after each change to its configuration.
+2. **A session is a LiveKit join token.** `sessions.create` returns a `token`,
+   as `get_webrtc_token` does, and the `livekit_url` to join. A client joins with them:
+   the [web SDK](/agents/deploy/web-sdk), the [widget](/agents/deploy/widget) or
+   another [LiveKit client](/agents/deploy/authenticated-sessions). There is no
+   signed WebSocket URL, and no in-process `Conversation` class like the one in
+   the ElevenLabs Python SDK.
+
+<CodeGroup>
+
+```python ElevenLabs
+from elevenlabs import ElevenLabs
+
+client = ElevenLabs()  # reads ELEVENLABS_API_KEY
+
+agent = client.conversational_ai.agents.create(
+    name="Support agent",
+    conversation_config={
+        "agent": {
+            "prompt": {"prompt": "You are a friendly support agent."},
+            "first_message": "Hi! How can I help?",
+        },
+    },
+)
+
+signed = client.conversational_ai.conversations.get_signed_url(
+    agent_id=agent.agent_id,
+)
+print(signed.signed_url)
+```
+
+```python Fish Audio
+from fishaudio import FishAudio
+
+client = FishAudio()  # reads FISH_API_KEY
+
+agent = client.agents.create(
+    name="Support agent",
+    config={
+        "prompt": {
+            "system_prompt": "You are a friendly support agent.",
+            "first_message_mode": "fixed",
+            "first_message": "Hi! How can I help?",
+        },
+    },
+)
+client.agents.publish(agent.agent_id)
+
+session = client.agents.sessions.create(agent_id=agent.agent_id)
+print(session.session_id, session.livekit_url)
+# Give session.livekit_url and session.token to the client that joins the call.
+```
+
+```javascript ElevenLabs (Node)
+import { ElevenLabsClient } from "@elevenlabs/elevenlabs-js";
+
+const client = new ElevenLabsClient({ apiKey: process.env.ELEVENLABS_API_KEY });
+
+const agent = await client.conversationalAi.agents.create({
+  name: "Support agent",
+  conversationConfig: {
+    agent: {
+      prompt: { prompt: "You are a friendly support agent." },
+      firstMessage: "Hi! How can I help?",
+    },
+  },
+});
+
+const signed = await client.conversationalAi.conversations.getSignedUrl({
+  agentId: agent.agentId,
+});
+console.log(signed.signedUrl);
+```
+
+```javascript Fish Audio (Node)
+import { FishAudioClient } from "fish-audio";
+
+const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
+
+const agent = await client.agents.create({
+  name: "Support agent",
+  config: {
+    prompt: {
+      system_prompt: "You are a friendly support agent.",
+      first_message_mode: "fixed",
+      first_message: "Hi! How can I help?",
+    },
+  },
+});
+await client.agents.publish(agent.agent_id);
+
+const session = await client.agents.sessions.create({ agent_id: agent.agent_id });
+console.log(session.session_id, session.livekit_url);
+// Give session.livekit_url and session.token to the client that joins the call.
+```
+
+</CodeGroup>
+
+The tables below list the ElevenLabs calls that map to ours, by resource. They were read from
+`elevenlabs` 2.82.0 for Python and `@elevenlabs/elevenlabs-js` 2.82.0, and from
+`fish-audio-sdk` 1.14.0, `fish-audio` 0.13.0 and `fish-audio-go` v1.8.1. Names
+are the Python ones, without the `client.conversational_ai.` and
+`client.agents.` prefixes. In JavaScript both SDKs use camelCase
+(`sessions.getRecording`); in Go ours is `client.Agents.Sessions.GetRecording`.
+
+### Agents
+
+| ElevenLabs | Fish Audio | Note |
+| --- | --- | --- |
+| `agents.create` | `create` | The configuration goes in `config`, by section (`prompt`, `voice`, `llm`, …). The agent is a draft until `publish`. |
+| `agents.get` | `get`, `config.get` | `get` returns the name, status and access settings. The prompt, voice and other settings are in `config.get` (the draft) or `versions.get` (a published version). |
+| `agents.list` | `list` | |
+| `agents.update` | `update`, `config.update` | `update` changes the name, description and public access. Conversation settings go to `config.update` and are live after `publish`. |
+| `agents.delete` | `delete` | |
+| `agents.duplicate` | `clone` | Copies the draft into a new draft. Public access, private knowledge sources, phone numbers and tests are not copied. |
+| `agents.widget.get` | `get_widget` | |
+| `agents.widget.avatar.create` | `update(avatar=...)` | An image URL or an orb, not a file upload. |
+| `agents.versions.get` | `versions.get` | Versions are numbered: `version_number`. |
+| `agents.deployments.create` | `publish` | One live version, no traffic split. `versions.rollback` makes an earlier version live. |
+| `agents.deployments.list` | `deployments.list` | |
+| `agents.simulate_conversation`, `agents.simulate_conversation_stream` | `tests.create`, `tests.batches.create` | Write the scenario as a `simulation` test and run it against the draft. |
+| `llm.list` | `llm_models.list` | |
+| `agents.push` | `create`, `config.update`, `publish` | |
+| `agents.pull` | `config.get` | Returns the draft configuration. |
+
+### Sessions (conversations)
+
+| ElevenLabs | Fish Audio | Note |
+| --- | --- | --- |
+| `conversations.get_webrtc_token` | `sessions.create` | Both return a LiveKit `token`. Ours also returns the `livekit_url` to join. |
+| `conversations.get_signed_url` | `sessions.create` | No WebSocket URL: the client joins over LiveKit. |
+| `conversations.list` | `sessions.list` | |
+| `conversations.get` | `sessions.get` | |
+| `conversations.audio.get` | `sessions.get_recording` | Download URLs, one per speaker. |
+| `conversations.analysis.run` | `sessions.rerun_analysis` | Only for an analysis that failed or did not finish; a finished one gives 409. It uses the settings the session started with, not the agent's current ones. It runs in the background: read the result with `sessions.get`. |
+| `conversations.get_summary` | `sessions.get` | The summary is in `analysis.summary`. |
+| `analytics.live_count.get` | `sessions.list(status="active", include_total=True)` | `total` counts the live sessions; filter by one `agent_id`. |
+
+### Phone numbers and calls
+
+| ElevenLabs | Fish Audio | Note |
+| --- | --- | --- |
+| `phone_numbers.create` | `phone_numbers.create` | `provider="sip"` imports your own number. `provider="twilio"` buys a number from Fish Audio; your own Twilio account is not connected. |
+| `phone_numbers.get`, `update` | `phone_numbers.get`, `update` | SIP trunk settings change with `phone_numbers.update_sip_config`. |
+| `phone_numbers.delete` | `phone_numbers.delete` | A number bought from Fish Audio is released for good: anyone can buy it afterwards. |
+| `phone_numbers.list`, `list_v_2` | `phone_numbers.list` | |
+| `twilio.outbound_call`, `sip_trunk.outbound_call` | `calls.create` | `agent_phone_number_id` is `phone_number_id`. The call returns at once with a session queued for dialing. |
+| `whatsapp_accounts.list`, `get` | `whatsapp_accounts.list`, `get` | Ours is one WhatsApp Business Account (`account_id`), which can hold several numbers. `whatsapp_accounts.create` connects one. |
+| `whatsapp_accounts.delete` | `whatsapp_accounts.delete` | Disconnects every number of the account, not one number. |
+| `whatsapp_accounts.update` | `phone_numbers.update` | On the WhatsApp number: `agent_id` and `whatsapp_settings` (`messaging_enabled`, `audio_reply_enabled`, `typing_indicator_enabled`). |
+
+### Tools
+
+| ElevenLabs | Fish Audio | Note |
+| --- | --- | --- |
+| `tools.create`, `get`, `list`, `update` | `tools.create`, `get`, `list`, `update` | Tool types `webhook` and `client`. System tools are set in the agent's `config.tools.system_tools`. |
+| `tools.delete` | `tools.delete` | Refused (409) while an agent's draft uses the tool; there is no `force`. |
+| `tools.get_dependent_agents` | `tools.list_agents` | Lists agents whose draft uses the tool. |
+
+### Knowledge base
+
+| ElevenLabs | Fish Audio | Note |
+| --- | --- | --- |
+| `knowledge_base.documents.create_from_file` | `knowledge.sources.create` | Plain text or Markdown, UTF-8, up to 1 MB. With `agent_id` the source belongs to that agent and is attached to its draft. |
+| `knowledge_base.documents.create_from_text`, `add_to_knowledge_base` | `knowledge.sources.create` | Send the text as a file. A URL is not fetched. |
+| `knowledge_base.document.update_file` | `knowledge.sources.update(source=...)` | Keeps the ID. Agents use the new text after `publish`. |
+| `knowledge_base.list` | `knowledge.sources.list`, `knowledge.folders.list` | |
+| `knowledge_base.documents.get`, `get_content` | `knowledge.sources.get` | The response includes the full text. |
+| `knowledge_base.documents.update` | `knowledge.sources.update` | |
+| `knowledge_base.documents.delete` | `knowledge.sources.delete`, `knowledge.folders.delete` | A published agent keeps a deleted source until its next `publish`. Deleting a folder keeps its sources, outside any folder. |
+| `knowledge_base.documents.create_folder` | `knowledge.folders.create` | Folders do not nest. |
+| `knowledge_base.documents.move` | `knowledge.sources.update(folder_id=...)` | One shared source at a time. An agent's own source cannot be in a folder. |
+| `knowledge_base.documents.get_agents` | `knowledge.sources.list_agents` | One source per call. |
+
+### Tests
+
+| ElevenLabs | Fish Audio | Note |
+| --- | --- | --- |
+| `tests.create`, `get`, `update`, `delete`, `list` | `tests.create`, `get`, `update`, `delete`, `list` | |
+| `tests.move` | `tests.update(folder_id=...)` | One test at a time. |
+| `tests.folders.create`, `update`, `delete` | `tests.folders.create`, `update`, `delete` | Folders do not nest. Deleting a folder keeps its tests. |
+| `tests.folders.get` | `tests.folders.list` | Find the folder in the list. |
+| `agents.run_tests` | `tests.batches.create` | Runs tests attached to the agent with `tests.attach`, against its draft. There is no configuration override and no branch. |
+| `tests.invocations.list`, `get`, `update`, `cancel` | `tests.batches.list`, `get`, `update`, `cancel` | `tests.batches.list` takes one `agent_id`. |
+| `tests.invocations.resubmit` | `tests.batches.create` | Start a new batch. |
+
+### Webhooks and secrets
+
+| ElevenLabs | Fish Audio | Note |
+| --- | --- | --- |
+| `client.webhooks.construct_event` | `fishaudio.webhooks.unwrap` | JavaScript: `unwrap` from `fish-audio/webhooks`. Go: `webhooks.Unwrap`. `verify` checks a webhook tool's request. |
+| `settings.update(webhooks=..., conversation_initiation_client_data_webhook=...)` | `config.update(webhooks=...)` | Set per agent; live after `publish`. `post_call` takes up to five URLs, each gets every event. `conversation_init` is called when an inbound phone call is set up. |
+
+The Fish Audio SDK also has calls the ElevenLabs SDK has no call for: `sessions.end`
+hangs up a live session from the server, `sessions.listen` gives listen-only
+access to one, and `tools.test` calls a webhook tool once.
 
 ## Going further
 
