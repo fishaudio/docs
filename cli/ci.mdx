@@ -1,0 +1,61 @@
+---
+title: "Run Voice Agent tests in CI"
+sidebarTitle: "CI and automation"
+description: "Use a team key to gate a build on the results of all tests attached to a remote draft."
+---
+
+`fa agent check` tests the **remote draft**. If you edited `agent.json`, [review and push it](/cli/agents) first. [Attach at least one test](/agents/test/agent-tests).
+
+In GitHub Actions, create a repository secret named `FISH_API_KEY` with `agents:read` and `agents:write` for the agent's team. Set the repository variable `FISH_AGENT_ID` to the same agent's ID. Use a trusted workflow because the key can modify agents.
+
+## Run a manual check
+
+Save this as `.github/workflows/agent-tests.yml` on your default branch. Select **Actions → Test Voice Agent → Run workflow**. This job runs tests without publishing. It pins CLI version `0.1.2`. Change the pin when you adopt a new release.
+
+```yaml
+name: Test Voice Agent
+on: workflow_dispatch
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Fish Audio CLI
+        shell: bash
+        run: |
+          curl -fsSL https://fish.audio/install.sh | sh -s -- --version 0.1.2
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Check the remote draft
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          AGENT_ID: ${{ vars.FISH_AGENT_ID }}
+        shell: bash
+        run: |
+          if fa agent check "$AGENT_ID" --use-api-key --timeout 600 --json > report.json; then
+            jq -e '.publish_body' report.json > publish.json
+          else
+            code=$?
+            jq -c '.batch.runs[]? | {test_id, status, needs_review}' report.json
+            exit "$code"
+          fi
+```
+
+Exit `0` requires a complete passing batch. A failed, cancelled, empty, or review-required batch fails the job. A timeout also fails the job. For a failed batch, the job prints only test IDs and verdicts. Other errors go to stderr. The full report may contain conversations and stays on the runner.
+
+## Resume a batch
+
+The CLI prints the batch ID to stderr. If waiting is interrupted, supply that ID to resume without starting another batch. Set `AGENT_ID` and `BATCH_ID` in the same team's environment.
+
+```bash
+fa agent check "$AGENT_ID" --batch "$BATCH_ID" --use-api-key --json
+```
+
+## Publish only the tested draft
+
+The workflow saves `publish.json` on a successful check. Files disappear when the job ends. For a separate approval job, transfer only `publish.json` as a restricted artifact, tied to this run and agent ID. In the approved job, install the CLI, supply the same team credentials and `AGENT_ID`, then publish.
+
+```bash
+fa agent publish "$AGENT_ID" --use-api-key --body publish.json --json
+```
+
+The file contains the tested configuration hash. If the draft changed, HTTP 409 stops publication. Review and test the new draft.
