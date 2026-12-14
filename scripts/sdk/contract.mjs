@@ -440,7 +440,14 @@ function response({ name, op, items, types, fail }) {
 }
 
 const union = list => {
-  const flat = list.flatMap(t => (t.kind === "union" ? t.of : [t]));
+  let flat = list.flatMap(t => (t.kind === "union" ? t.of : [t]));
+  // Values listed apart (an enum beside a const) are one list of values.
+  const enums = flat.filter(t => t.kind === "enum");
+  if (enums.length > 1) {
+    const values = [...new Set(enums.flatMap(t => t.values))];
+    flat = flat.map(t => (t === enums[0] ? { kind: "enum", values } : t));
+    flat = flat.filter(t => t.kind !== "enum" || t.values === values);
+  }
   const of = [...new Map(flat.map(t => [JSON.stringify(t), t])).values()];
   return of.length === 1 ? of[0] : { kind: "union", of };
 };

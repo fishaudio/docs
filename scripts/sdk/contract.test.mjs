@@ -416,6 +416,18 @@ function today() {
   return buildModel(spec, YAML.parse(FILES[2]), []);
 }
 
+// The spec can list a value apart, as `anyOf: [{enum}, {const}]`: one enum,
+// so that a released enum type keeps its name and its values.
+test("an enum and a const beside it are one enum", () => {
+  const engine = today()
+    .types.find(t => t.name === "AgentSessionEngineRef")
+    .fields.find(f => f.name === "engine");
+  assert.deepEqual(engine.type, {
+    kind: "enum",
+    values: ["fish_tts", "live3", "realtime"],
+  });
+});
+
 // A released Python name must not move to another type because the API grew.
 test("a new type cannot take the name of an existing one", () => {
   const model = today();
