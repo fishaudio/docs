@@ -137,15 +137,14 @@ fa duplex converse --say "Hello from Fish Audio." -o reply.wav --use-api-key --j
 
 ### Speech to text (batch and realtime)
 
-All `segments[].start`, `segments[].end`, `speaker_turns`, and `duration` values are in **seconds** (default batch model: `transcribe-2-pro`; default live model: `transcribe-stream-2`).
+Batch timing fields (`segments[].start`, `segments[].end`, `speaker_turns`, `duration`) are in **seconds**; live streaming fields (`--live` / `--mic`: `audio_start_ms`, `audio_end_ms`, `duration_ms`) are in **milliseconds** (default batch model: `transcribe-2-pro`; default live model: `transcribe-stream-2`).
 
 ```bash
-# Batch transcription + SRT
-fa asr meeting.mp3 --timestamps -o meeting.txt --srt meeting.srt --use-api-key --json > meeting.json
+# Batch transcription (JSON to stdout)
+fa asr meeting.mp3 --timestamps --use-api-key --json > meeting.json
 
-# Stream raw 16 kHz mono s16le PCM over WebSocket as JSON Lines
-ffmpeg -nostdin -loglevel error -i meeting.mp3 -ac 1 -ar 16000 -f s16le - | \
-  fa asr --live --stdin --sample-rate 16000 --use-api-key --jsonl
+# Stream a local recording live as JSON Lines (add --fast for 8x speed)
+fa asr --live meeting.mp3 --use-api-key --jsonl
 ```
 
 ### Voices (`fa voice`) vs models (`fa model`)
@@ -162,23 +161,39 @@ Both return 32-character hex IDs accepted by `fa tts --voice`:
 - Never delete existing object keys inside sections (clear values with `null`, `""`, `{}`, or `[]` as supported by the API) and add no unknown top-level keys.
 - Use `{"$env":"SECRET_NAME"}` for write-only secrets resolved during `fa agent push`.
 - Add new inline tools or tests under `"new:ALIAS"` and reference `"new:ALIAS"` in `config.tools.tool_ids` or `test_ids`.
-- Gate publishing on attached draft tests so only the tested revision goes live:
+- Gate publishing on attached draft tests so only the tested revision goes live. Fail immediately on any error and derive the target ID from `./agent/agent.json` so a failed `push` or mismatched env var can never publish an old draft:
   ```bash
+  set -euo pipefail
+  agent_id=$(jq -er '.agent_id' ./agent/agent.json)
   fa agent diff --dir ./agent --use-api-key
   fa agent push --dir ./agent --use-api-key --json
-  fa agent check "$AGENT_ID" --use-api-key --json > report.json
-  jq -e 'select(.passed == true) | .publish_body' report.json > publish.json &&
-    fa agent publish "$AGENT_ID" --body publish.json --use-api-key --json
+  fa agent check "$agent_id" --use-api-key --json > report.json
+  jq -e 'select(.passed == true) | .publish_body' report.json > publish.json
+  fa agent publish "$agent_id" --body publish.json --use-api-key --json
   ```
 
 ### Billing, ephemeral tokens, and audit logs
 
+Keep read-only queries, secret minting, and irreversible revocation separate so automation never executes destructive commands alongside diagnostics.
+
+Read-only billing and audit queries:
+
 ```bash
 fa billing balance --use-api-key --json
 fa billing plan --use-api-key --json
-fa auth token mint --scope tts:write --ttl-seconds 60 --use-api-key --json
-fa auth revoke-exposed --stdin --yes < exposed-keys.txt
 fa audit list --since 2026-01-01T00:00:00Z --limit 25 --use-api-key --json
+```
+
+Mint a single-use `ek-fish-` client token (writes the new secret to stdout; pass directly to the intended client):
+
+```bash
+fa auth token mint --scope tts:write --ttl-seconds 60 --use-api-key --json
+```
+
+Permanently revoke confirmed leaked keys without signing in (irreversible; run only when revoking exposed credentials):
+
+```bash
+fa auth revoke-exposed --stdin --yes < exposed-keys.txt
 ```
 
 ## 7. Documentation pages (`.md` exports)
