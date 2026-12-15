@@ -6,7 +6,9 @@ icon: "bolt"
 tag: "Preview"
 ---
 
-In realtime mode, one model runs the agent's voice calls: Fish Audio's speech-to-speech model `realtime-1-mini`. It hears the caller directly, with no speech-to-text step in between. It decides when the caller has finished, writes the reply and speaks it. It speaks in the agent's voice and follows the agent's prompt and tools.
+In realtime mode, one model runs the agent's voice calls: Fish Audio's speech-to-speech model `realtime-1-mini`. It hears the caller directly, with no speech-to-text step in between. It decides when the caller has finished, then writes and speaks the reply itself, in the agent's voice and with the agent's prompt and tools. It runs calls in every language; [Live 3](/agents/concepts#cascade-vs-full-duplex) speaks English only.
+
+Keep the default pipeline mode if your calls need knowledge base documents, your own language model or your turn-taking settings. Realtime calls do not use them.
 
 Realtime mode is in preview.
 
@@ -29,51 +31,43 @@ The agent's `mode` field picks how voice calls run:
 <Tabs className="console-api">
 <Tab title="Console" icon="browser">
 
-On your agent's **Configuration** page, pick **Realtime** in the switch next to the **Model** title.
+On your agent's **Configuration** page, pick **Realtime** in the switch next to the **Model** title, then click **Publish**.
 
 </Tab>
 <Tab title="API" icon="code">
 
-Set `mode` to `realtime` on the agent's draft configuration, then publish.
+Publish the agent with `mode` set to `realtime`. The change and the publish succeed or fail together.
 
 <CodeGroup>
 
 ```bash curl
-curl --request PATCH \
-  "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
-  --header "Authorization: Bearer $FISH_API_KEY" \
-  --header "Content-Type: application/json" \
-  --data '{ "mode": "realtime" }'
-
 curl --request POST \
   "https://api.fish.audio/v1/agent/agents/$AGENT_ID/publish" \
-  --header "Authorization: Bearer $FISH_API_KEY"
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{ "config": { "mode": "realtime" } }'
 ```
 
 ```python Python
+import os
+
 from fishaudio import FishAudio
 
-agents = FishAudio().agents
+agents = FishAudio().agents  # reads FISH_API_KEY
 
-config = agents.config.update(agent_id, mode="realtime")
-print(config.mode)
-
-version = agents.publish(agent_id)
-print(version.version_number)
+version = agents.publish(os.environ["AGENT_ID"], config={"mode": "realtime"})
+print(version.version_number, version.config.mode)
 ```
 
 ```javascript JavaScript
 import { FishAudioClient } from "fish-audio";
 
-const { agents } = new FishAudioClient();
+const { agents } = new FishAudioClient(); // reads FISH_API_KEY
 
-const config = await agents.config.update(agentId, {
-  mode: "realtime",
+const version = await agents.publish(process.env.AGENT_ID, {
+  config: { mode: "realtime" },
 });
-console.log(config.mode);
-
-const version = await agents.publish(agentId);
-console.log(version.version_number);
+console.log(version.version_number, version.config.mode);
 ```
 
 ```go Go
@@ -81,28 +75,24 @@ ctx := context.Background()
 client := fishaudio.NewClient() // reads FISH_API_KEY
 
 mode := fishaudio.AgentConfigPatchModeRealtime
-config, err := client.Agents.Config.Update(ctx, agentID,
-    &fishaudio.AgentConfigPatch{Mode: fishaudio.Value(mode)})
+version, err := client.Agents.Publish(ctx, os.Getenv("AGENT_ID"),
+    &fishaudio.AgentsPublishParams{
+        Config: fishaudio.Value(fishaudio.AgentConfigPatch{Mode: fishaudio.Value(mode)}),
+    })
 if err != nil {
     log.Fatal(err)
 }
-fmt.Println(config.Mode)
-
-version, err := client.Agents.Publish(ctx, agentID, nil)
-if err != nil {
-    log.Fatal(err)
-}
-fmt.Println(version.VersionNumber)
+fmt.Println(version.VersionNumber, version.Config.Mode)
 ```
 
 </CodeGroup>
 
-The SDK examples need `fish-audio-sdk` 1.16.0, `fish-audio` 0.15.0 or `fish-audio-go` v1.10.0, or later. You can also send `mode` in `config` when you [create the agent](/api-reference/endpoint/agent/create-agent).
+The SDK examples need `fish-audio-sdk` 1.16.0, `fish-audio` 0.15.0 or `fish-audio-go` v1.10.0, or later. To change only the draft, send `mode` to [Update Draft Config](/api-reference/endpoint/agent/update-draft-config). You can also send `mode` in `config` when you [create the agent](/api-reference/endpoint/agent/create-agent).
 
 </Tab>
 </Tabs>
 
-Callers get realtime mode after you [publish](/agents/deploy/versions-publishing).
+Callers get realtime mode after you [publish](/agents/deploy/versions-publishing). To hear it first, start a [preview call](/agents/test/preview-calls): it runs the draft.
 
 ## What a realtime call uses
 
@@ -117,13 +107,7 @@ Callers get realtime mode after you [publish](/agents/deploy/versions-publishing
 | [Turn-taking settings](/agents/build/configuration#turn-taking) | Kept, not used |
 | [Knowledge base](/agents/build/knowledge-base) documents | Not used |
 
-The settings marked "Kept, not used" stay stored, and you can still change them. They run:
-
-- The agent's text conversations.
-- The agent's [tests](/agents/test/agent-tests).
-- Any call that realtime mode does not take. See [When realtime cannot take a call](#when-realtime-cannot-take-a-call).
-
-Realtime mode runs sessions in every language.
+The settings marked "Kept, not used" stay stored, and you can still change them. They run any call that realtime mode does not take; see [When realtime cannot take a call](#when-realtime-cannot-take-a-call). The language model also runs the agent's text conversations and its [tests](/agents/test/agent-tests), which run as text.
 
 ## When realtime cannot take a call
 
@@ -133,7 +117,7 @@ The session reports this in `engine_fallbacks`: an entry whose `from.engine` is 
 
 ## Switch back to pipeline
 
-Set `mode` to `pipeline`, or pick **Pipeline** in the console, then publish. The agent runs with its stored pipeline settings again, so it works as it did before realtime mode.
+Set `mode` to `pipeline`, or pick **Pipeline** in the console, then publish. Voice calls run on the agent's stored pipeline settings again, including any change you made to them while realtime mode was on.
 
 ## Going further
 
