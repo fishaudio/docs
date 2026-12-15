@@ -56,6 +56,226 @@ Fill in `config.toml` with your Fish Audio API key and Vertex AI credentials pat
 
 This is a reference application. Its menu, prices, and order state are sample data; confirming an order does not submit a real order or take payment. Production integrations need their own access controls, business systems, monitoring, and workflow testing.
 
+## Connect with an SDK
+
+The Python, JavaScript, and Go SDKs open the connection for you: `client.duplex.converse()` in `fish-audio-sdk` 1.16.0 or later, `fishAudio.duplex.converse()` in `fish-audio` 0.15.0 or later (Node.js only), and `client.Duplex.Converse()` in `fish-audio-go` 1.10.0 or later. The SDK sends `session.start`, encodes every frame as MessagePack, starts sending your audio after `session.started`, and sends silence when your audio falls behind real time, so the session's audio clock keeps running.
+
+This program is one complete turn. The caller's question is read from `question.pcm` (16-bit mono PCM at 16 kHz) at real-time pace, the agent answers with your text, all of the agent's audio, silence included, is saved to `agent.pcm`, and the call ends after the answer's `reply.done`. To make `question.pcm` from a recording of one short spoken question, run `ffmpeg -i question.wav -ac 1 -ar 16000 -f s16le question.pcm`.
+
+<CodeGroup>
+
+```python Python
+import threading
+import time
+
+from fishaudio import DuplexAudioConfig, FishAudio
+
+client = FishAudio()  # reads FISH_API_KEY
+hang_up = threading.Event()
+
+
+# The caller: 16 kHz mono PCM, 20 ms chunks, real time
+def caller_audio():
+    with open("question.pcm", "rb") as f:
+        while chunk := f.read(640):
+            yield chunk
+            time.sleep(0.02)
+    # The caller is quiet: the SDK sends silence until
+    # you hang up, or 30 s at most if no answer comes
+    hang_up.wait(timeout=30)
+
+
+speech = bytearray()
+with client.duplex.converse(
+    caller_audio(),
+    audio=DuplexAudioConfig(
+        encoding="pcm_s16le", sample_rate=16000
+    ),
+) as call:
+    for event in call:
+        if event.type == "audio":
+            # The agent's voice: 16-bit mono PCM at 16 kHz
+            speech += event.data
+        elif (
+            event.type == "turn.committed"
+            and event.kind == "turn"
+        ):
+            print("Caller:", event.text)
+            # Your LLM's reply: pieces, then last=True
+            reply = "We open at eight tomorrow."
+            call.reply_text(
+                f"r-{event.turn_id}", reply, last=True
+            )
+        elif event.type == "reply.done":
+            # "completed": the whole answer was spoken
+            print(
+                f"Reply {event.status}, caller heard:",
+                event.heard_text,
+            )
+            # End the caller's audio: the session closes
+            hang_up.set()
+
+with open("agent.pcm", "wb") as f:
+    f.write(speech)
+```
+
+```javascript JavaScript
+import { readFile, writeFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import { FishAudioClient } from "fish-audio";
+
+// Reads FISH_API_KEY
+const fishAudio = new FishAudioClient();
+let hangUp;
+const hungUp = new Promise((resolve) => (hangUp = resolve));
+
+// The caller: 16 kHz mono PCM, 20 ms chunks, real time
+async function* callerAudio() {
+  const pcm = await readFile("question.pcm");
+  for (let i = 0; i < pcm.length; i += 640) {
+    yield pcm.subarray(i, i + 640);
+    await sleep(20);
+  }
+  // The caller is quiet: the SDK sends silence until
+  // you hang up, or 30 s at most if no answer comes
+  await Promise.race([hungUp, sleep(30_000)]);
+}
+
+const speech = [];
+const call = fishAudio.duplex.converse(
+  { audio: { encoding: "pcm_s16le", sample_rate: 16000 } },
+  callerAudio(),
+);
+for await (const event of call) {
+  if (event.type === "audio") {
+    // The agent's voice: 16-bit mono PCM at 16 kHz
+    speech.push(event.data);
+  } else if (
+    event.type === "turn.committed" &&
+    event.kind === "turn"
+  ) {
+    console.log("Caller:", event.text);
+    // Your LLM's reply: pieces, then last: true
+    const reply = "We open at eight tomorrow.";
+    call
+      .replyText(`r-${event.turn_id}`, reply, { last: true })
+      .catch(console.error);
+  } else if (event.type === "reply.done") {
+    // "completed": the whole answer was spoken
+    console.log(
+      `Reply ${event.status}, caller heard:`,
+      event.heard_text,
+    );
+    // End the caller's audio: the session closes
+    hangUp();
+  }
+}
+await writeFile("agent.pcm", Buffer.concat(speech));
+```
+
+```go Go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	fishaudio "github.com/fishaudio/fish-audio-go"
+)
+
+func main() {
+	client := fishaudio.NewClient() // reads FISH_API_KEY
+	defer client.Close()
+
+	// The caller: 16 kHz mono PCM, 20 ms chunks, real time
+	question, err := os.ReadFile("question.pcm")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	ctx := context.Background()
+	audio := make(chan []byte)
+	params := &fishaudio.DuplexParams{
+		Audio: fishaudio.DuplexAudioConfig{
+			Encoding:   fishaudio.DuplexEncodingPCMS16LE,
+			SampleRate: 16000,
+		},
+	}
+	stream, err := client.Duplex.Converse(
+		ctx, audio, params, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer stream.Close()
+
+	callerQuiet, hangUp := context.WithCancel(ctx)
+	defer hangUp()
+	go func() {
+		// The caller's audio ends: the session closes
+		defer close(audio)
+		for i := 0; i < len(question); i += 640 {
+			end := min(i+640, len(question))
+			select {
+			case audio <- question[i:end]:
+			case <-stream.Done():
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		// The caller is quiet: the SDK sends silence until
+		// you hang up, or 30 s at most if no answer comes
+		select {
+		case <-callerQuiet.Done():
+		case <-stream.Done():
+		case <-time.After(30 * time.Second):
+		}
+	}()
+
+	var speech []byte
+	for stream.Next() {
+		switch e := stream.Event().(type) {
+		case *fishaudio.DuplexAudioEvent:
+			// The agent's voice: 16-bit mono PCM at 16 kHz
+			speech = append(speech, e.Data...)
+		case *fishaudio.DuplexTurnCommittedEvent:
+			if e.Kind != "turn" {
+				break
+			}
+			fmt.Println("Caller:", e.Text)
+			// Your LLM's reply: pieces, then Last: true
+			reply := "We open at eight tomorrow."
+			opts := &fishaudio.DuplexReplyTextOptions{
+				Last: true,
+			}
+			id := "r-" + e.TurnID
+			err := stream.ReplyText(id, reply, opts)
+			if err != nil {
+				log.Fatal(err)
+			}
+		case *fishaudio.DuplexReplyDoneEvent:
+			// "completed": the whole answer was spoken
+			fmt.Printf("Reply %s, caller heard: %s\n",
+				e.Status, e.HeardText)
+			hangUp()
+		}
+	}
+	if err := stream.Err(); err != nil {
+		log.Fatal(err)
+	}
+	err = os.WriteFile("agent.pcm", speech, 0o644)
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+</CodeGroup>
+
+Play the answer with `ffplay -f s16le -ar 16000 -ch_layout mono agent.pcm`. In a real call, the caller's audio comes from your phone line or client as it arrives, and you play the agent's audio back to the caller as each `audio` event arrives. Your loop must keep reading while your LLM works: start the LLM in a task or goroutine, as the SDK guides show for a phone line ([Python](https://github.com/fishaudio/fish-audio-python#voice-for-your-own-llm-duplex-api), [JavaScript](https://github.com/fishaudio/fish-audio-typescript#voice-agent-with-your-own-llm), [Go](https://github.com/fishaudio/fish-audio-go/blob/main/docs/guide.md#duplex-api)). The steps below describe the session itself and apply to the SDKs and to a raw WebSocket alike.
+
 ## Handle a conversation
 
 The diagram shows an eager reply whose first text arrives before the caller's turn is committed. Caller audio keeps flowing throughout the exchange, including while the LLM and tools are working.

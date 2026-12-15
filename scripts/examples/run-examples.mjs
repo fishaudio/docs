@@ -332,11 +332,17 @@ function run(cmd, args, opts = {}) {
 }
 
 // The runner's own requests (sample clips, the voice list, cleanup) are tried
-// three times, so a passing network error or 5xx does not stop the run.
-async function apiFetch(url, init = {}) {
+// three times, so a passing network error or 5xx does not stop the run. A 429
+// or 503 that says when to come back (Retry-After, in seconds, at most a
+// minute) waits that long instead.
+const apiRetryMs = () => Number(process.env.EXAMPLES_API_RETRY_MS ?? 5_000);
+async function apiFetch(url, init = {}, tries = 3) {
   let last;
-  for (let attempt = 0; attempt < (stopping ? 1 : 3); attempt++) {
-    if (attempt) await new Promise(r => setTimeout(r, 5_000 * attempt));
+  let wait = 0;
+  for (let attempt = 0; attempt < (stopping ? 1 : tries); attempt++) {
+    if (attempt)
+      await new Promise(r => setTimeout(r, wait ?? apiRetryMs() * attempt));
+    wait = null;
     try {
       const res = await fetch(url, {
         ...init,
@@ -346,7 +352,12 @@ async function apiFetch(url, init = {}) {
         },
       });
       if (res.status < 500 && res.status !== 429) return res;
-      last = new Error(`HTTP ${res.status} ${await res.text()}`);
+      const after = Number(res.headers.get("retry-after"));
+      if (res.headers.get("retry-after") && after >= 0)
+        wait = Math.min(after, 60) * 1000;
+      last = new Error(
+        `HTTP ${res.status} ${(await res.text()).slice(0, 200)}`
+      );
     } catch (e) {
       last = e;
     }
@@ -722,34 +733,41 @@ async function taggedVoices() {
   return voices;
 }
 
-async function deleteVoice(v) {
-  if ([DEFAULT_VOICE, process.env.REFERENCE_ID].includes(v._id)) return false;
+// Returns null when the voice is gone, or why it is not. A delete is tried
+// five times (about a minute), because the voices are deleted one after the
+// other and the API may ask the runner to slow down.
+export async function deleteVoice(v) {
+  if ([DEFAULT_VOICE, process.env.REFERENCE_ID].includes(v._id))
+    return "it is a voice the examples share";
   try {
-    const res = await apiFetch(`https://api.fish.audio/model/${v._id}`, {
-      method: "DELETE",
-    });
-    return res.ok || res.status === 404;
-  } catch {
-    return false;
+    const res = await apiFetch(
+      `https://api.fish.audio/model/${v._id}`,
+      { method: "DELETE" },
+      5
+    );
+    if (res.ok || res.status === 404) return null;
+    return `HTTP ${res.status} ${(await res.text()).slice(0, 200)}`;
+  } catch (e) {
+    return e.message;
   }
 }
 
 // Deletes this run's voices, and those an earlier run left; returns the ones
 // of this run that could not be deleted.
-async function deleteTaggedVoices() {
+export async function deleteTaggedVoices(runTag = RUN_TAG) {
   const left = [];
   for (const v of await taggedVoices()) {
-    const mine = v.title.endsWith(RUN_TAG);
+    const mine = v.title.endsWith(runTag);
     const stale = Date.now() - Date.parse(v.created_at) > STALE_MS;
     if (!mine && !stale) continue; // another run, still going
-    const ok = await deleteVoice(v);
+    const why = await deleteVoice(v);
     console.log(
-      `${ok ? "Deleted" : "Could not delete"} the voice "${v.title}" (${v._id}) that ${mine ? "an example" : "an earlier run"} created.`
+      `${why ? "Could not delete" : "Deleted"} the voice "${v.title}" (${v._id}) that ${mine ? "an example" : "an earlier run"} created${why ? `: ${why}` : ""}.`
     );
-    if (!ok && mine) left.push(v);
-    if (!ok && !mine)
+    if (why && mine) left.push({ ...v, why });
+    if (why && !mine)
       console.log(
-        `::warning::A voice an earlier run left could not be deleted: "${escData(v.title)}" (${v._id}).`
+        `::warning::A voice an earlier run left could not be deleted: "${escData(v.title)}" (${v._id}): ${escData(why)}. The next run tries again.`
       );
   }
   return left;
@@ -877,7 +895,7 @@ async function main() {
         );
       for (const v of left)
         console.log(
-          `::error::The voice "${escData(v.title)}" (${v._id}) that an example created could not be deleted; delete it by hand.`
+          `::error::The voice "${escData(v.title)}" (${v._id}) that an example created could not be deleted (${escData(v.why)}). The next run deletes it after two hours; if it is still there then, delete it by hand.`
         );
       return left.length === 0 && untagged.length === 0;
     } catch (e) {
