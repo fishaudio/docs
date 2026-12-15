@@ -92,6 +92,7 @@ curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
 | `description`                  | When to transfer here, in plain language ("Invoices, payments, account balance"). The agent reads it when choosing between destinations. At most 500 characters.                                                                                                                                                                                        |
 | `phone_number`                 | `phone` destinations: a number in E.164 format, for example `+14155550123`, or a [dynamic variable](/agents/build/dynamic-variables) such as `{{oncall_number}}` that is filled in for each call. See [Choosing the number per call](#choosing-the-number-per-call).                                                                                    |
 | `sip_uri`                      | `sip` destinations: the address to call, for example `sip:support@pbx.example.com`. See [The SIP URI](#the-sip-uri).                                                                                                                                                                                                                                    |
+| `post_dial_digits`             | Optional keys pressed once the destination answers, to reach a colleague's extension behind a main number, such as `204` or `ww1w204#`. Pressed on warm transfers only. See [Extensions](#extensions).                                                                                                                                                      |
 | `headers`                      | `sip` destinations: custom SIP headers sent with the transferred call, as an object of header names and values. See [Custom SIP headers](#custom-sip-headers).                                                                                                                                                                                          |
 | `auth_username`, `auth_password` | Warm `sip` destinations: the username and password your SIP server asks for. See [Authentication](#authentication).                                                                                                                                                                                                                                     |
 | `mode`                         | `cold` (default) or `warm`; see the comparison above.                                                                                                                                                                                                                                                                                                   |
@@ -441,7 +442,9 @@ If the handoff is refused (the destination is unreachable, or the number doesn't
     A separate, private consult call rings the destination for up to the [ring
     timeout](#timeouts), 30 seconds by default. By default your team sees your
     agent's phone number as caller ID. You can show the caller's own number
-    instead, see [Caller ID on transfers](#caller-id-on-transfers).
+    instead, see [Caller ID on transfers](#caller-id-on-transfers). If the
+    destination has an [extension](#extensions), the platform presses its keys
+    once the number answers.
   </Step>
   <Step title="The agent briefs the human">
     The agent greets the human, reads out the caller's number digit by digit
@@ -514,8 +517,15 @@ These settings apply to each warm destination. In the console, they appear on th
 
 | Console                       | API field                      | Range     | Default | What it does                                                                                                                                                                                                                                                                                                    |
 | ----------------------------- | ------------------------------ | --------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Ring timeout (seconds)**    | `warm_ring_timeout_seconds`    | 5 to 120  | 30      | How long the human's phone rings. When it runs out, the transfer counts as unanswered and the caller comes back to the agent. Set it shorter than the time your team's voicemail takes to pick up, so an unanswered call comes back instead of reaching voicemail.                                              |
-| **Confirm timeout (seconds)** | `warm_confirm_timeout_seconds` | 10 to 300 | 60      | `confirm` and `briefing` only. How long the agent waits, after the human answers, for the call to be taken. When it runs out, the agent ends the consult call and the caller comes back to the agent. The agent never cuts its briefing short, and the human always gets at least 10 seconds to reply after it. |
+| **Ring timeout (seconds)**    | `warm_ring_timeout_seconds`    | 5 to 120  | 30      | How long the human's phone rings. When it runs out, the transfer counts as unanswered and the caller comes back to the agent. Set it shorter than the time your team's voicemail takes to pick up, so an unanswered call comes back instead of reaching voicemail. With an [extension](#extensions) and [Wait for a person to answer](#waiting-for-a-person-to-answer) on, or on a `direct` destination with an extension, it runs from the dial until a person speaks, so it also covers the main number's greeting, the keys, any hold message and the extension ringing. Raise it to 45 to 60 seconds for such a destination. The phone network rings for about 75 seconds at most, see [Ringing longer than 75 seconds](#ringing-longer-than-75-seconds). |
+| **Confirm timeout (seconds)** | `warm_confirm_timeout_seconds` | 10 to 300 | 60      | `confirm` and `briefing` only. How long the agent waits, after the human answers, for the call to be taken. With an extension and Wait for a person to answer on, it starts when the person speaks. When it runs out, the agent ends the consult call and the caller comes back to the agent. The agent never cuts its briefing short, and the human always gets at least 10 seconds to reply after it. |
+
+#### Ringing longer than 75 seconds
+
+The phone network rings the destination for about 75 seconds at most. With an [extension](#extensions), the time the keys take comes off that limit: half a second for each key or `w`, one second for each `W`, counting the one-second pause the platform adds in front. For example, `204` is pressed as a one-second pause and three keys, so the line rings for at most 72.5 seconds.
+
+- **Without an extension, or with an extension and Wait for a person to answer off**: a ring timeout above the limit rings only up to it. When the line has not answered by then, the transfer fails as `dial_failed` with `dial_status` `no_answer`, as when the ring timeout runs out.
+- **With an extension and Wait for a person to answer on, or `direct` with an extension**: the platform keeps counting after the number answers, until a person speaks, so the ring timeout you set applies in full. A main number has to answer within the limit, though; one that rings longer than that fails as `no_answer`.
 
 ### Waiting for a person to answer
 
@@ -526,10 +536,13 @@ With **Wait for a person to answer** on, the agent says nothing after the human'
 | A person                         | The agent briefs them as usual.                                                                                                        |
 | Voicemail                        | The transfer stops, usually while the greeting is still playing, and the agent says nothing to it. The caller comes back to the agent. |
 | A phone menu (IVR)               | The same as voicemail.                                                                                                                 |
-| A hold queue, or nobody speaking | The agent keeps waiting until the confirm timeout.                                                                                     |
+| A hold queue                     | The agent keeps waiting until the confirm timeout.                                                                                     |
+| Nobody speaking                  | The agent starts the briefing after 3 seconds of silence. With an [extension](#with-an-extension), it keeps waiting.                   |
 | Only a name, then a pause        | The agent treats it as a person waiting for a reply and starts the briefing.                                                           |
 
-- It is off by default, and available for `confirm` and `briefing`. `direct` connects as soon as the human answers, so there is nothing to wait for.
+- It is off by default, and available for `confirm` and `briefing`. A `direct` destination without an extension connects as soon as the human answers, so there is nothing to wait for. A `direct` destination with an extension always waits for a person, see [With an extension](#with-an-extension).
+- In the console, it turns on by itself when an edit gives a warm `confirm` or `briefing` destination an [extension](#extensions): typing an extension, switching to **Warm**, or switching from `direct` back to `confirm` or `briefing`. You can turn it off again, and a note under the switch then says what changes. A saved destination opens with its saved value, and clearing the extension leaves the switch as it is. Through the API, `warm_human_detection` stays `false` unless you send `true`, extension or not.
+- Without an extension, the agent does not wait forever for its turn: if the line stays silent for 3 seconds after the answer, or the agent still has not spoken 8 seconds after the answer and the line is not playing a hold message, it starts the briefing anyway.
 - Leave it off for lines where people can only be reached through a phone menu, because the menu stops the transfer. To have the agent get through the menu, see [Pressing keys on a transfer](#pressing-keys-on-a-transfer).
 - The agent goes by what is said, not by the voicemail beep. A greeting that opens like a live person ("Hi, this is Amy.") and then pauses can still get the briefing. With `confirm`, the confirm timeout still brings the caller back. With `briefing`, the caller is connected once the briefing ends.
 - Pair it with a short confirm timeout, such as 20 seconds, so a pickup where nobody speaks comes back quickly.
@@ -556,6 +569,19 @@ curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
 ```
 
 Since the destination list is replaced as a whole on every write, send every destination you want to keep.
+
+#### With an extension
+
+When a destination has an [extension](#extensions), the line that answers is the main number. Your colleague's phone may still be ringing when the keys have been pressed, and the main number gives no signal when it puts the call through: the platform only hears its greeting, a hold message and ringing. So with Wait for a person to answer on, the transfer counts as answered only when the agent hears a person speak:
+
+- A hold message such as "Please hold while I transfer you", and ringing, keep the agent waiting. The caller stays on hold.
+- The agent never starts on its own. The 3-second and 8-second fallbacks above don't apply: if nobody speaks before the [ring timeout](#timeouts) runs out, the transfer fails as `dial_failed` with `dial_status` `no_answer`.
+- A phone menu counts only after the keys. The main number's menu before and while the keys are pressed is ignored. A menu heard after the keys, for example because the extension does not exist and the menu starts again, ends the transfer as `ivr`. Voicemail ends it as `voicemail`.
+- The [confirm timeout](#timeouts) starts when the person speaks.
+
+A `direct` destination with an extension always works this way, with no switch to turn it off. The agent listens on the call to the destination without saying anything, and the caller is connected the moment the first words are judged to be a person, so the caller may miss the start of your colleague's first sentence. Nothing is checked after that: a voicemail greeting that opens like a person ("Hi, this is Dana.") is connected, as on any `direct` transfer.
+
+With the switch off on a `confirm` or `briefing` destination, the transfer counts as answered once the keys are pressed, and the agent starts the briefing shortly after, possibly while the extension is still ringing. Turn it off only for a line where a menu follows the extension; see [Choosing settings for your line](#choosing-settings-for-your-line).
 
 ### Pressing keys on a transfer
 
@@ -621,6 +647,93 @@ Three other settings of the destination decide how well this works.
 | **Wait for a person to answer** | Turn it off. | While it is on, the agent presses no keys on this destination, and a phone menu ends the transfer. |
 | **Confirm timeout** | Raise it, to 120 seconds or more. | The time spent in the menu and on hold counts toward it. The default of 60 seconds is often too short. |
 | `warm_connect` | Use `confirm`. | Nothing checks what answered. With `briefing`, the caller is connected as soon as the agent has briefed whatever it took for a person. |
+
+## Extensions
+
+When the person you transfer to sits behind a main number, give the destination an extension: keys the platform presses once the number answers, such as `204`. Without one, a warm transfer brings the agent to the main number's greeting or menu, and a `direct` transfer connects the caller to it. Phone and SIP destinations can both have an extension.
+
+| Key | Effect |
+|---|---|
+| `0` to `9`, `*`, `#` | Pressed as a key. |
+| `w` | Waits half a second. |
+| `W` | Waits one second. |
+
+At most 32 keys and pauses, not counting [variables](#a-different-extension-on-each-call). Anything else, including `A` to `D` and spaces, is rejected with `422 Unprocessable Entity` when you save, and the console shows an error under the field. Some examples:
+
+- `204`: the extension, entered as soon as the main number answers.
+- `ww1w204#`: wait one second, press `1` in the main menu, wait half a second, then enter `204` and `#`.
+- `{{ext}}`: a different extension on each call, see [A different extension on each call](#a-different-extension-on-each-call).
+
+If the keys don't start with `w` or `W`, the platform waits one second before the first key, because a key pressed the instant the line answers can be lost.
+
+What changes with an extension:
+
+- **Warm transfers only.** All three `warm_connect` options press the keys. A cold transfer saves the extension but presses nothing: the caller reaches the main number and has to dial the extension themselves.
+- **Answered means your colleague spoke.** With [Wait for a person to answer](#waiting-for-a-person-to-answer) on, and always on `direct`, the transfer counts as answered when a person speaks, not when the main number picks up. The caller stays on hold through the greeting, the keys, any hold message and the ringing. See [With an extension](#with-an-extension).
+- **A longer ring timeout.** The [ring timeout](#timeouts) then covers everything up to that moment, so raise it to 45 to 60 seconds.
+
+Don't put sensitive values such as PINs or passcodes in an extension: the keys travel with the call setup.
+
+<Tabs className="console-api">
+<Tab title="Console" icon="browser">
+
+On the destination, fill in **Extension (optional)**. On a warm `confirm` or `briefing` destination, **Wait for a person to answer** turns on as you type. In the destination list, the target shows the extension under the number, such as `ext. 204`, so several destinations on one main number stay easy to tell apart.
+
+</Tab>
+<Tab title="API" icon="code">
+
+Set `post_dial_digits` on the destination. Send `"warm_human_detection": true` with it: through the API it stays `false` unless you send it. Without it, the agent starts briefing once the keys are pressed, and may talk while your colleague's extension is still ringing.
+
+```bash Request
+curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "conversation": {
+      "transfer_destinations": [
+        {
+          "label": "Dana in accounting",
+          "description": "Invoices and refunds",
+          "phone_number": "+14155550100",
+          "post_dial_digits": "204",
+          "mode": "warm",
+          "warm_connect": "confirm",
+          "warm_human_detection": true,
+          "warm_ring_timeout_seconds": 50
+        }
+      ]
+    }
+  }'
+```
+
+A destination read back without `post_dial_digits` has no extension. Sending an empty string removes it.
+
+</Tab>
+</Tabs>
+
+### A different extension on each call
+
+Put a custom [dynamic variable](/agents/build/dynamic-variables) in the extension, such as `{{ext}}` or `ww{{ext}}#`, to reach a different person on each call. The value comes from the same places as a [number per call](#choosing-the-number-per-call): your inbound call webhook, the outbound call request, or the variable's default value. [System variables](/agents/build/dynamic-variables) can't be used and are rejected when you save.
+
+When a call has no usable value (the variable is missing or empty, or the extension is not valid keys once it is filled in), the destination stays available to the agent, but a transfer to it is refused on that call, cold or warm. Nothing is dialed, the agent tells the caller it can't transfer them right now, and the conversation goes on. The `_transfer_call` tool result is `failed` with `status_code` `not_placed`, and no transfer attempt is recorded. With **If a variable has no value** (`on_missing` in the API) set to reject, a missing value refuses the whole call, as for any other variable.
+
+This differs from a [number per call](#when-no-valid-number-can-be-filled-in): a destination without a number is left out of the call, but one without an extension is kept, so the agent does not transfer the caller to another destination in its place.
+
+## Choosing settings for your line
+
+How the destination's line answers decides which settings to use. Set the ring timeout to 45 to 60 seconds on any row with an extension.
+
+| Your line | Extension | Wait for a person to answer | Press keys | `warm_connect` |
+|---|---|---|---|---|
+| A direct line: your colleague picks up | Empty | On | Off | Any |
+| A main number where a person picks up, such as a receptionist | Empty | On | Off | Any |
+| A main number with a phone menu the agent must get through | Empty | Off | On, with [instructions](#pressing-keys-on-a-transfer) | `confirm` |
+| A main number, then your colleague's extension | The extension, such as `204` | On | Off | Any |
+| A main number, then an extension, then another menu | The extension | Off | On, with instructions for that menu | `confirm` |
+
+`direct` has no Wait for a person to answer switch: without an extension it connects as soon as the line answers, and with one it always waits for a person to speak.
+
+On the last row, Wait for a person to answer is off because it would end the transfer at the menu after the extension. Without it, the agent may start talking once the keys are pressed; Press keys lets it stay silent while the menu plays and press keys to get through it. Raise the confirm timeout to 120 seconds or more, as for any [menu line](#pressing-keys-on-a-transfer). `direct` can't press keys, so a `direct` destination on such a line fails as `ivr`.
 
 ## Caller ID on transfers
 
@@ -745,6 +858,9 @@ A warm transfer's values are there once the call ends. On a cold transfer the pl
 
 - **Phone calls only**: web and SDK sessions have no phone leg to hand off, so the `_transfer_call` tool never ships for them.
 - **Supported countries**: destination numbers are limited to an allowlist of country codes.
+- **No keys on cold transfers**: a cold transfer hands the call to the carrier, which has no way to press an [extension](#extensions). The caller reaches the main number and dials the extension themselves. Use a warm transfer for a destination with an extension.
+- **Lines that ignore keys during their greeting**: some main numbers only accept keys once their greeting has finished playing. The platform only adds a one-second pause in front of the keys, so put the rest of the wait in the extension yourself, for example `WWWW204` to wait four seconds.
+- **`direct` with a menu after the extension**: a `direct` destination whose line asks for another choice after the extension fails as `ivr`, because `direct` can't press keys. Use `confirm` with Wait for a person to answer off and Press keys on; see [Choosing settings for your line](#choosing-settings-for-your-line).
 
 ## Billing
 
