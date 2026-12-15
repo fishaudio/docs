@@ -8,9 +8,9 @@ info:
     ## Protocol Overview
 
     1. **Connect** server-to-server to `/v1/duplex/converse` with `Authorization: Bearer <API_KEY>`.
-    2. **Send `session.start`** immediately as the first binary MessagePack frame (within 5 s normally, or 1 s when server capacity is full) with `"turns": {"eager": true}`.
+    2. **Send `session.start`** immediately as the first binary MessagePack frame (within 5 s normally, or 1 s when server capacity is full) with `"turns": {"eager": true}` (and optionally `"transcription": false` for audio-only turn detection without speech-to-text).
     3. **Wait for `session.started`**, then stream 20–100 ms `audio` frames continuously in real time—including silence (`0x00`)—as the session clock.
-    4. **React to `turn.eager`** by immediately streaming LLM tokens via `reply.text` tagged with `"for": eager_id` (first frame only). Fish Audio synthesizes and buffers the audio silently until `turn.committed` approves `approved_eager_id` (or cancel on `turn.resumed`).
+    4. **React to `turn.eager`** by immediately streaming LLM tokens via `reply.text` tagged with `"for": eager_id` (first frame only). Fish Audio synthesizes and buffers the audio silently until `turn.committed` approves `approved_eager_id` (or cancel on `turn.resumed`). When `turns.transcription` is `false`, `text` and `language` are `null`, and `audio_start_ms` / `audio_end_ms` give the turn slice on your caller input audio stream.
     5. **Reconcile barge-in** using `reply.done.heard_text`, which reports the spoken prefix; check `basis` for aligned versus estimated progress.
 
     ## Wire Framing Constraints
@@ -207,6 +207,16 @@ components:
                 type: boolean
                 default: false
                 description: Emit `turn.speech_started` and `turn.speech_ended` when the service begins and finishes tracking a caller sound (speech, noise, cough, or echo — not necessarily a turn). Do not send `reply.cancel` on `turn.speech_started` alone.
+              transcription:
+                type: boolean
+                default: true
+                description: "Set to `false` to skip speech-to-text transcription and run audio-only turn detection for audio-native LLMs. Caller audio still streams directly to the voice model (preserving autonomous backchannels and barge-in). Turn events carry `text: null`, `language: null`, and caller input audio offsets (`audio_start_ms` / `audio_end_ms`); `turn.interim` is never emitted."
+              eagerness:
+                type: string
+                enum:
+                  - default
+                  - low
+                description: 'Optional turn-detection eagerness preset, accepted only when `turns.transcription` is `false` (rejected with `invalid_session_start` when `transcription` is `true`). `default` favors lower turn-end latency; `low` waits longer before ending a turn.'
           own_speech:
             type: string
             enum:
@@ -253,6 +263,21 @@ components:
             playback:
               delay_ms: 260
             session_ending: true
+        - name: Audio-Only Turns (Audio-In LLM)
+          payload:
+            type: session.start
+            voice:
+              reference_id: 1c8ce946e6c847e6a3b32a88cce2a1e4
+            audio:
+              encoding: pcm_s16le
+              sample_rate: 16000
+              output_sample_rate: 24000
+            turns:
+              transcription: false
+              eagerness: default
+              eager: true
+              backchannel: true
+              speech_started: true
     ClientAudio:
       name: audio
       title: audio
@@ -507,7 +532,7 @@ components:
       title: turn.eager
       contentType: application/msgpack
       description: |
-        Speculative end-of-turn signal emitted as soon as the caller pauses. Start your LLM stream immediately and send `reply.text` with `"for": eager_id` (gate mutating database/order writes until `turn.committed`).
+        Speculative end-of-turn signal emitted as soon as the caller pauses. Start your LLM stream immediately and send `reply.text` with `"for": eager_id` (gate mutating database/order writes until `turn.committed`). When `turns.transcription` is `false`, `text` and `language` are `null`, and `audio_start_ms` / `audio_end_ms` mark the slice on your caller input audio stream.
       payload:
         type: object
         required:
@@ -528,22 +553,53 @@ components:
           turn_id:
             type: string
           text:
-            type: string
+            type:
+              - string
+              - "null"
+            description: Provisional caller transcript, or `null` when `turns.transcription` is `false`.
           language:
             type:
               - string
               - "null"
-            description: Detected ISO 639-1 language code of `text`, or `null` when unavailable.
+            description: Detected ISO 639-1 language code of `text`, or `null` when unavailable or when `turns.transcription` is `false`.
+          audio_start_ms:
+            type:
+              - integer
+              - "null"
+            description: Caller input audio offset in milliseconds where this turn began (relative to sample 0 of client-sent audio), or `null` when `turns.transcription` is `true`.
+          audio_end_ms:
+            type:
+              - integer
+              - "null"
+            description: Caller input audio offset in milliseconds at the end of this eager turn, or `null` when `turns.transcription` is `true`.
           agent:
             $ref: "#/components/schemas/AgentSnapshot"
       examples:
-        - payload:
+        - name: Transcribed Eager Turn
+          payload:
             seq: 42
             type: turn.eager
             eager_id: e_01
             turn_id: t_01
             text: Can I get a burger meal
             language: en
+            audio_start_ms: null
+            audio_end_ms: null
+            agent:
+              reply_id: null
+              state: idle
+              heard_text: ""
+              basis: aligned
+        - name: Audio-Only Eager Turn
+          payload:
+            seq: 42
+            type: turn.eager
+            eager_id: e_01
+            turn_id: t_01
+            text: null
+            language: null
+            audio_start_ms: 1920
+            audio_end_ms: 10720
             agent:
               reply_id: null
               state: idle
@@ -578,7 +634,7 @@ components:
       title: turn.committed
       contentType: application/msgpack
       description: |
-        Authoritative finalized caller turn. If `approved_eager_id` matches your active speculative run, Fish Audio immediately releases the pre-synthesized audio buffer (`lead_ms` reports latency saved) and your server can commit any gated write tools.
+        Authoritative finalized caller turn. If `approved_eager_id` matches your active speculative run, Fish Audio immediately releases the pre-synthesized audio buffer (`lead_ms` reports latency saved) and your server can commit any gated write tools. When `turns.transcription` is `false`, `text` and `language` are `null`, `kind` is always `"turn"`, and `audio_start_ms` / `audio_end_ms` give the turn slice on your caller input audio stream.
       payload:
         type: object
         required:
@@ -597,18 +653,31 @@ components:
           turn_id:
             type: string
           text:
-            type: string
+            type:
+              - string
+              - "null"
+            description: Final caller transcript, or `null` when `turns.transcription` is `false`.
           language:
             type:
               - string
               - "null"
-            description: Detected ISO 639-1 language code of `text`, or `null` when unavailable.
+            description: Detected ISO 639-1 language code of `text`, or `null` when unavailable or when `turns.transcription` is `false`.
+          audio_start_ms:
+            type:
+              - integer
+              - "null"
+            description: Caller input audio offset in milliseconds where this turn began (relative to sample 0 of client-sent audio), or `null` when `turns.transcription` is `true`.
+          audio_end_ms:
+            type:
+              - integer
+              - "null"
+            description: Caller input audio offset in milliseconds where this turn ended, or `null` when `turns.transcription` is `true`.
           kind:
             type: string
             enum:
               - turn
               - aside
-            description: "`turn` is addressed to the agent; `aside` is speech directed away from the phone/mic."
+            description: "`turn` is addressed to the agent; `aside` is speech directed away from the phone/mic. Always `turn` when `turns.transcription` is `false`."
           approved_eager_id:
             type:
               - string
@@ -621,15 +690,35 @@ components:
           agent:
             $ref: "#/components/schemas/AgentSnapshot"
       examples:
-        - payload:
+        - name: Transcribed Committed Turn
+          payload:
             seq: 49
             type: turn.committed
             turn_id: t_01
             text: Can I get a burger meal
             language: en
+            audio_start_ms: null
+            audio_end_ms: null
             kind: turn
             approved_eager_id: e_01
             lead_ms: 280
+            agent:
+              reply_id: r-1-9f3a
+              state: pending
+              heard_text: ""
+              basis: aligned
+        - name: Audio-Only Committed Turn
+          payload:
+            seq: 49
+            type: turn.committed
+            turn_id: t_01
+            text: null
+            language: null
+            audio_start_ms: 1920
+            audio_end_ms: 11200
+            kind: turn
+            approved_eager_id: e_01
+            lead_ms: 480
             agent:
               reply_id: r-1-9f3a
               state: pending
@@ -639,7 +728,7 @@ components:
       name: turn.dropped
       title: turn.dropped
       contentType: application/msgpack
-      description: Sound stopped agent speech or triggered VAD without becoming a valid caller turn.
+      description: Sound stopped agent speech or triggered VAD without becoming a valid caller turn. When `turns.transcription` is `false`, only `asr_lost` applies.
       payload:
         type: object
         required:
@@ -687,14 +776,17 @@ components:
             type: string
             const: turn.backchannel
           text:
-            type: string
+            type:
+              - string
+              - "null"
+            description: Backchannel transcript, or `null` when `turns.transcription` is `false`.
           at_ms:
             type: integer
     TurnInterim:
       name: turn.interim
       title: turn.interim
       contentType: application/msgpack
-      description: "Live streaming ASR partial transcript for UI captions (`turns.interim: true`)."
+      description: "Live streaming ASR partial transcript for UI captions (`turns.interim: true`). Never emitted when `turns.transcription` is `false`."
       payload:
         type: object
         required:
@@ -740,6 +832,11 @@ components:
           at_ms:
             type: integer
             description: Session output timestamp where the tracked caller sound started.
+          audio_start_ms:
+            type:
+              - integer
+              - "null"
+            description: Caller input audio offset in milliseconds where the turn started when `turns.transcription` is `false`, or `null` when `turns.transcription` is `true`.
     TurnSpeechEnded:
       name: turn.speech_ended
       title: turn.speech_ended

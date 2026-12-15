@@ -17,7 +17,7 @@ Connect the API to your application's tools to support spoken workflows such as 
 | Continuous audio         | Send microphone or call audio and receive generated speech on the same WebSocket.    |
 | Eager turns              | Start preparing a response during a caller's pause, before their turn is committed.  |
 | Interruptions            | Stop playback when the caller interrupts and continue from what they actually heard. |
-| Your own model and tools | Stream text from your chosen LLM and keep tool execution in your backend.            |
+| Your own model and tools | Stream text from your chosen text or audio-native LLM (`turns.transcription: false`) and keep tool execution in your backend. |
 | Voice selection          | Configure a supported voice reference for the session.                               |
 
 The API is a voice protocol. Browser, WebRTC, or telephony connections to your application require the corresponding client or channel integration.
@@ -394,6 +394,34 @@ A committed turn marked `kind: "aside"` should not cancel an already committed r
 ### 5. Finish after the farewell
 
 When your application decides to end the call, wait for the farewell's `reply.done` and allow the playback buffer to drain before closing the connection. Closing immediately can cut off the final words.
+
+## Audio-only turns (for audio-in LLMs)
+
+If you use an audio-native LLM that reads caller audio directly, set `turns.transcription: false` in `session.start`. Fish skips speech-to-text transcription and runs server-side audio turn detection while continuing to stream caller audio directly to the voice model — preserving autonomous backchannels, prosody, and barge-in interruption handling.
+
+```json
+{
+  "type": "session.start",
+  "audio": {
+    "encoding": "pcm_s16le",
+    "sample_rate": 16000,
+    "output_sample_rate": 24000
+  },
+  "turns": {
+    "transcription": false,
+    "eagerness": "default",
+    "eager": true,
+    "backchannel": true,
+    "speech_started": true
+  }
+}
+```
+
+- **`turns.transcription`** (default `true`): When `false`, Fish emits the same turn lifecycle (`turn.speech_started`, `turn.speech_ended`, `turn.eager`, `turn.resumed`, `turn.committed`, `turn.dropped`, `turn.backchannel`) with `text: null` and `language: null`. `turn.interim` is not emitted (even if `turns.interim: true`), `turn.committed.kind` is always `"turn"`, and `turn.dropped` only fires on `asr_lost`.
+- **`turns.eagerness`** (`"default"` or `"low"`, optional): Accepted only when `turns.transcription` is `false` (sending `eagerness` with `transcription: true` fails with `invalid_session_start`). `"default"` favors lower turn-end latency; `"low"` waits longer before ending a turn.
+- **`audio_start_ms` and `audio_end_ms`**: On `turn.eager` and `turn.committed` (and `audio_start_ms` on `turn.speech_started`), these integer offsets mark the turn slice on your caller input audio stream in milliseconds, counted from sample 0 of the audio you sent — including frames sent before `session.started` and audio sent during `listen.pause`, and excluding server keepalives. (When `turns.transcription` is `true`, both fields are `null`.)
+
+Buffer your caller's input PCM as you send it, slice `[audio_start_ms, audio_end_ms]` when `turn.eager` or `turn.committed` arrives, pass that audio slice to your audio-native LLM, and stream the reply text back over `reply.text` (with `for: eager_id` during speculative eager turns). Cancel in-flight speculative generation on `turn.resumed`, and reconcile interrupted replies using `reply.done.heard_text` as in transcribed mode.
 
 ## Choose a voice
 
