@@ -10,7 +10,7 @@ Use this skill to generate correct, runnable code with the **official Fish Audio
 - **Python**: package `fish-audio-sdk` on PyPI, imported as `fishaudio`. (The same wheel still ships a separate legacy `fish_audio_sdk` package. Do **not** mix them; everything here is the modern `fishaudio` package.)
 - **JavaScript / TypeScript**: package `fish-audio` on npm, imported as `FishAudioClient`. Node.js 20+; `import` and `require` both work.
 
-If the user wants raw `curl` / HTTP / WebSocket without installing an SDK, use the **`fish-audio-api`** skill instead.
+If the user wants raw `curl` / HTTP / WebSocket without installing an SDK, use the **`fish-audio-api`** skill instead. For terminal commands, shell scripts, or CI workflows using `fa` / `fishaudio`, use the **`fish-audio-cli`** skill.
 
 > This file is the index. Deeper, task-specific rules and full examples live in [`references/`](references/). Read the reference for the task you're doing before writing code.
 
