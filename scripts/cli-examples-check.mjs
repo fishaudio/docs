@@ -161,7 +161,8 @@ function tokenizeShell(input) {
       else token += ch;
       continue;
     }
-    if (inDouble) {
+    // Bash still evaluates command substitutions inside double quotes.
+    if (inDouble && !(ch === "$" && next === "(")) {
       if (ch === "\\" && next !== undefined) {
         token += next;
         i++;

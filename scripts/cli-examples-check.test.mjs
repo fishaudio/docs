@@ -85,3 +85,17 @@ test("accepts valid conditions and separate credential examples", () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Verified 3 CLI commands across 2 shell blocks/);
 });
+
+test("checks commands nested in double-quoted substitutions", () => {
+  const lines = [
+    'PUSH_JSON="$(fa agent push --dir ./agent --json)"',
+    "fa agent publish abc --body publish.json",
+  ];
+  const block = prefix => ["```bash", prefix, ...lines, "```"].join("\n");
+  const unsafe = check(block(""));
+  assert.equal(unsafe.status, 1, unsafe.stderr);
+  assert.match(unsafe.stderr, /without .*set -e/);
+  const safe = check(block("set -euo pipefail"));
+  assert.equal(safe.status, 0, safe.stderr);
+  assert.match(safe.stdout, /Verified 2 CLI commands/);
+});
