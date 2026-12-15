@@ -121,7 +121,7 @@ curl --request DELETE https://api.fish.audio/model/YOUR_VOICE_ID \
 
 Narrow the list with `title`, `tags`, or `language`, and page with `page_size` and `page_number`. Omit `self_only` (API: `self`) to search the public [Voice Library](/overview/platform) instead of just your own models.
 
-In the public Voice Library, a page must start within the first 1,000 voices but can end past them: with `page_size=30` the last page you can request is page 34, which ends at voice 1,020, and later pages come back empty. When `total_is_exact` is `false`, `total` only shows how far paging reaches (`1020` here), not how many voices match, so do not show it as a count. The SDKs do not return `total_is_exact` yet; read it from the API response. A title search in the default order (without `author_id` or `licensed`) returns at most its 200 best matches. To reach other voices, narrow the search, for example with `title`.
+In the public Voice Library, a page must start within the first 1,000 voices but can end past them: with `page_size=30` the last page you can request is page 34, which ends at voice 1,020, and later pages come back empty. When `total_is_exact` is `false`, `total` only shows how far paging reaches (`1020` here), not how many voices match, so do not show it as a count. A title search in the default order (without `author_id` or `licensed`) returns at most its 200 best matches, and `total` counts only those. To reach other voices, narrow the search, for example with `title`.
 
 <CodeGroup>
 ```python Python
@@ -136,6 +136,66 @@ page = client.voices.list(
 ```bash API (curl)
 curl "https://api.fish.audio/model?self=true&title=narration&page_size=50&page_number=2" \
   --header "Authorization: Bearer $FISH_API_KEY"
+```
+</CodeGroup>
+
+To read every voice you can reach, request the next page while `has_more` is `true`: it is `false` on the last page paging can reach, even when more voices match. The SDKs return `has_more` and `total_is_exact` on each page, with the API's other paging fields (in Go, `HasMore` and `TotalIsExact`, nil when the response leaves them out).
+
+<CodeGroup>
+```python Python
+page_number = 1
+while True:
+    page = client.voices.list(
+        title="narration",
+        page_size=50,
+        page_number=page_number,
+    )
+    for v in page.items:
+        print(v.id, v.title)
+    if not page.has_more:
+        break
+    page_number += 1
+
+if page.total_is_exact:
+    print(f"{page.total} voices")
+```
+
+```javascript JavaScript
+let page;
+let pageNumber = 1;
+do {
+  page = await client.voices.search({
+    title: "narration",
+    page_size: 50,
+    page_number: pageNumber++,
+  });
+  for (const v of page.items) {
+    console.log(v._id, v.title);
+  }
+} while (page.has_more);
+
+if (page.total_is_exact) {
+  console.log(`${page.total} voices`);
+}
+```
+
+```go Go
+for pageNumber := 1; ; pageNumber++ {
+	page, err := client.Voices.List(ctx, &fishaudio.ListVoicesParams{
+		Title:      "narration",
+		PageSize:   50,
+		PageNumber: pageNumber,
+	})
+	if err != nil {
+		return err
+	}
+	for _, v := range page.Items {
+		fmt.Println(v.ID, v.Title)
+	}
+	if page.HasMore == nil || !*page.HasMore {
+		break
+	}
+}
 ```
 </CodeGroup>
 
