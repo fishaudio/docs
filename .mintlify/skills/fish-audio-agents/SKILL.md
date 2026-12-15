@@ -5,7 +5,7 @@ description: Build, publish, and talk to a Fish Audio voice agent through the Ag
 
 # Fish Audio Agents Skill
 
-Use this skill to take a user from an API key to a first conversation with a working Fish Audio voice agent, and to find the right page for everything after that.
+Use this skill to take a user from an API key to a first conversation with a working Fish Audio voice agent, and to find the right page for everything after that. To pull agent drafts as JSON into Git, run test gates in CI, or manage calls from the terminal with `fa agent`, use the **`fish-audio-cli`** skill.
 
 ## Global facts
 

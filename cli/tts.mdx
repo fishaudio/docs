@@ -1,0 +1,84 @@
+---
+title: "Generate and play speech"
+sidebarTitle: "Text to speech"
+description: "Pick a voice, save audio or subtitles, and stream text to Fish Audio over WebSocket."
+---
+
+[Sign in or set a team key](/cli/authentication) with `tts:write`. Each synthesis uses API credit. Add `--use-api-key` to select the environment key explicitly.
+
+## Choose a model and a voice
+
+`--model` selects the synthesis engine (default `s3-pro`). `--voice` selects the speaker. Omit it to use the service default.
+
+```sh
+fa tts models
+fa voice list --language en --page-size 5 --json
+```
+
+Pick a speaker ID from `items[].id` and replace `VOICE_ID` below. With no output path the CLI plays the audio as it arrives and keeps no file.
+
+```sh
+fa tts "The next train leaves at noon." --model s3-pro --voice VOICE_ID
+```
+
+## Choose the output
+
+| Goal                                | Option                       |
+| ----------------------------------- | ---------------------------- |
+| Save without a speaker              | `-o announcement.mp3`        |
+| Play and save with one request      | `--play -o announcement.mp3` |
+| Send audio bytes to another process | `-o -` without `--json`      |
+| Write a receipt to stdout           | `-o announcement.mp3 --json` |
+
+The CLI refuses to overwrite existing audio or subtitle files. To generate an MP3 and matching subtitles, put your text in a UTF-8 file named `script.txt`.
+
+```sh
+fa tts --file script.txt -o narration.mp3 --srt narration.srt --json
+```
+
+For word timings use `--timestamps --json` and read `timing.segments` in seconds. Run `fa play narration.mp3` to listen again offline.
+
+## Stream text as it becomes available
+
+Use `--websocket` when you have only part of the text. In a terminal, press Return after each phrase. Finish with Ctrl-D on macOS or Linux, or Ctrl-Z then Return on Windows.
+
+```sh
+fa tts --websocket --stdin --play -o live.mp3
+```
+
+For a headless pipeline, omit `--play` and send a newline after each phrase. For word timings with streamed input, use `--live`. The JSON receipt contains `timing.segments` in seconds.
+
+```bash
+printf 'First phrase.\nSecond phrase.\n' | fa tts --live --stdin -o timed.mp3 --json
+```
+
+## Apply pronunciation dictionaries
+
+Use [pronunciation dictionaries](/developer-guide/core-features/fine-grained-control/pronunciation-dictionaries) (`models:write` to author, `tts:write` to synthesize) to enforce brand names, acronyms, or phonemes. Create a dictionary, publish an ordered rule array, and pass `DICTIONARY_ID:VERSION_ID` to `--dictionary` (up to three dictionaries in application order):
+
+```bash
+dict_id=$(fa dictionary create --name "Brand terms" --json | jq -er '.id')
+printf '[{"key":"FA","value":"Fish Audio","type":"alias"}]\n' > rules.json
+ver_id=$(fa dictionary version publish "$dict_id" --rules rules.json --json | jq -er '.id')
+
+fa tts "Welcome to FA." --dictionary "$dict_id:$ver_id" -o welcome.mp3 --json
+```
+
+Pass `--base "$ver_id"` on every subsequent `version publish`. Add `--yes` when archiving a dictionary or historical version (`fa dictionary archive "$dict_id" --yes`).
+
+## Edit audio and run full-duplex speech
+
+Use `fa audio infill` (`drama-3`, requires `tts:write`) to replace a timed span, insert words, or join recordings; see [Audio Infill](/features/text-to-speech/audio-infill):
+
+```sh
+fa audio infill recording.wav --start 1.2 --end 2.8 \
+  --transcript "The next train leaves at one thirty." -o revised.wav --json
+```
+
+For low-latency two-way turn taking (`live-3`, requires `realtime:write`), see [Duplex API](/features/duplex-api) and `fa duplex converse`:
+
+```sh
+fa duplex converse --say "Hello from Fish Audio." -o reply.wav --json
+```
+
+Pass `--jsonl` to stream caller audio frames and `reply.text` or `reply.cancel` events over stdin and stdout from your own application.
