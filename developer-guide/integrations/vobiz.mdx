@@ -1,0 +1,148 @@
+---
+title: "Vobiz"
+description: "Connect a Vobiz phone number to a Fish Audio voice agent over a SIP trunk"
+icon: "/images/vobiz-logo.svg"
+---
+
+[Vobiz](https://www.vobiz.ai) is a programmable voice platform that provides phone numbers, including Indian numbers, and SIP trunking. Connect a Vobiz SIP trunk to Fish Audio and a [voice agent](/agents/overview) answers calls to your Vobiz number, or places calls from it, with no server to host.
+
+The number stays on Vobiz. Vobiz bills the phone legs, and on Fish Audio the calls bill as ordinary agent sessions. See [Bring Your Own Number](/agents/telephony/byo-sip) for how imported numbers work with any carrier.
+
+## Prerequisites
+
+- A [Vobiz account](https://console.vobiz.ai/auth/signup) with a balance and a [phone number](https://www.vobiz.ai/docs/buy-a-phone-number) that is not linked to a Vobiz application
+- A Fish Audio agent that is [published](/agents/deploy/versions-publishing), with its [language](/agents/build/voice-language) set to the one your callers speak
+- A [Fish Audio API key](https://fish.audio/app/api-keys), if you use the API
+
+## Receive calls
+
+<Steps>
+  <Step title="Add Fish Audio as an origination URI">
+    In the Vobiz console, open [**SIP Trunk → Inbound Trunks**](https://console.vobiz.ai/app/sip/in/trunks), switch to the **Origination URIs** tab, and click **+ Add**:
+
+    | Field         | Value                 |
+    | ------------- | --------------------- |
+    | **Name**      | `fish-audio`          |
+    | **URI**       | `sip.fish.audio:5060` |
+    | **Transport** | `TCP`                 |
+    | **Active**    | On                    |
+
+    <Warning>
+      Enter the host and port only. With a `sip:` prefix, Vobiz refuses inbound calls with a SIP `404` before they reach Fish Audio.
+    </Warning>
+
+  </Step>
+  <Step title="Create the inbound trunk and link your number">
+    On the **Trunks** tab, click **+ Create trunk**, name the trunk, select the `fish-audio` origination URI, and click **Create Trunk**. In **Link trunk with Phone Numbers**, select your number and link it.
+
+    A number shown as **Linked to Application** can't be selected. Detach it from the application first.
+
+  </Step>
+  <Step title="Import the number into Fish Audio">
+    Vobiz does not answer SIP digest challenges on these calls, so Fish Audio authenticates them by source address. Allow every address in the **SIP Signaling** table of [Vobiz's IP allowlist](https://www.vobiz.ai/docs/concepts/ip-whitelisting). Vobiz can change these addresses, so copy them from that page.
+
+    <Tabs className="console-api">
+    <Tab title="Console" icon="browser">
+
+    On the workspace **Phone numbers** page, choose **Import number**. Enter the number in E.164 format, add the Vobiz addresses as allowed source addresses, and import it. Then bind your agent to the number.
+
+    </Tab>
+    <Tab title="API" icon="code">
+
+    Replace the two example addresses with the full Vobiz list:
+
+    ```bash
+    curl --request POST https://api.fish.audio/v1/agent/phone-numbers \
+      --header "Authorization: Bearer $FISH_API_KEY" \
+      --header "Content-Type: application/json" \
+      --data '{
+        "provider": "sip",
+        "phone_number": "+91XXXXXXXXXX",
+        "label": "Vobiz",
+        "agent_id": "YOUR_AGENT_ID",
+        "inbound_allowed_addresses": ["203.0.113.10", "203.0.113.11"]
+      }'
+    ```
+
+    Save the `phone_number_id` from the response if you want to place outbound calls.
+
+    </Tab>
+    </Tabs>
+
+  </Step>
+  <Step title="Call the number">
+    Dial your Vobiz number from any phone. The agent answers, and the call appears in [conversation history](/agents/monitor/conversation-history).
+  </Step>
+</Steps>
+
+## Place calls (optional)
+
+Outbound calls and [warm transfers](/agents/telephony/transfers) dial out through a second Vobiz trunk.
+
+<Steps>
+  <Step title="Create a credential and an outbound trunk">
+    In the Vobiz console, open [**SIP Trunk → Outbound Trunks**](https://console.vobiz.ai/app/sip/out/trunks). On the **Credentials** tab, click **+ Add** and create a username and password. Vobiz doesn't show the password again, so save it.
+
+    On the **Trunks** tab, click **+ Create trunk**, select the credential under **Credentials List**, and click **Create Trunk**. Copy the new trunk's **SIP Domain**, which ends in `.sip.vobiz.ai`.
+
+    Use a credential, not an IP access control list: Fish Audio's outbound traffic does not come from fixed IPs.
+
+  </Step>
+  <Step title="Add the trunk to the imported number">
+    <Tabs className="console-api">
+    <Tab title="Console" icon="browser">
+
+    On the **Phone numbers** page, open **Edit configuration** from the number's row menu. Under **Outbound calling (termination)**, enter the outbound trunk's SIP domain, the `UDP` transport, and the credential's username and password.
+
+    </Tab>
+    <Tab title="API" icon="code">
+
+    This request replaces the number's whole SIP configuration, so send the Vobiz addresses again:
+
+    ```bash
+    curl --request PUT https://api.fish.audio/v1/agent/phone-numbers/$PHONE_NUMBER_ID/sip-config \
+      --header "Authorization: Bearer $FISH_API_KEY" \
+      --header "Content-Type: application/json" \
+      --data '{
+        "inbound_allowed_addresses": ["203.0.113.10", "203.0.113.11"],
+        "termination_uri": "YOUR_OUTBOUND_TRUNK.sip.vobiz.ai",
+        "termination_transport": "udp",
+        "termination_auth_username": "YOUR_VOBIZ_USERNAME",
+        "termination_auth_password": "YOUR_VOBIZ_PASSWORD"
+      }'
+    ```
+
+    </Tab>
+    </Tabs>
+
+  </Step>
+  <Step title="Place a call">
+    ```bash
+    curl --request POST https://api.fish.audio/v1/agent/phone-calls \
+      --header "Authorization: Bearer $FISH_API_KEY" \
+      --header "Content-Type: application/json" \
+      --data '{
+        "agent_id": "YOUR_AGENT_ID",
+        "phone_number_id": "YOUR_PHONE_NUMBER_ID",
+        "to_number": "+91XXXXXXXXXX"
+      }'
+    ```
+
+    The person you call sees your Vobiz number as the caller ID. See [Outbound calls](/agents/telephony/outbound-calls) for all request fields.
+
+  </Step>
+</Steps>
+
+## Troubleshooting
+
+| Problem                             | Check                                                                                                                                                                                                                                   |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inbound calls fail with SIP `404`   | The origination URI is `sip.fish.audio:5060` with no `sip:` prefix, and the saved value is not empty.                                                                                                                                   |
+| Inbound calls never reach the agent | The number is linked to the inbound trunk, the transport is `TCP`, every Vobiz SIP signaling address is allowed on the imported number, and a published agent is bound to it.                                                           |
+| Outbound calls fail                 | `termination_uri` is the outbound trunk's SIP domain, not the inbound trunk's, and the username and password match the Vobiz credential. See [Why a call did not connect](/agents/telephony/outbound-calls#why-a-call-did-not-connect). |
+
+## Resources
+
+- [Vobiz guide to Fish Audio](https://www.vobiz.ai/docs/integrations/fish-audio), which also covers a self-hosted streaming bridge that uses Fish Audio speech-to-text and text-to-speech
+- [Vobiz SIP trunks](https://www.vobiz.ai/docs/trunks)
+- [Bring Your Own Number](/agents/telephony/byo-sip)
