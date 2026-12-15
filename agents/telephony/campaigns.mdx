@@ -1,0 +1,149 @@
+---
+title: "Outbound Campaigns with Voice Agents"
+sidebarTitle: "Campaigns"
+description: "Give an agent a contact list and it calls each person within your calling hours, redials the ones it missed and calls back when asked"
+icon: "bullhorn"
+tag: "Beta"
+---
+
+A campaign calls a list of contacts with one agent from one of your numbers. It keeps to the calling hours you set, redials people it did not reach, calls back when someone asks for another time, and stops calling anyone who asks not to be called. Each call is an ordinary [outbound call](/agents/telephony/outbound-calls), with the same price, session history and webhooks.
+
+<Info>
+  Campaigns are in Beta. You are responsible for having each contact's consent to these calls and for following the laws that apply to them.
+</Info>
+
+## Run a campaign
+
+A campaign needs a [published](/agents/deploy/versions-publishing) agent and a [number that can place calls](/agents/telephony/outbound-calls#place-a-call), both in the same workspace.
+
+<Tabs className="console-api">
+<Tab title="Console" icon="browser">
+
+Open **Campaigns** in the sidebar and choose **New campaign**.
+
+1. Name the campaign and choose the agent and the number to call from.
+2. Upload your contacts as a CSV file, or add them one at a time. The file needs a header row. A column named `to_number`, `phone_number`, `phone` or `number` holds the number, `timezone` and `start_at` are read as the contact's [own settings](#contacts), and every other column becomes a [dynamic variable](/agents/build/dynamic-variables) named after its header.
+3. Change the **Settings** if the defaults do not fit.
+4. Confirm that your contacts agreed to these calls, then choose **Start campaign**.
+
+</Tab>
+<Tab title="API" icon="code">
+
+Create the campaign, add contacts, then start it.
+
+```bash
+curl --request POST https://api.fish.audio/v1/agent/campaigns \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "name": "Renewal reminders, December",
+    "agent_id": "YOUR_AGENT_ID",
+    "phone_number_ids": ["YOUR_PHONE_NUMBER_ID"],
+    "calling_hours": { "timezone": "America/New_York" }
+  }'
+
+curl --request POST https://api.fish.audio/v1/agent/campaigns/CAMPAIGN_ID/contacts \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "contacts": [
+      {
+        "to_number": "+14155550123",
+        "dynamic_variables": { "first_name": "Ana", "renewal_date": "December 12" }
+      }
+    ]
+  }'
+
+curl --request POST https://api.fish.audio/v1/agent/campaigns/CAMPAIGN_ID/start \
+  --header "Authorization: Bearer $FISH_API_KEY"
+```
+
+One request adds up to 10,000 contacts. A row that cannot be called is left out and comes back in `rejected` with its reason, and a number already in the campaign is rejected as `duplicate`, so sending the same rows again is safe. Contacts can be added until the campaign is stopped.
+
+</Tab>
+</Tabs>
+
+### Settings
+
+| Setting           | API field                       | Default                                                    |
+| ----------------- | ------------------------------- | ---------------------------------------------------------- |
+| Start             | `start_at`                      | As soon as the campaign is started                         |
+| Calling hours     | `calling_hours`                 | Monday to Friday, 9:00 to 20:00, on each contact's clock   |
+| Redials           | `retries`                       | Three, 1 hour, 1 day and 3 days after the call before      |
+| Concurrent calls  | `max_concurrency`               | Half of your team's [lines](/agents/pricing#concurrent-calls) |
+| Voicemail message | `voicemail_message_on`          | On a contact's last call only                              |
+| End               | `end_at`                        | None                                                       |
+| Shared variables  | `default_dynamic_variables`     | None                                                       |
+
+### Contacts
+
+| Field               | Description                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `to_number`         | Required. The number to call, in E.164. The [allowed destinations](/agents/telephony/outbound-calls#allowed-destinations) of a single call apply. |
+| `dynamic_variables` | Optional. This contact's values. A contact's own value comes first, then the campaign's shared variables, then the agent's defaults. |
+| `metadata`          | Optional. Your own JSON object, returned on the session of every call to this contact.                              |
+| `timezone`          | Optional. The contact's time zone, an IANA name such as `America/Chicago`.                                          |
+| `start_at`          | Optional. The earliest time of this contact's first call.                                                           |
+
+## How a campaign calls
+
+### Calling hours
+
+A call starts only inside the hours you set, read on the contact's clock. That is the contact's own `timezone`, otherwise the time zones its number can be in, otherwise the campaign's. When a number can be in more than one time zone, the call waits until all of them are inside the hours. A call already in progress is never cut off when the hours end. Set `calling_hours.contact_timezone` to `campaign` to use one clock for everyone.
+
+### Redials and callbacks
+
+A contact who is not reached (no answer, busy, a voicemail, a call nobody spoke on) is called again after the next interval in `retries`. When the redials are used up, the contact ends as `not_reached`.
+
+When the person asks to be called at another time, the next call goes out at the time they said, and it takes one of the remaining redials. A time the person named themselves ("call me at eleven", "in an hour") is kept even outside the calling hours. A contact is never called more times than the number of redials plus one.
+
+On a campaign's calls the agent can read four more [system variables](/agents/build/dynamic-variables#system-variables), which the prompt can use to say that this is the last call or to pick up where the earlier call ended.
+
+### Voicemail
+
+What the agent does when a voicemail answers is set on the agent's **Phone** page, under **Voicemail**. When that setting leaves a message, the campaign leaves it on a contact's last call only, or on every call when `voicemail_message_on` is `every_call`. A voicemail never counts as reaching the person.
+
+### People who ask not to be called
+
+A contact who asks for no more calls ends as `do_not_call`, and the number goes on your workspace's [do-not-call list](/agents/telephony/do-not-call). A campaign never calls a number on that list.
+
+### Lines and dial rate
+
+A campaign's calls use your team's [lines](/agents/pricing#concurrent-calls) and [dial rate](/agents/pricing#outbound-dial-rate) together with your other calls. When no line is free, contacts wait. Nothing is refused and no redial is used.
+
+## Follow a campaign
+
+| Campaign status | Meaning                                                                       |
+| --------------- | ----------------------------------------------------------------------------- |
+| `draft`         | Not started. Every setting can still change.                                  |
+| `scheduled`     | Started, waiting for `start_at`.                                              |
+| `running`       | Calling, or waiting for the calling hours or the next redial.                 |
+| `paused`        | No new calls. `pause_reason` says why.                                        |
+| `completed`     | Every contact has ended. Adding contacts sets it running again.               |
+| `stopped`       | Ended for good, by you or at `end_at`. Contacts still waiting are `canceled`. |
+
+A campaign pauses by itself when a call cannot be placed for a reason that holds for every contact, such as `insufficient_credit` or `agent_not_published`. `pause_reason` carries the same reason a [single call](/agents/telephony/outbound-calls#errors) is refused with. Fix the cause, then resume.
+
+| Contact status | Meaning                                                         |
+| -------------- | --------------------------------------------------------------- |
+| `pending`      | Waiting for its next call.                                      |
+| `in_progress`  | On a call, or the call just ended and is being read.            |
+| `reached`      | A person answered and spoke with the agent.                     |
+| `not_reached`  | Every call ended without reaching a person.                     |
+| `do_not_call`  | The person asked for no more calls, or the number is on the list. |
+| `invalid`      | The number cannot be called.                                    |
+| `removed`      | You removed the contact.                                        |
+| `canceled`     | The campaign stopped before the contact was done.               |
+
+The session of a campaign's call carries a `campaign` object on session reads and in [webhooks](/agents/monitor/webhooks), and `GET /v1/agent/sessions?campaign_id=` lists one campaign's calls.
+
+```json
+"campaign": {
+  "id": "2c7a1f4e9d3b4a58b6e0c9d1f7a3e254",
+  "contact_id": "c41d8e2f7a9b4c06b5e3f1a2d8c7b690",
+  "attempt": 2,
+  "callback": false
+}
+```
+
+**Export CSV** on the campaign's page, or `GET /v1/agent/campaigns/{campaign_id}/export`, gives one row per contact with its status, its calls, its variables and the [post-call analysis](/agents/monitor/post-call-analysis) of its last answered call.
