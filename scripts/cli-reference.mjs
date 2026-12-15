@@ -54,9 +54,7 @@ const updated =
     prose.trimEnd(),
     marker,
     "## Commands by group",
-    "Generated from `fa " +
-      version +
-      "`. Expand a group to find a command. Run it with `--help` for option values and defaults.",
+    "Expand a group to find a command. Run it with `--help` for option values and defaults in your installed version.",
     ...groups,
   ].join("\n\n") + "\n";
 if (process.argv.includes("--check")) {
