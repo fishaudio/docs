@@ -1,0 +1,153 @@
+---
+title: "Realtime Mode for Voice Agents"
+sidebarTitle: "Realtime Mode"
+description: "Run an agent's voice calls on one speech-to-speech model, realtime-1-mini, that listens, takes turns and speaks"
+icon: "bolt"
+tag: "Preview"
+---
+
+In realtime mode, one model runs the agent's voice calls: Fish Audio's speech-to-speech model `realtime-1-mini`. It hears the caller directly, with no speech-to-text step in between. It decides when the caller has finished, writes the reply and speaks it. It speaks in the agent's voice and follows the agent's prompt and tools.
+
+Realtime mode is in preview.
+
+The agent's `mode` field picks how voice calls run:
+
+| `mode` | What runs a voice call |
+|---|---|
+| `pipeline` (default) | Three parts in a chain: speech recognition (`asr`), the language model (`llm`) and the speech model (`voice.engine`). |
+| `realtime` | `realtime-1-mini` alone. |
+
+<Note>
+  Realtime mode is a setting of a hosted agent. [Fish
+  Realtime](/api-reference/endpoint/websocket/realtime) is a separate API: you
+  connect to `realtime-1-mini` over your own WebSocket and run the tools in your
+  own code.
+</Note>
+
+## Turn it on
+
+<Tabs className="console-api">
+<Tab title="Console" icon="browser">
+
+On your agent's **Configuration** page, pick **Realtime** in the switch next to the **Model** title.
+
+</Tab>
+<Tab title="API" icon="code">
+
+Set `mode` to `realtime` on the agent's draft configuration, then publish.
+
+<CodeGroup>
+
+```bash curl
+curl --request PATCH \
+  "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{ "mode": "realtime" }'
+
+curl --request POST \
+  "https://api.fish.audio/v1/agent/agents/$AGENT_ID/publish" \
+  --header "Authorization: Bearer $FISH_API_KEY"
+```
+
+```python Python
+from fishaudio import FishAudio
+
+agents = FishAudio().agents
+
+config = agents.config.update(agent_id, mode="realtime")
+print(config.mode)
+
+version = agents.publish(agent_id)
+print(version.version_number)
+```
+
+```javascript JavaScript
+import { FishAudioClient } from "fish-audio";
+
+const { agents } = new FishAudioClient();
+
+const config = await agents.config.update(agentId, {
+  mode: "realtime",
+});
+console.log(config.mode);
+
+const version = await agents.publish(agentId);
+console.log(version.version_number);
+```
+
+```go Go
+ctx := context.Background()
+client := fishaudio.NewClient() // reads FISH_API_KEY
+
+mode := fishaudio.AgentConfigPatchModeRealtime
+config, err := client.Agents.Config.Update(ctx, agentID,
+    &fishaudio.AgentConfigPatch{Mode: fishaudio.Value(mode)})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(config.Mode)
+
+version, err := client.Agents.Publish(ctx, agentID, nil)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(version.VersionNumber)
+```
+
+</CodeGroup>
+
+The SDK examples need `fish-audio-sdk` 1.16.0, `fish-audio` 0.15.0 or `fish-audio-go` v1.10.0, or later. You can also send `mode` in `config` when you [create the agent](/api-reference/endpoint/agent/create-agent).
+
+</Tab>
+</Tabs>
+
+Callers get realtime mode after you [publish](/agents/deploy/versions-publishing).
+
+## What a realtime call uses
+
+| Setting | On a realtime call |
+|---|---|
+| [System prompt](/agents/build/configuration#system-prompt) | Used |
+| Tools (`tools`) | Used |
+| Voice (`voice.voice_id`) | Used. A [Live 3 voice](/agents/build/voice-language#live-3-voices) such as `clara` is spoken as its Voice Library counterpart. |
+| Language model (`llm`) | Kept, not used |
+| Speech recognition (`asr`) | Kept, not used |
+| Speech model (`voice.engine`) and text-to-speech model (`voice.tts_model`) | Kept, not used |
+| [Turn-taking settings](/agents/build/configuration#turn-taking) | Kept, not used |
+| [Knowledge base](/agents/build/knowledge-base) documents | Not used |
+
+The settings marked "Kept, not used" stay stored, and you can still change them. They run:
+
+- The agent's text conversations.
+- The agent's [tests](/agents/test/agent-tests).
+- Any call that realtime mode does not take. See [When realtime cannot take a call](#when-realtime-cannot-take-a-call).
+
+Realtime mode runs sessions in every language.
+
+## When realtime cannot take a call
+
+A call that `realtime-1-mini` cannot take runs as a pipeline call from its start. It uses the agent's own language model, speech recognition and text-to-speech model.
+
+The session reports this in `engine_fallbacks`: an entry whose `from.engine` is `realtime`, with the reason `engine_unavailable`. Read it in the [session detail](/api-reference/endpoint/agent/get-agent-session) or in the [post-call webhook](/agents/monitor/webhooks).
+
+## Switch back to pipeline
+
+Set `mode` to `pipeline`, or pick **Pipeline** in the console, then publish. The agent runs with its stored pipeline settings again, so it works as it did before realtime mode.
+
+## Going further
+
+<CardGroup cols={2}>
+  <Card title="Configuration" icon="sliders" href="/agents/build/configuration">
+    The prompt, first message and turn-taking settings.
+  </Card>
+  <Card title="Voice & language" icon="waveform-lines" href="/agents/build/voice-language">
+    The voice, speech model and speech recognition the pipeline uses.
+  </Card>
+  <Card title="Fish Realtime" icon="headset" href="/api-reference/endpoint/websocket/realtime">
+    Connect to `realtime-1-mini` directly over a WebSocket.
+  </Card>
+  <Card title="Versions & publishing" icon="code-branch" href="/agents/deploy/versions-publishing">
+    Turn the draft into a live version.
+  </Card>
+</CardGroup>
