@@ -6,7 +6,7 @@ icon: "bolt"
 tag: "Preview"
 ---
 
-In realtime mode (preview), one model runs the agent's voice calls: Fish Audio's speech-to-speech model `realtime-1-mini`. It hears the caller directly, with no speech-to-text step in between. It decides when the caller has finished, then writes and speaks the reply itself, in the agent's voice and with the agent's prompt and tools. It runs calls in every language.
+In realtime mode (preview), one model runs the agent's voice calls: Fish Audio's speech-to-speech model `realtime-1-mini`. It hears the caller directly, with no speech-to-text step in between. It decides when the caller has finished, then writes and speaks the reply itself, in the agent's voice and with the agent's prompt and tools. Calls in every language run in realtime mode: no language sends a call to the pipeline. The model has been evaluated on English calls only, as the [Fish Realtime](/api-reference/endpoint/websocket/realtime#language) page says.
 
 Keep the default pipeline mode if your calls need knowledge base documents, your own language model, or your turn-taking settings. Realtime calls do not use them.
 
@@ -98,21 +98,28 @@ To switch back, set `mode` to `pipeline`, or pick **Pipeline** in the Builder, t
 | Setting | On a realtime call |
 |---|---|
 | [System prompt](/agents/build/configuration#system-prompt) | Used |
-| Tools (`tools`) | Used |
+| [First message](/agents/build/configuration#first-message) | Used |
+| [Dynamic variables](/agents/build/dynamic-variables) | Used |
+| Tools (`tools`) | Used, including the built-in tools that [hang up](/agents/build/system-tools#hang-up-call) and [transfer](/agents/build/system-tools#transfer-call) the call |
+| Speech before a tool runs (a tool's `pre_tool_speech`) | Not used. The model fills the wait itself. |
 | Voice (`voice.voice_id`) | Used. A [Live 3 voice](/agents/build/voice-language#live-3-voices) such as `clara` is spoken as its Voice Library counterpart. |
+| [Call duration](/agents/build/configuration#call-duration) (`conversation.max_duration_seconds`) | Used |
 | Language model (`llm`) | Kept, not used |
 | Speech recognition (`asr`) | Kept, not used |
-| Speech model (`voice.engine`) and text-to-speech model (`voice.tts_model`) | Kept, not used |
+| Text-to-speech model (`voice.tts_model`) | Kept, not used |
+| Speech model (`voice.engine`) | Kept, not used. Not used on fallback calls either. |
 | [Turn-taking settings](/agents/build/configuration#turn-taking) | Kept, not used |
 | [Knowledge base](/agents/build/knowledge-base) documents | Not used |
 
-The settings marked "Kept, not used" stay stored, and you can still change them. They run any call that realtime mode does not take; see [When realtime cannot take a call](#when-realtime-cannot-take-a-call). The language model also runs the agent's text conversations and its [tests](/agents/test/agent-tests), which run as text.
+The settings marked "Kept, not used" stay stored, and you can still change them. The language model, speech recognition, and text-to-speech model run any call that realtime mode does not take; see [When realtime cannot take a call](#when-realtime-cannot-take-a-call). The language model also runs the agent's text conversations and its [tests](/agents/test/agent-tests), which run as text.
+
+A realtime call is billed at the conversation rate like any other call. It makes no language model calls, so a token-billed `llm` adds no LLM usage charge. See [Pricing](/agents/pricing).
 
 ## When realtime cannot take a call
 
-A call that `realtime-1-mini` cannot take runs as a pipeline call from its start. It uses the agent's own language model, speech recognition, and text-to-speech model.
+A call that `realtime-1-mini` cannot take runs, from its start, on the agent's speech recognition (`asr`), language model (`llm`), and text-to-speech model (`voice.tts_model`). This is also the case when the agent's speech model is Live 3.
 
-The session reports this in `engine_fallbacks`: an entry whose `from.engine` is `realtime` and whose `reason` is `engine_unavailable`. Read it in the [session detail](/api-reference/endpoint/agent/get-agent-session) or in the [post-call webhook](/agents/monitor/webhooks).
+The session reports this in `engine_fallbacks`: an entry whose `from.engine` is `realtime` and whose `to.engine` is `fish_tts`, for example with `reason` `engine_unavailable`. An empty `engine_fallbacks` means realtime took the call. Read it in the [session detail](/api-reference/endpoint/agent/get-agent-session) or in the [post-call webhook](/agents/monitor/webhooks).
 
 ## Going further
 
