@@ -60,7 +60,9 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
 
 **Returns**:
 
-  Paginated response with total count and voice items
+  One page of voices, with the paging fields of the response. Read
+  ``total`` as a count only when ``total_is_exact`` is True; request
+  the next page while ``has_more`` is True
   
 
 **Example**:
@@ -68,11 +70,21 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
     ```python
     client = FishAudio(api_key="...")
 
-    # List all voices
-    voices = client.voices.list(page_size=20)
-    print(f"Total: {voices.total}")
-    for voice in voices.items:
-        print(f"{voice.title}: {voice.id}")
+    # List your own voices, one page at a time
+    page_number = 1
+    while True:
+        voices = client.voices.list(
+            self_only=True, page_size=20, page_number=page_number
+        )
+        for voice in voices.items:
+            print(f"{voice.title}: {voice.id}")
+        if not voices.has_more:
+            break
+        page_number += 1
+
+    # total is a count only when total_is_exact is True
+    if voices.total_is_exact:
+        print(f"{voices.total} voices")
 
     # Search by title, best match first
     narrators = client.voices.list(title="narrator")
@@ -6190,12 +6202,16 @@ read `type` and `reason`: they use the same values as `llm_endpoint_errors` in
 the session detail, so an error found here is the one you would see on a call.
 `error` stays as a readable explanation.
 
-The test itself has fixed limits. It sends one turn and does not retry. Fish
-waits up to 10 seconds for the response headers and up to 10 seconds for the
-first content, and gives up after 20 seconds in total. It reads at most 256 KB
-of the response and does not follow redirects. The API key and your custom
-headers are never written to logs or echoed back; where your endpoint's reply
-quotes them, they are masked in `error`.
+The test sends one turn and does not retry. Fish waits for the response headers
+for the endpoint's `llm.custom.response_timeout_ms`, 10 seconds when it is not
+set. The first content then has up to 10 seconds more, and the test gives up at
+the sum of the two, 20 seconds by default. The test does not
+apply `llm.fallback`: with mode `manual` a call gives the endpoint
+`llm.fallback.primary.ttft_timeout_ms` to produce its first token, which can be
+shorter than what passes here. It reads at most 256 KB of the response and does
+not follow redirects. The API key and your custom headers are never written to
+logs or echoed back; where your endpoint's reply quotes them, they are masked in
+`error`.
 
 Each team can make 30 of these calls per minute; the 31st within the same minute
 returns 429 and the count starts again the next minute.
@@ -6547,12 +6563,16 @@ read `type` and `reason`: they use the same values as `llm_endpoint_errors` in
 the session detail, so an error found here is the one you would see on a call.
 `error` stays as a readable explanation.
 
-The test itself has fixed limits. It sends one turn and does not retry. Fish
-waits up to 10 seconds for the response headers and up to 10 seconds for the
-first content, and gives up after 20 seconds in total. It reads at most 256 KB
-of the response and does not follow redirects. The API key and your custom
-headers are never written to logs or echoed back; where your endpoint's reply
-quotes them, they are masked in `error`.
+The test sends one turn and does not retry. Fish waits for the response headers
+for the endpoint's `llm.custom.response_timeout_ms`, 10 seconds when it is not
+set. The first content then has up to 10 seconds more, and the test gives up at
+the sum of the two, 20 seconds by default. The test does not
+apply `llm.fallback`: with mode `manual` a call gives the endpoint
+`llm.fallback.primary.ttft_timeout_ms` to produce its first token, which can be
+shorter than what passes here. It reads at most 256 KB of the response and does
+not follow redirects. The API key and your custom headers are never written to
+logs or echoed back; where your endpoint's reply quotes them, they are masked in
+`error`.
 
 Each team can make 30 of these calls per minute; the 31st within the same minute
 returns 429 and the count starts again the next minute.
@@ -6831,13 +6851,16 @@ and every id must resolve, else 422. The `knowledge_sources` list a config read
 returns under `knowledge_base` is read-only (422 if sent): drop it before
 sending a read `knowledge_base` back. `llm.custom` points the agent at your own
 OpenAI-compatible endpoint; mutually exclusive with `llm.model`, cleared with an
-explicit null. `llm.fallback` sets what the agent tries after its model fails:
-`platform` (default), `manual` (`models` in order, 1 to 3) or `off`. In
-`manual`, each model and `primary` (the agent's own model) take optional
-`ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5 seconds, when not set) and
-`total_timeout_ms` (1000-120000, at least `ttft_timeout_ms` when both are set,
-no limit when not set), and the first model can set `parallel.kick_in_ms`
-(300-10000, default 1500) to run alongside the agent's own model.
+explicit null. Its `response_timeout_ms` (1000-60000, default 10000 ms, i.e. 10
+seconds, when not set) is how long each request waits for the endpoint to start
+its response; omitted, the stored value is kept. `llm.fallback` sets what the
+agent tries after its model fails: `platform` (default), `manual` (`models` in
+order, 1 to 3) or `off`. In `manual`, each model and `primary` (the agent's own
+model) take optional `ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5
+seconds, when not set) and `total_timeout_ms` (1000-120000, at least
+`ttft_timeout_ms` when both are set, no limit when not set), and the first model
+can set `parallel.kick_in_ms` (300-10000, default 1500) to run alongside the
+agent's own model.
 
 The response is the draft as stored, which can differ from the request:
 - Every field comes back. Omitted fields keep their value or default.
@@ -6995,13 +7018,16 @@ and every id must resolve, else 422. The `knowledge_sources` list a config read
 returns under `knowledge_base` is read-only (422 if sent): drop it before
 sending a read `knowledge_base` back. `llm.custom` points the agent at your own
 OpenAI-compatible endpoint; mutually exclusive with `llm.model`, cleared with an
-explicit null. `llm.fallback` sets what the agent tries after its model fails:
-`platform` (default), `manual` (`models` in order, 1 to 3) or `off`. In
-`manual`, each model and `primary` (the agent's own model) take optional
-`ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5 seconds, when not set) and
-`total_timeout_ms` (1000-120000, at least `ttft_timeout_ms` when both are set,
-no limit when not set), and the first model can set `parallel.kick_in_ms`
-(300-10000, default 1500) to run alongside the agent's own model.
+explicit null. Its `response_timeout_ms` (1000-60000, default 10000 ms, i.e. 10
+seconds, when not set) is how long each request waits for the endpoint to start
+its response; omitted, the stored value is kept. `llm.fallback` sets what the
+agent tries after its model fails: `platform` (default), `manual` (`models` in
+order, 1 to 3) or `off`. In `manual`, each model and `primary` (the agent's own
+model) take optional `ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5
+seconds, when not set) and `total_timeout_ms` (1000-120000, at least
+`ttft_timeout_ms` when both are set, no limit when not set), and the first model
+can set `parallel.kick_in_ms` (300-10000, default 1500) to run alongside the
+agent's own model.
 
 The response is the draft as stored, which can differ from the request:
 - Every field comes back. Omitted fields keep their value or default.
