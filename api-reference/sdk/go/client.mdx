@@ -13,7 +13,7 @@ Package fishaudio is the official Go library for the Fish Audio API: text\-to\-s
 
 Create a client \(it reads the API key from FISH\_API\_KEY\) and generate audio:
 
-```
+```go
 client := fishaudio.NewClient()
 defer client.Close()
 
@@ -383,7 +383,7 @@ func (*ASRErrorEvent) EventType() string
 
 ASREvent is a message from the server in a realtime speech\-to\-text session. Use a type switch on the concrete event types:
 
-```
+```go
 switch e := stream.Event().(type) {
 case *fishaudio.ASRDraftEvent:
     fmt.Println("...", e.Text)
@@ -619,7 +619,7 @@ func (s *ASRRealtimeStream) Done() <-chan struct{}
 
 Done returns a channel that is closed when the session has ended, for any reason: session\_done, a server error, a lost connection, ctx or Close. From then on the SDK reads no more audio, so a goroutine that sends audio should select on Done next to each send:
 
-```
+```go
 select {
 case audio <- chunk:
 case <-stream.Done():
@@ -801,7 +801,7 @@ The session can end before the audio does: on a server error, a lost connection,
 
 Read the returned stream with Next, Event and Err:
 
-```
+```go
 audio := make(chan []byte)
 stream, err := client.ASR.StreamWebSocket(ctx, audio, &fishaudio.ASRRealtimeParams{
     Results: &fishaudio.ASRResults{Drafts: fishaudio.Bool(true), Diarize: fishaudio.Bool(false)},
@@ -850,7 +850,7 @@ Transcribe converts audio to text.
 
 Example:
 
-```
+```go
 audio, _ := os.ReadFile("audio.mp3")
 result, err := client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{
     Model:    fishaudio.ASRModelTranscribe2Pro,
@@ -861,7 +861,7 @@ fmt.Println(result.Text)
 
 A plain transcript on transcribe\-2\-pro, without speaker markers or sound tags:
 
-```
+```go
 result, err := client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{
     Model: fishaudio.ASRModelTranscribe2Pro,
     Pro: &fishaudio.ASRProOptions{
@@ -1157,7 +1157,7 @@ GetCredits returns the API credit balance.
 
 Example:
 
-```
+```go
 credits, err := client.Account.GetCredits(ctx, nil)
 fmt.Printf("Available credits: %s\n", credits.Credit)
 ```
@@ -1173,7 +1173,7 @@ GetPackage returns the user's package information.
 
 Example:
 
-```
+```go
 pkg, err := client.Account.GetPackage(ctx)
 fmt.Printf("Balance: %d/%d\n", pkg.Balance, pkg.Total)
 ```
@@ -1212,7 +1212,7 @@ A stream is read by one goroutine at a time.
 
 Example:
 
-```
+```go
 // Stream chunks
 stream, _ := client.TTS.Stream(ctx, params)
 defer stream.Close()
@@ -1327,13 +1327,16 @@ Create mints a one\-time ek\-fish\- token for a browser, mobile or desktop clien
 
 Example:
 
-```
+```go
 // On your server, with a Scoped key that has tokens:mint
 minted, err := client.Auth.Tokens.Create(ctx, &fishaudio.CreateEphemeralTokenParams{
 	Scopes:         []string{"stt:write"},
 	TTLSeconds:     fishaudio.Value(120),
 	AllowedOrigins: fishaudio.Value([]string{"https://app.example.com"}),
 })
+if err != nil {
+	return err
+}
 // Hand minted.Token to the browser.
 ```
 
@@ -1414,7 +1417,7 @@ A GET is sent again as the reads of client.Agents are; the SDK sends any other m
 
 path is sent as written: escape an id you put in it with url.PathEscape.
 
-```
+```go
 resp, err := client.Request(ctx, "GET", "/v1/agent/llm-models", nil)
 …
 var models struct {
@@ -2025,7 +2028,7 @@ Converse sends session.start with the fields of params and returns once session.
 
 A chunk sent on audio belongs to the SDK from then on, and is sent as one frame, as it is: send a new slice each time, 20 to 100 ms of audio. Close the channel when the call ends: the SDK closes the session, delivers the events that arrive before the server's close, and the stream ends without an error, unless the server's close code says otherwise. The session can end before the audio does \(an error, ctx, Close\); the SDK then stops reading audio, so a producer must also select on Done, or it blocks on its next send.
 
-The caller's audio is the session's clock. Unless params.DisableSilenceFill is set, the SDK sends silence while your audio falls behind real time, so a source that pauses does not end the session.
+The caller's audio is the session's clock. Unless params.DisableSilenceFill is set, the SDK sends silence while your audio falls behind real time, so a source that pauses does not end the session. The fill stops while listening is paused \(PauseListening\).
 
 Canceling ctx, or reaching its deadline, ends the session at once, at any point from the dial on. The error, returned here or by Err, then matches ctx.Err\(\) and context.Cause\(ctx\) with errors.Is. A session that had already ended keeps its own result.
 
@@ -2122,7 +2125,7 @@ func (s *DuplexStream) Close() error
 
 Close ends the session now: events not yet read are dropped, and a goroutine blocked in Next returns false. It sends a close frame \(code 1000\) and waits at most 1 s for the server's close, then drops the connection. It is safe to call more than once, from any goroutine, and after the session has ended. Leaving the loop with break does not close the session: defer stream.Close\(\).
 
-To end a call so that the agent's last words are heard, read until the DuplexReplyDoneEvent with that reply's ReplyID and let your playback drain \(with the silence fill on, an audio channel that just waits keeps the session open\), then close the audio channel and read until Next returns false.
+To end a call so that the agent's last words are heard, read until the DuplexReplyDoneEvent with that reply's ReplyID, check that its Status is "completed" \(any other status means part of the reply was not spoken\), and let your playback drain \(with the silence fill on, an audio channel that just waits keeps the session open\), then close the audio channel and read until Next returns false.
 
 <a id="DuplexStream.Done"></a>
 ### func \(\*DuplexStream\) Done
@@ -2133,7 +2136,7 @@ func (s *DuplexStream) Done() <-chan struct{}
 
 Done returns a channel that is closed once the session has ended, for any reason, and the SDK has stopped reading the audio channel. From then on nothing reads it, so a goroutine that sends audio should select on Done next to each send:
 
-```
+```go
 select {
 case audio <- chunk:
 case <-stream.Done():
@@ -2520,7 +2523,7 @@ UnmarshalJSON keeps the object in RawJSON, and leaves a field of an unexpected t
 
 File is a file sent to the Agent API, such as a knowledge source or a background sound:
 
-```
+```go
 f, err := os.Open("faq.md")
 …
 source, err := client.Agents.Knowledge.Sources.Create(ctx, &fishaudio.KnowledgeSourcesCreateParams{
@@ -2948,7 +2951,7 @@ The connection goes through the proxy that HTTPS\_PROXY, HTTP\_PROXY and NO\_PRO
 
 ctx is passed to the dial, and cancelling it interrupts the start event. It does not end a stream that has started; call Close or CloseWithError to stop one. To stop the stream when ctx ends and have it report why, call CloseWithError from context.AfterFunc:
 
-```
+```go
 stop := context.AfterFunc(ctx, func() { stream.CloseWithError(context.Cause(ctx)) })
 defer stop()
 ```
@@ -3183,7 +3186,7 @@ func (s *WebSocketAudioStream) CloseWithError(err error) error
 
 CloseWithError ends the stream at once with err: Err, Collect and Read then report err, as given, and audio not read yet is dropped. Use it when the source of your text failed, instead of closing the text channel \(which finishes the stream normally\), or to end the stream when ctx ends:
 
-```
+```go
 stop := context.AfterFunc(ctx, func() { stream.CloseWithError(context.Cause(ctx)) })
 defer stop()
 ```
@@ -3214,7 +3217,7 @@ func (s *WebSocketAudioStream) Done() <-chan struct{}
 
 Done is for the goroutine that sends text. It returns a channel that is closed once the stream has ended, for any reason, and the SDK no longer reads the text channel; the connection is closed by then. A producer selects on it at each send, so that it stops when the stream does:
 
-```
+```go
 select {
 case textChan <- text:
 case <-stream.Done():
