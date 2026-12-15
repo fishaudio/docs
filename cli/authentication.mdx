@@ -25,43 +25,58 @@ fa auth key-info --use-api-key --json
 
 Read `team_id` and `effective_scopes`. `key-info` defaults to `FISH_API_KEY`. Other supported commands fall back to `FISH_API_KEY` automatically when no local browser session exists, and prefer the saved session when one is present so a read-only login never silently escalates. Pass `--use-api-key` to select `FISH_API_KEY` explicitly, even on a shared machine.
 
-| Task                               | Scopes for a scoped key                       |
-| ---------------------------------- | --------------------------------------------- |
-| Synthesize speech or audio infill  | `tts:write`                                   |
-| Transcribe audio                   | `stt:write`                                   |
-| Stream full-duplex speech          | `realtime:write`                              |
-| Design a voice                     | `voice_design:write`                          |
-| Read or change voices/dictionaries | `models:read` or `models:write`, respectively |
-| Run and poll Voice Agent tests     | `agents:write` and `agents:read`              |
-| Check API credit or plan           | `billing:read`                                |
-| Mint single-use ephemeral tokens   | `tokens:mint` plus the requested scopes       |
-| Read team audit logs               | `audit_log:read` (owner/admin key)            |
+| Task                              | Scopes for a scoped key                 |
+| --------------------------------- | --------------------------------------- |
+| Synthesize speech or audio infill | `tts:write`                             |
+| Transcribe audio                  | `stt:write`                             |
+| Stream full-duplex speech         | `realtime:write`                        |
+| Design a voice                    | `voice_design:write`                    |
+| Read workspace voices             | `models:read`                           |
+| Read dictionaries                 | `models:read` or `tts:write`            |
+| Change voices or dictionaries     | `models:write`                          |
+| Run and poll Voice Agent tests    | `agents:write` and `agents:read`        |
+| Check API credit or plan          | `billing:read`                          |
+| Mint single-use ephemeral tokens  | `tokens:mint` plus the requested scopes |
+| Read team audit logs              | `audit_log:read` (owner/admin key)      |
 
 For other endpoints, check `cli.api_key_permission` in [the offline API catalog](/cli/reference).
 
 ## Billing, ephemeral tokens, and audit logs
 
-Inspect your subscription plan (`billing:read`) or pull team audit events into a SIEM (`audit_log:read`, owner/admin key):
+Both queries below use the team behind `FISH_API_KEY`. Checking the plan requires `billing:read`. For audit events, the team must have audit logs enabled and an owner or admin must create the scoped key with `audit_log:read`.
 
 ```sh
-fa billing plan --json
+fa billing plan --use-api-key --json
 fa audit list --since 2026-01-01T00:00:00Z --limit 25 --use-api-key --json
 ```
 
-Sign in with an owner, admin, or billing role to create a one-time top-up checkout link (`$1.00` to `$10000.00` USD) and poll its status:
+### Top up API credit
+
+Top-ups use your browser sign-in. Run `fa team current` and confirm you have the owner, admin, or billing role on the intended team. This example creates a one-time checkout for 10 USD. Choose an amount from 1 to 10,000 USD.
 
 ```sh
 fa billing top-up --amount 10 --no-wait --json
-fa billing top-up status REFERENCE --wait
 ```
 
-Mint a short-lived single-use `ek-fish-` client token (`--json` required; stdout prints the new secret):
+Open `checkout_url` from the JSON receipt and pay once. Keep the link private. To wait for credit, set `REFERENCE` to the receipt's `reference` in your shell and query the same order.
+
+```sh
+fa billing top-up status "${REFERENCE:?Set REFERENCE from the checkout receipt}" --wait
+```
+
+If creation was interrupted before you received a reference, follow the CLI recovery instructions with the same amount and `--request-id` within 23 hours.
+
+### Issue a token
+
+Mint a short-lived single-use `ek-fish-` client token. The required `--json` output contains the new secret. Send it directly to the client and keep it out of logs.
 
 ```sh
 fa auth token mint --scope tts:write --ttl-seconds 60 --use-api-key --json
 ```
 
-To permanently revoke exposed keys without signing in, run the revocation command on its own:
+### Revoke leaked keys
+
+Check `exposed-keys.txt` first. Supply only keys you intend to permanently revoke, one per line. This command skips confirmation and requires no sign-in.
 
 ```sh
 fa auth revoke-exposed --stdin --yes < exposed-keys.txt
