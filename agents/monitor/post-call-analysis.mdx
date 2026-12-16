@@ -1,11 +1,13 @@
 ---
-title: "Voice Agent Post-call Analysis"
+title: "Voice Agent Post-call Analysis & Data Extraction"
 sidebarTitle: "Post-call Analysis"
 description: "Automatic summaries, structured data extraction, and success evaluation after every conversation"
 icon: "chart-simple"
 ---
 
-After a conversation ends, the platform runs an LLM pass over the [stored transcript](/agents/monitor/conversation-history#what-gets-stored) and produces three results: a **summary**, values for the **data fields** you define, and a verdict for each **success criterion**. Summaries are on by default for every agent. Extraction and evaluation are opt-in, configured per agent on the Builder's **Analysis** page.
+After a conversation ends, the platform runs an LLM pass over the [stored transcript](/agents/monitor/conversation-history#what-gets-stored) (including recorded tool calls and tool results) and produces three results: a **summary**, **structured data extraction** for the data fields you define, and a verdict for each **success criterion**. Summaries are on by default for every agent. Structured data extraction and success evaluation are opt-in, configured per agent on the **Analysis** page or through the config API.
+
+Post-call analysis runs on a platform-managed model and carries no separate charge.
 
 <CardGroup cols={3}>
   <Card
@@ -40,7 +42,6 @@ A concise recap of the conversation, enabled by default.
 - **Custom prompt** (optional, up to 1,000 characters): replace the platform's default summary instruction with your own, e.g. "Summarize in two sentences, focusing on the caller's request and the outcome."
 - **Output language**: fixed per agent, chosen from the same [52 languages](/agents/build/voice-language#speaking-language) as the speaking language. Default is English.
 
-
 <Note>
   Summaries and model-written rationales are always written in the configured
   language, even when the conversation happened in another one, so downstream
@@ -49,18 +50,23 @@ A concise recap of the conversation, enabled by default.
   of matching rationale text.
 </Note>
 
-### Data fields
+### Structured data extraction (data fields)
 
-Structured values extracted from the transcript, up to **50 fields** per agent. Each field is:
+Extract structured values from each conversation into up to **50 flat fields** per agent (`analysis.data_fields`). Each field defines one value to extract:
 
-| Property       | Description                                                                                                |
-| -------------- | ---------------------------------------------------------------------------------------------------------- |
-| `name`         | Unique per agent; lowercase letters, digits, and underscores, starting with a letter (up to 64 characters) |
-| `type`         | `boolean`, `text`, `number`, or `enum`                                                                     |
-| `description`  | Instruction telling the model what to extract (up to 500 characters)                                       |
-| `enum_options` | For `enum` fields only: 2–20 allowed values                                                                |
+| Property       | Description                                                                                                                         |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | Unique per agent. Lowercase letters, digits, and underscores, starting with a letter (up to 64 characters)                          |
+| `type`         | `boolean`, `text`, `number`, or `enum` (labeled **Choice** in the console)                                                          |
+| `description`  | Instruction telling the model what to extract and any format you want, such as `YYYY-MM-DD` or digits only (up to 500 characters)   |
+| `enum_options` | Required for `enum` fields only: 2 to 20 allowed string values. Passing `enum_options` on another field type is rejected with `422` |
 
-When the conversation doesn't contain the information, the field's value is `null` with a rationale explaining why.
+How extracted values behave:
+
+- **Typed values**: `boolean` returns `true` or `false`, `number` returns a JSON number, `text` returns a string, and `enum` returns one of the configured `enum_options`.
+- **Missing or invalid values**: when the conversation does not contain the information (or is ambiguous), `value` is `null` with a `rationale` explaining why. If the model answers an `enum` field with a value outside `enum_options`, the platform degrades `value` to `null` and records the model's answer in `rationale`.
+- **Value language**: `summary` and every `rationale` follow `analysis.summary.language`. For `text` fields, specify the language or formatting you want for `value` inside the field's `description`.
+- **Flat fields only**: post-call `data_fields` are scalar fields and do not support nested objects, arrays, or custom JSON Schemas. If you need nested JSON Schema validation or need to capture structured data **during** the call (for example, to create a ticket or book an appointment before the caller hangs up), use a [webhook tool](/agents/build/webhook-tools#parameters-and-validation) or [client tool](/agents/build/client-tools).
 
 Analysis output has a length limit, so ask for short values.
 
@@ -86,7 +92,22 @@ Every criterion gets a three-state verdict with a rationale:
 
 ## Configure analysis
 
-Open your agent's **Analysis** page in the Builder. Three cards (Summary, Data fields, and Criteria) autosave to the draft as you edit. You can also set the `analysis` section of the configuration via the API:
+<Tabs className="console-api">
+<Tab title="Console" icon="browser">
+
+Open your agent's **Analysis** page in the Builder (or open **Analysis** in the Agents sidebar and pick an agent). Three cards (**Summary**, **Data fields**, and **Criteria**) autosave to the draft as you edit.
+
+To add a structured extraction field, open the **Data fields** card, click **Add field**, and enter:
+
+- **Name**: snake_case identifier (for example, `order_number`).
+- **Type**: **Boolean**, **Text**, **Number**, or **Choice** (`enum` over the API).
+- **Description**: what the model should extract from the conversation.
+- **Options** (**Choice** only): between 2 and 20 allowed values.
+
+</Tab>
+<Tab title="API" icon="code">
+
+Set the `analysis` section of the draft configuration with `PATCH /v1/agent/agents/{agent_id}/config` (or include it under `config.analysis` when [creating an agent](/api-reference/endpoint/agent/create-agent)):
 
 ```bash
 curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
@@ -96,6 +117,16 @@ curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
     "analysis": {
       "summary": { "enabled": true, "language": "en" },
       "data_fields": [
+        {
+          "name": "order_number",
+          "type": "text",
+          "description": "Order number mentioned by the caller, digits only."
+        },
+        {
+          "name": "refund_amount",
+          "type": "number",
+          "description": "Refund amount agreed during the call, in USD."
+        },
         {
           "name": "callback_requested",
           "type": "boolean",
@@ -118,33 +149,44 @@ curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
   }'
 ```
 
-Like all configuration, edits land in the [draft](/agents/deploy/versions-publishing). Preview calls use the draft immediately; production sessions pick up analysis changes after you **publish**.
+`analysis.summary` merges by key (send `"prompt": null` to reset to the platform default). `analysis.data_fields` and `analysis.criteria` replace the whole list on each `PATCH`, so send every entry you want to keep, or send `[]` to clear the list.
+
+</Tab>
+</Tabs>
+
+Like all configuration, edits land in the [draft](/agents/deploy/versions-publishing). Preview calls use the draft immediately, and production sessions pick up analysis changes after you **publish**.
 
 To disable analysis entirely, turn the summary off and leave both lists empty. Conversations then finish with analysis status `skipped` and no LLM call is made.
 
 ## When analysis runs
 
-Analysis starts automatically when a conversation ends: production sessions from any source, and preview calls when you end them. A run moves through these statuses:
+Analysis starts automatically when a conversation ends: production sessions from any source, and preview calls when you end them. The model reads the conversation transcript, any tool calls and tool results recorded during the call, and background task outcomes. On a [call transfer](/agents/telephony/transfers), analysis covers only the agent's conversation with the caller up to the handoff (not a warm transfer's private consult call).
 
-| Status      | Meaning                                                                             |
-| ----------- | ----------------------------------------------------------------------------------- |
-| `queued`    | Scheduled, waiting to run                                                           |
-| `running`   | The LLM pass is in progress                                                         |
-| `completed` | Results are available                                                               |
+A run moves through these statuses:
+
+| Status      | Meaning                                                                            |
+| ----------- | ---------------------------------------------------------------------------------- |
+| `queued`    | Scheduled, waiting to run                                                          |
+| `running`   | The LLM pass is in progress                                                        |
+| `completed` | Results are available                                                              |
 | `skipped`   | Nothing to analyze: the conversation had no user messages, or analysis is disabled |
-| `error`     | The run failed; no results                                                          |
+| `error`     | The run failed, with no results                                                    |
 
 Results are typically ready within seconds of the conversation ending. To run an analysis again, for example after it ended in `error` or `skipped`, call [Rerun Session Analysis](/api-reference/endpoint/agent/rerun-session-analysis).
 
 <Note>
   Production sessions are analyzed against the agent version pinned when the
-  session started; editing your criteria afterwards never changes how past
-  conversations were judged.
+  session started, so editing your fields or criteria afterwards never changes
+  how past conversations were analyzed.
 </Note>
 
 ## Read the results
 
-In the Builder, analysis appears in the call panel after a preview call ends. Programmatically, the [session detail](/agents/monitor/conversation-history) response embeds it under `analysis`:
+Analysis results appear in three places:
+
+- **Console**: in the call panel after a [preview call](/agents/test/preview-calls) ends, in each session's detail view under Conversations, and as columns in [campaign CSV exports](/agents/telephony/campaigns#follow-a-campaign).
+- **Sessions API**: embedded under `analysis` in `GET /v1/agent/sessions/{session_id}` ([conversation history](/agents/monitor/conversation-history)).
+- **Webhooks**: pushed automatically in the [`call.analyzed`](/agents/monitor/webhooks#call-analyzed) event as soon as the run settles.
 
 ```bash
 curl "https://api.fish.audio/v1/agent/sessions/$SESSION_ID" \
@@ -155,8 +197,20 @@ curl "https://api.fish.audio/v1/agent/sessions/$SESSION_ID" \
 {
   "analysis": {
     "status": "completed",
-    "summary": "The caller reported a delayed order and asked for a refund. The agent confirmed the delay, issued the refund, and offered a discount on the next purchase.",
+    "summary": "The caller reported a delayed order (4821) and asked when it would arrive. The agent checked the shipment status and confirmed delivery for tomorrow.",
     "data": [
+      {
+        "name": "order_number",
+        "type": "text",
+        "value": "4821",
+        "rationale": "The caller gave order number 4821."
+      },
+      {
+        "name": "refund_amount",
+        "type": "number",
+        "value": null,
+        "rationale": "No refund was requested or discussed during the call."
+      },
       {
         "name": "callback_requested",
         "type": "boolean",
@@ -174,7 +228,7 @@ curl "https://api.fish.audio/v1/agent/sessions/$SESSION_ID" \
       {
         "name": "issue_resolved",
         "result": "success",
-        "rationale": "The refund was issued and the caller confirmed they were satisfied."
+        "rationale": "The agent checked the shipment and gave the caller a delivery date."
       }
     ],
     "error": null,
@@ -185,14 +239,66 @@ curl "https://api.fish.audio/v1/agent/sessions/$SESSION_ID" \
 }
 ```
 
+`analysis.data` is an array of `{ name, type, value, rationale }` objects in the order you configured `data_fields` (not a key-value map). Index it by `name` after checking `analysis.status === "completed"`, and handle `null` values for fields not mentioned in the call:
+
+<CodeGroup>
+
+```javascript JavaScript
+const response = await fetch(
+  `https://api.fish.audio/v1/agent/sessions/${sessionId}`,
+  { headers: { Authorization: `Bearer ${process.env.FISH_API_KEY}` } }
+);
+const session = await response.json();
+const analysis = session.analysis;
+
+if (analysis?.status === "completed") {
+  const fields = Object.fromEntries(
+    analysis.data.map(entry => [entry.name, entry.value])
+  );
+  console.log({
+    orderNumber: fields.order_number,
+    refundAmount: fields.refund_amount,
+    callbackRequested: fields.callback_requested,
+    issueCategory: fields.issue_category,
+    outputLimitReached: analysis.output_limit_reached,
+  });
+}
+```
+
+```python Python
+import os
+import httpx
+
+response = httpx.get(
+    f"https://api.fish.audio/v1/agent/sessions/{session_id}",
+    headers={"Authorization": f"Bearer {os.environ['FISH_API_KEY']}"},
+)
+response.raise_for_status()
+analysis = response.json().get("analysis")
+
+if analysis and analysis["status"] == "completed":
+    fields = {entry["name"]: entry["value"] for entry in analysis["data"]}
+    print(
+        {
+            "order_number": fields.get("order_number"),
+            "refund_amount": fields.get("refund_amount"),
+            "callback_requested": fields.get("callback_requested"),
+            "issue_category": fields.get("issue_category"),
+            "output_limit_reached": analysis["output_limit_reached"],
+        }
+    )
+```
+
+</CodeGroup>
+
 Besides the results, `analysis` tells you how the run went:
 
-| Field                   | What it is                                                                                                                                                                                  |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `error`                 | Why the analysis failed. It is set when `status` is `error` and `null` for every other status                                                                                               |
+| Field                   | What it is                                                                                                                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `error`                 | Why the analysis failed. It is set when `status` is `error` and `null` for every other status                                                                                                                |
 | `transcript_incomplete` | `true` when the transcript still looked cut short after the analysis waited for it, so the summary, data and criteria may rest on an incomplete conversation. It can be `true` for `completed` and `skipped` |
-| `output_limit_reached`  | `true` when the analysis output reached its length limit before writing every configured item. Completed entries are kept. Unreached data fields return `null`, and unreached criteria return `unknown` |
-| `finished_at`           | When the analysis finished, as an RFC 3339 timestamp in UTC, for example `2026-07-20T06:05:07.250000Z`. `null` while it has not finished                                                    |
+| `output_limit_reached`  | `true` when the analysis output reached its length limit before writing every configured item. Completed entries are kept. Unreached data fields return `null`, and unreached criteria return `unknown`      |
+| `finished_at`           | When the analysis finished, as an RFC 3339 timestamp in UTC, for example `2026-07-20T06:05:07.250000Z`. `null` while it has not finished                                                                     |
 
 To push results into your CRM or data warehouse as soon as they're ready, configure a [post-call webhook](/agents/monitor/webhooks). `call.analyzed` fires as soon as the run settles, whatever the outcome, with `analysis.status` telling you which of the terminal statuses above it reached.
 
@@ -212,11 +318,7 @@ To push results into your CRM or data warehouse as soon as they're ready, config
   <Card title="Preview calls" icon="phone" href="/agents/test/preview-calls">
     Iterate on fields and criteria with instant feedback after each test call.
   </Card>
-  <Card
-    title="Versions & publishing"
-    icon="code-branch"
-    href="/agents/deploy/versions-publishing"
-  >
-    How draft edits roll out to production sessions.
+  <Card title="Webhook tools" icon="wrench" href="/agents/build/webhook-tools">
+    Capture structured JSON Schema parameters and call your backend mid-call.
   </Card>
 </CardGroup>
