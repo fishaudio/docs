@@ -9,7 +9,7 @@ info:
 
     1. **Connect** server-to-server to `/v1/duplex/converse` with `Authorization: Bearer <API_KEY>`.
     2. **Send `session.start`** immediately as the first binary MessagePack frame (within 5 s normally, or 1 s when server capacity is full) with `"turns": {"eager": true}` (and optionally `"transcription": false` for audio-only turn detection without speech-to-text).
-    3. **Wait for `session.started`**, then stream 20–100 ms `audio` frames continuously in real time—including silence (`0x00`)—as the session clock.
+    3. **Wait for `session.started`**, then stream 20–100 ms `audio` frames continuously in real time—including silence (`0x00` bytes for `pcm_s16le`, `0xFF` bytes for `mulaw`)—as the session clock.
     4. **React to `turn.eager`** by immediately streaming LLM tokens via `reply.text` tagged with `"for": eager_id` (first frame only). Fish Audio synthesizes and buffers the audio silently until `turn.committed` approves `approved_eager_id` (or cancel on `turn.resumed`). When `turns.transcription` is `false`, `text` and `language` are `null`, and `audio_start_ms` / `audio_end_ms` give the turn slice on your caller input audio stream.
     5. **Reconcile barge-in** using `reply.done.heard_text`, which reports the spoken prefix; check `basis` for aligned versus estimated progress.
 
@@ -18,7 +18,7 @@ info:
     - Every frame in both directions is **one binary WebSocket frame** containing **one MessagePack map** (`application/msgpack`).
     - Audio payloads (`audio.data`) must be raw MessagePack binary (`bin`), never base64 strings or integer arrays.
     - Max frame size: `131,072 bytes` (128 KB); max map keys or array items: `16`; max `reply.text` chunk: `4,096 bytes`.
-    - Unknown keys or mismatched types are rejected as protocol errors.
+    - Unknown keys or mismatched types are rejected as protocol errors. An unknown key in a message after `session.started` gets a recoverable `invalid_message` error, and the session stays open.
 servers:
   production:
     host: api.fish.audio
@@ -306,7 +306,7 @@ components:
       title: reply.text
       contentType: application/msgpack
       description: |
-        Streams text chunks from your LLM for the agent to speak. Starting a new `reply_id` preempts any currently speaking reply.
+        Streams text chunks from your LLM for the agent to speak. Starting a new `reply_id` preempts any currently speaking reply. A `reply_id` is used once per session: a `reply.text` with the id of a reply that already finished is ignored, with no event.
       payload:
         type: object
         required:
