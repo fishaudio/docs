@@ -192,6 +192,8 @@ Both return 32-character hex IDs accepted by `fa tts --voice`:
 
 Read the draft with `fa agent get-draft-config ID --use-api-key --json`. For new sessions, use `fa agent get-live-config ID --use-api-key --json` or `fa agent get-agent-version ID live --use-api-key --json` for the version metadata too. After rollback, the highest version may be inactive. Never feed a read response directly to `create` or reuse team-specific IDs across accounts.
 
+For [cross-team copies](https://docs.fish.audio/cli/agents#copy-an-agent-to-another-team), use the source key with `fa agent export ID --live -o transfer.json --use-api-key` (or explicitly select `--draft`). Keep prompts and maps private. Switch to the destination key, then run `fa agent import transfer.json --dry-run --use-api-key --json`. Read `blockers` on stdout even on exit 1. Resolve `map_template` using destination resources and repeat with `--map map.json`. Confirm the team, workspace, resource choices and manual steps with the user before replacing `--dry-run` with `--confirm-team TEAM_ID --confirm-workspace WORKSPACE_ID`. Reuse the same files for retries. Test before any separately authorized publish.
+
 For realtime calls, set `config.mode` to `realtime` on creation or `mode` in the draft update. Tests still run on the pipeline. [Google Calendar settings](https://docs.fish.audio/cli/agents#connect-google-calendar) require a connection authorized in the console.
 
 `fa agent pull <agent_id> --dir ./agent --use-api-key` writes `agent.json` with **exact eight top-level keys**: `agent_id`, `team_id`, `revision`, `config`, `tools`, `tests`, `test_ids`, `references`.

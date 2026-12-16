@@ -36,6 +36,62 @@ The live command reads the version used for new sessions, even after a rollback.
 
 These responses include read-only fields. Use `pull` and `push` to edit the same agent. They do not transfer resources between teams.
 
+## Copy an agent to another team
+
+Use `clone` within one workspace. To copy across teams, export with the source credential, then import with the destination credential. The original stays unchanged.
+
+### 1. Export from the source team
+
+Sign in to the source team and choose `--live` or `--draft`. The configuration comes from that version. The agent name, description, attached tests, and phone assignments reflect the current agent.
+
+```bash
+fa agent export "$agent_id" --live -o transfer.json
+```
+
+Keep the file private. It contains prompts and resource IDs. Review free text for sensitive information. Leave the file unchanged and put replacements in a separate map.
+
+### 2. Check the destination
+
+Have your secret manager set `FISH_API_KEY` to the **destination** team's key with `agents:read` and `agents:write`.
+
+```bash
+fa auth key-info --use-api-key --json
+fa agent import transfer.json --dry-run --use-api-key --json
+```
+
+The dry run makes no changes. A blocked plan exits with `1` and prints `blockers` on stdout. Check `team_name`, `team_id`, and `workspace_id`. If there are dependencies, save just the `map_template` object as a private `map.json`. Replace each null using the corresponding entry in `dependencies`.
+
+| Dependency                                                       | Destination value                                                                                                                                                        |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tool, test, knowledge source, voice, dictionary or audio asset   | ID of an accessible destination resource. Create it first if needed. Voice and dictionary checks may need additional read access.                                        |
+| Webhooks, custom LLM, transfer destinations or variable defaults | Replacement configuration in the create request format. Supply fresh credentials, including any `required_secrets`.                                                      |
+| Phone number or integration                                      | Use the string `"manual"` to acknowledge the separate setup. Assign numbers and [authorize integrations](#connect-google-calendar) in the destination before publishing. |
+
+For example, a transfer with one tool and one test could use this map.
+
+```json
+{
+  "/tools/tool_ids/0": "DESTINATION_TOOL_ID",
+  "/tests/0": "DESTINATION_TEST_ID"
+}
+```
+
+Repeat the dry run with `--map map.json`. Proceed only when `ready` is true. The API validates settings, feature access, and disclosure clips at creation.
+
+### 3. Create and verify a draft
+
+Use the two IDs you reviewed. Omit `--map map.json` if the transfer has no dependencies.
+
+```bash
+fa agent import transfer.json --map map.json --use-api-key \
+  --confirm-team "${DESTINATION_TEAM_ID:?Set the reviewed team ID}" \
+  --confirm-workspace "${DESTINATION_WORKSPACE_ID:?Set the reviewed workspace ID}" --json
+```
+
+Save the returned `agent_id`. Finish any `manual` steps and [test the draft](#test-and-publish) with the destination credentials. Import never publishes.
+
+If interrupted, repeat the dry run with the **same transfer file and map**. The CLI checks the predicted agent ID, verifies the readable configuration, and resumes missing test links on confirmation. It stops if the draft conflicts or has been published. A fresh export creates a new import ID and can create another draft.
+
 ## Review and push the draft
 
 ```bash
