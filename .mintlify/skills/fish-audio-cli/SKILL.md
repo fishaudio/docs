@@ -1,6 +1,6 @@
 ---
 name: fish-audio-cli
-description: Run Fish Audio from a terminal, shell script, coding agent, or CI runner with the official CLI (`fa` / `fishaudio`). Use when the user wants to synthesize speech, edit recordings with audio infill, stream full-duplex speech, transcribe audio or live streams, search/design/clone voices, manage pronunciation dictionaries, pull/diff/push/test/publish Voice Agents, mint ephemeral tokens, or inspect billing and audit logs from the command line. For Python or JavaScript application code, use `fish-audio-sdk`; for raw HTTP/WebSocket requests, use `fish-audio-api`.
+description: Run Fish Audio from a terminal, shell script, coding agent, or CI runner with the official CLI (`fa` / `fishaudio`). Use when the user wants to synthesize speech, edit recordings with audio infill, stream full-duplex speech, transcribe audio or live streams, search/design/clone voices, manage pronunciation dictionaries, pull/diff/push/test/publish Voice Agents, manage outbound campaigns and do-not-call lists, mint ephemeral tokens, or inspect billing and audit logs from the command line. For Python or JavaScript application code, use `fish-audio-sdk`; for raw HTTP/WebSocket requests, use `fish-audio-api`.
 ---
 
 # Fish Audio CLI Skill
@@ -53,6 +53,8 @@ If `fa` is not installed:
 | Pronunciation dictionaries                               | Read with `models:read` or `tts:write`, write with `models:write` |
 | Read Agent drafts and live versions                      | `agents:read`                                                     |
 | Create, edit or publish agents                           | `agents:write`                                                    |
+| Read campaigns, contacts or the do-not-call list         | `agents:read`                                                     |
+| Change campaigns, contacts or the do-not-call list       | `agents:write`                                                    |
 | Start a session (`create-agent-session`)                 | `agents:session`                                                  |
 | End a session or place an outbound call                  | `agents:session` or `agents:write`                                |
 | Run and poll Voice Agent tests                           | `agents:write` and `agents:read`                                  |
@@ -187,6 +189,13 @@ Both return 32-character hex IDs accepted by `fa tts --voice`:
 
 - **`fa voice`**: workspace voices (`--mine`, `--workspace ID`), signed Voice Design import (`fa voice design ... -o sample.wav --json > design.json` then `fa voice create --from-design design.json --title "..."`), voice cloning (`fa voice create --audio sample.wav --text "..." --title "..."`), and public search.
 - **`fa model`**: direct `/model` CRUD when you need training readiness polling (`--wait`, `--timeout`), link-shared visibility (`--visibility unlist`), or tag updates (`--tag`, `--clear-tags`).
+
+### Outbound campaigns
+
+- Use `fa agent campaign list --json`, then `fa agent call list --campaign-id CAMPAIGN_ID --json` for placed calls. Treat contacts, CSV exports and do-not-call entries as private.
+- Create a draft with a unique `--idempotency-key`. Retry only with the same key and body within 24 hours. Confirm team, recipients, consent and charges before adding contacts, starting or resuming calls. Active campaigns can dial new contacts immediately.
+- Obtain explicit approval before using `--yes`. Stopping is permanent. Removing do-not-call entries allows dialing again. Use `fa agent do-not-call list --help` to review the workspace list.
+- Capture `--json` even on exit `1`. Check `rejected` or `invalid` for partially applied batches and `pause_reason` if the campaign remains paused. Never retry a batch blindly.
 
 ### Voice Agents as code and CI gating
 
