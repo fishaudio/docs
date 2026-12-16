@@ -190,11 +190,11 @@ Both return 32-character hex IDs accepted by `fa tts --voice`:
 
 ### Voice Agents as code and CI gating
 
-Read the draft with `fa agent get-draft-config ID --json`. For new sessions, use `fa agent get-live-config ID --json` or `fa agent get-agent-version ID live --json` for the version metadata too. After rollback, the highest version may be inactive. Never feed a read response directly to `create` or reuse team-specific IDs across accounts.
+Read the draft with `fa agent get-draft-config ID --use-api-key --json`. For new sessions, use `fa agent get-live-config ID --use-api-key --json` or `fa agent get-agent-version ID live --use-api-key --json` for the version metadata too. After rollback, the highest version may be inactive. Never feed a read response directly to `create` or reuse team-specific IDs across accounts.
 
 For realtime calls, set `config.mode` to `realtime` on creation or `mode` in the draft update. Tests still run on the pipeline. [Google Calendar settings](https://docs.fish.audio/cli/agents#connect-google-calendar) require a connection authorized in the console.
 
-`fa agent pull <agent_id> --dir ./agent` writes `agent.json` with **exact eight top-level keys**: `agent_id`, `team_id`, `revision`, `config`, `tools`, `tests`, `test_ids`, `references`.
+`fa agent pull <agent_id> --dir ./agent --use-api-key` writes `agent.json` with **exact eight top-level keys**: `agent_id`, `team_id`, `revision`, `config`, `tools`, `tests`, `test_ids`, `references`.
 
 - Never delete existing object keys inside sections (clear values with `null`, `""`, `{}`, or `[]` as supported by the API) and add no unknown top-level keys.
 - Use `{"$env":"SECRET_NAME"}` for write-only secrets resolved during `fa agent push`.
