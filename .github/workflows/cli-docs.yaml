@@ -1,0 +1,118 @@
+name: CLI docs
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - cli/**
+      - .mintlify/skills/fish-audio-cli/**
+      - docs.json
+      - llms.txt
+      - scripts/cli-reference.mjs
+      - scripts/cli-examples-check*.mjs
+      - scripts/sdk-reference/**
+      - .github/workflows/cli-docs.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npm ci --prefix scripts/sdk-reference --ignore-scripts
+
+      - name: Parse CLI MDX pages for unsafe expressions
+        run: node scripts/sdk-reference/check.mjs cli/*.mdx
+
+      - name: Check CLI navigation and llms.txt sync
+        run: |
+          node --input-type=module -e '
+            import { existsSync, readFileSync, readdirSync } from "node:fs";
+            const disk = readdirSync("cli")
+              .filter(f => f.endsWith(".mdx"))
+              .map(f => `cli/${f.replace(/\.mdx$/, "")}`)
+              .sort();
+            const nav = [];
+            JSON.stringify(JSON.parse(readFileSync("docs.json", "utf8")).navigation, (_, v) => {
+              if (typeof v === "string" && v.startsWith("cli/")) nav.push(v);
+              return v;
+            });
+            const llms = readFileSync("llms.txt", "utf8");
+            const errors = [];
+            for (const page of disk) {
+              if (!nav.includes(page)) errors.push(`${page}.mdx is missing from docs.json navigation`);
+              if (!llms.includes(`https://docs.fish.audio/${page}.md`))
+                errors.push(`${page}.md is missing from llms.txt`);
+            }
+            for (const page of nav) {
+              if (!existsSync(`${page}.mdx`))
+                errors.push(`docs.json references ${page}, which does not exist`);
+            }
+            if (errors.length) {
+              for (const err of errors) console.error(err);
+              process.exit(1);
+            }
+            console.log(`Verified ${disk.length} CLI pages across docs.json and llms.txt.`);
+          '
+
+      - name: Check Prettier formatting on CLI docs
+        run: npx prettier --check "cli/**/*.mdx" ".mintlify/skills/fish-audio-cli/**/*.md" scripts/cli-reference.mjs scripts/cli-examples-check*.mjs
+
+      - name: Identify changes that require the CLI
+        id: changed
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- cli/reference.mdx scripts/cli-reference.mjs; then
+            echo "reference=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "reference=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          if ! git diff --quiet HEAD^1 HEAD -- cli/ .mintlify/skills/fish-audio-cli/ scripts/cli-*.mjs .github/workflows/cli-docs.yaml; then
+            echo "requires_cli=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install latest Fish Audio CLI
+        id: install_cli
+        shell: bash
+        continue-on-error: ${{ steps.changed.outputs.requires_cli != 'true' }}
+        run: |
+          curl -fsSL https://fish.audio/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/fa" --version
+
+      - name: Report skipped checks
+        if: steps.install_cli.outcome == 'failure'
+        run: echo "::warning::CLI installation failed. Skipped reference and example checks."
+
+      - name: Verify cli/reference.mdx matches fa --help
+        if: steps.install_cli.outcome == 'success'
+        env:
+          REFERENCE_CHANGED: ${{ steps.changed.outputs.reference }}
+        run: |
+          if node scripts/cli-reference.mjs --check; then
+            echo "cli/reference.mdx matches installed fa --help."
+            exit 0
+          fi
+          if [ "$REFERENCE_CHANGED" = "true" ]; then
+            echo "::error::cli/reference.mdx is out of date; run node scripts/cli-reference.mjs."
+            exit 1
+          fi
+          echo "::warning::cli/reference.mdx differs from the latest fa release; run node scripts/cli-reference.mjs in a follow-up PR."
+
+      - name: Validate CLI command examples offline against fa --help
+        if: steps.install_cli.outcome == 'success'
+        run: |
+          node --test scripts/cli-examples-check.test.mjs
+          node scripts/cli-examples-check.mjs

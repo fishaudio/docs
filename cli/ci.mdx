@@ -10,7 +10,7 @@ In GitHub Actions, create a repository secret named `FISH_API_KEY` with `agents:
 
 ## Run a manual check
 
-Save this as `.github/workflows/agent-tests.yml` on your default branch. Select **Actions → Test Voice Agent → Run workflow**. This job runs tests without publishing. It pins CLI version `0.1.2`. Change the pin when you adopt a new release.
+Save this as `.github/workflows/agent-tests.yml` on your default branch. Select **Actions → Test Voice Agent → Run workflow**. This job installs the latest stable CLI release and runs tests without publishing. To lock a runner to a specific release tag, pass `-s -- --version VERSION` to `sh`.
 
 ```yaml
 name: Test Voice Agent
@@ -23,7 +23,7 @@ jobs:
       - name: Install Fish Audio CLI
         shell: bash
         run: |
-          curl -fsSL https://fish.audio/install.sh | sh -s -- --version 0.1.2
+          curl -fsSL https://fish.audio/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Check the remote draft
         env:
@@ -32,7 +32,11 @@ jobs:
         shell: bash
         run: |
           if fa agent check "$AGENT_ID" --use-api-key --timeout 600 --json > report.json; then
-            jq -e '.publish_body' report.json > publish.json
+            jq -e --arg id "$AGENT_ID" '
+              select(.passed == true and .batch.agent_id == $id)
+              | .publish_body
+              | select(.expected_config_hash | strings | length > 0)
+            ' report.json > publish.json
           else
             code=$?
             jq -c '.batch.runs[]? | {test_id, status, needs_review}' report.json
@@ -55,7 +59,7 @@ fa agent check "$AGENT_ID" --batch "$BATCH_ID" --use-api-key --json
 The workflow saves `publish.json` on a successful check. Files disappear when the job ends. For a separate approval job, transfer only `publish.json` as a restricted artifact, tied to this run and agent ID. In the approved job, install the CLI, supply the same team credentials and `AGENT_ID`, then publish.
 
 ```bash
-fa agent publish "$AGENT_ID" --use-api-key --body publish.json --json
+fa agent publish "$AGENT_ID" --use-api-key --body publish.json --json --summary
 ```
 
 The file contains the tested configuration hash. If the draft changed, HTTP 409 stops publication. Review and test the new draft.
