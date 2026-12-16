@@ -39,6 +39,7 @@ const PAGING = { has_more: false, next_cursor: null, total: 1 };
 
 function answer({ kind, status, type, items, item, paging, extra }, types) {
   if (kind === "none") return { status };
+  if (kind === "text") return { status, body: "id,status\n1,pending\n" };
   if (kind === "object")
     return { status, body: values(types.get(type).fields, types) };
   return {
