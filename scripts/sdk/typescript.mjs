@@ -212,6 +212,7 @@ function method(operation) {
     : "";
   const result = {
     none: () => "ResponsePromise<void>",
+    text: () => "ResponsePromise<string>",
     object: () => `ResponsePromise<types.${response.type}>`,
     page: () => `PagePromise<${local(response.item)}${extra}>`,
   }[response.kind]();
@@ -245,6 +246,7 @@ function method(operation) {
     `retry: "${retry}",`,
     timeout && `timeoutInSeconds: ${timeout},`,
     response.kind === "none" && "noContent: true,",
+    response.kind === "text" && "text: true,",
     response.sensitive?.length &&
       `sensitive: [${response.sensitive.map(p => `[${p.map(k => `"${k}"`).join(", ")}]`).join(", ")}],`,
   ].filter(Boolean);

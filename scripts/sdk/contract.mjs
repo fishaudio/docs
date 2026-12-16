@@ -397,9 +397,17 @@ function response({ name, op, items, types, fail }) {
   const list = isList(name);
 
   if (!schema) {
-    if (op.responses[ok[0]]?.content) fail("the response is not JSON");
+    const content = op.responses[ok[0]]?.content;
+    const media = Object.entries(content ?? {});
+    const text =
+      media.length > 0 &&
+      media.every(
+        ([name, value]) =>
+          name.startsWith("text/") && value.schema?.type === "string"
+      );
+    if (content && !text) fail("the response is not JSON");
     if (list || items) fail("a list without a JSON response");
-    return { kind: "none", status: Number(ok[0]) };
+    return { kind: text ? "text" : "none", status: Number(ok[0]) };
   }
   const object = types.resolve(schema);
   if (list !== Boolean(items)) {

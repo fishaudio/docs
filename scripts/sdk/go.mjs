@@ -600,12 +600,18 @@ function method(o, e) {
     `retry: retry${pascal(retry)}`,
     ...(timeout ? [`timeout: ${timeout} * time.Second`] : []),
     ...(response.kind === "none" ? ["noContent: true"] : []),
+    ...(response.kind === "text" ? ["text: true"] : []),
   ];
   const literal = `&operation{\n\t\t${op.join(",\n\t\t")},\n\t}`;
   let result, statements;
   if (response.kind === "none") {
     result = "error";
     statements = `return s.client.sendOp(ctx, ${literal}, opts, nil)`;
+  } else if (response.kind === "text") {
+    result = "(string, error)";
+    statements =
+      `var out string\n\terr := s.client.sendOp(ctx, ${literal}, opts, &out)\n` +
+      `\treturn out, err`;
   } else if (response.kind === "object") {
     result = `(*${response.type}, error)`;
     statements =

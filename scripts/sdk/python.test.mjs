@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { entry, startsEntry, wrap } from "./python.mjs";
+import { loadContract } from "./contract.mjs";
+import { entry, python, startsEntry, wrap } from "./python.mjs";
 
 // The patterns of pydoc-markdown 4.8.2's Google processor (`_param_res` in
 // pydoc_markdown/contrib/processors/google.py), copied here so the test does
@@ -92,4 +93,12 @@ test("wrapping ends on long words followed by entry-like words", () => {
     const body = entry("name", words.join(" "));
     assert.deepEqual(entries(body), ["name"], body);
   }
+});
+
+test("sync and async campaign export return the response text", () => {
+  const source = python(loadContract().model).get(
+    "src/fishaudio/resources/agents/campaigns.py"
+  );
+  assert.equal(source.match(/def export\(.*\) -> str:/g)?.length, 2);
+  assert.equal(source.match(/return response\.text/g)?.length, 2);
 });
