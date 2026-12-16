@@ -277,6 +277,7 @@ Fetch the page for the task before writing code (paths under `https://docs.fish.
 | Versions, publishing, rollback | `agents/deploy/versions-publishing` |
 | Phone numbers, inbound and outbound calls, transfers | `agents/telephony/phone-numbers`, `agents/telephony/inbound-calls`, `agents/telephony/outbound-calls`, `agents/telephony/transfers` |
 | Transcripts and recordings | `agents/monitor/conversation-history` |
+| Post-call summaries, structured data extraction, and success criteria | `agents/monitor/post-call-analysis` |
 | Get notified when a call ends | `agents/monitor/webhooks` |
 | Automated tests for an agent | `agents/test/agent-tests` |
 | Prices | `agents/pricing` |
