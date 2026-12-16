@@ -194,7 +194,7 @@ Both return 32-character hex IDs accepted by `fa tts --voice`:
 
 - Use `fa agent campaign list --json`, then `fa agent call list --campaign-id CAMPAIGN_ID --json` for placed calls. Treat contacts, CSV exports and do-not-call entries as private.
 - Create a draft with a unique `--idempotency-key`. Retry only with the same key and body within 24 hours. Confirm team, recipients, consent and charges before adding contacts, starting or resuming calls. Active campaigns can dial new contacts immediately.
-- Obtain explicit approval before using `--yes`. Stopping is permanent. Removing do-not-call entries allows dialing again. Use `fa agent do-not-call list --help` to review the workspace list.
+- Obtain explicit approval before using `--yes`. Stopping is permanent. Removing do-not-call entries allows dialing again. Use `fa agent do-not-call list --json` to review the workspace list.
 - Capture `--json` even on exit `1`. Check `rejected` or `invalid` for partially applied batches and `pause_reason` if the campaign remains paused. Never retry a batch blindly.
 
 ### Voice Agents as code and CI gating
