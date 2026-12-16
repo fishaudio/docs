@@ -43,27 +43,28 @@ If `fa` is not installed:
   ```
   Read `team_id` and `effective_scopes`.
 
-| Capability                                               | Scoped API key permission          |
-| -------------------------------------------------------- | ---------------------------------- |
-| TTS (`fa tts`) and Audio Infill (`fa audio infill`)      | `tts:write`                        |
-| Batch and realtime ASR (`fa asr`)                        | `stt:write`                        |
-| Full-duplex speech (`fa duplex converse`)                | `realtime:write`                   |
-| Voice Design (`fa voice design`)                         | `voice_design:write`               |
-| Voices, models, and pronunciation dictionaries           | `models:read` / `models:write`     |
-| Voice Agents (`fa agent ...`)                            | `agents:read` / `agents:write`     |
-| Credit balance and subscription plan (`fa billing ...`)  | `billing:read`                     |
-| Mint single-use `ek-fish-` tokens (`fa auth token mint`) | `tokens:mint` + requested scopes   |
-| Team audit logs (`fa audit list`)                        | `audit_log:read` (owner/admin key) |
+| Capability                                               | Scoped API key permission                                         |
+| -------------------------------------------------------- | ----------------------------------------------------------------- |
+| TTS (`fa tts`) and Audio Infill (`fa audio infill`)      | `tts:write`                                                       |
+| Batch and realtime ASR (`fa asr`)                        | `stt:write`                                                       |
+| Full-duplex speech (`fa duplex converse`)                | `realtime:write`                                                  |
+| Voice Design (`fa voice design`)                         | `voice_design:write`                                              |
+| Workspace voices and models                              | `models:read` / `models:write`                                    |
+| Pronunciation dictionaries                               | Read with `models:read` or `tts:write`, write with `models:write` |
+| Voice Agents (`fa agent ...`)                            | `agents:read` / `agents:write`                                    |
+| Credit balance and subscription plan (`fa billing ...`)  | `billing:read`                                                    |
+| Mint single-use `ek-fish-` tokens (`fa auth token mint`) | `tokens:mint` + requested scopes                                  |
+| Team audit logs (`fa audit list`)                        | `audit_log:read` (owner/admin key, audit logs enabled)            |
 
 ## 3. Non-interactive automation rules
 
 1. **Structured output:** Pass `--json` on request/response commands, or `--jsonl` on streaming commands (`fa asr --live`, `fa duplex converse`).
 2. **Separate `stdout` and `stderr`:**
    - `stdout` carries JSON receipts/results (or raw audio bytes when `-o -` is used **without** `--json`). Note: `fa agent check --json` still prints its JSON report to `stdout` when tests fail (exit `1`).
-   - `stderr` carries progress messages and JSON error lines (`{"error":{"code","message","http_status","retryable","request_id"}}`).
+   - `stderr` carries progress messages and JSON error lines (for example `{"error":{"code":"api_key_required","message":"Set FISH_API_KEY to a team API key.","http_status":null,"retryable":false}}`, optionally including `error.request_id`).
 3. **No silent file overwrites:** Commands writing `-o`, `--srt`, `--vtt`, or `fa agent pull` (without `--force`) refuse to overwrite existing files and exit with `2`. Always target a fresh filename.
 4. **Headless confirmations (missing confirmation without a TTY exits `2`):**
-   - Pass `--yes` to `fa agent phone buy`, `fa agent phone release`, `fa agent call start`, `fa agent call end`, `fa voice delete`, `fa model delete`, `fa dictionary archive`, `fa dictionary version archive`, `fa auth revoke-exposed`, and `fa api call` for `DELETE`/revocation endpoints.
+   - Verify the target, user intent and any charges before bypassing a prompt. Pass `--yes` to `fa agent phone buy`, `fa agent phone release`, `fa agent call start`, `fa agent call end`, `fa voice delete`, `fa model delete`, `fa dictionary archive`, `fa dictionary version archive`, `fa auth revoke-exposed`, and `fa api call` for `DELETE`/revocation endpoints.
    - Pass `--confirm-name "<EXACT_AGENT_NAME>"` to `fa agent delete <agent_id>`.
 
 ## 4. Exit codes and safe retries
@@ -72,7 +73,7 @@ If `fa` is not installed:
 | ----- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `0`   | Success                                                                                                          | Parse `stdout` or read the output file.                                                                                             |
 | `1`   | Failed check or command error                                                                                    | Inspect `stdout` report (`fa agent check`) and `stderr` JSON error. `fa agent diff --exit-code` returns `1` when differences exist. |
-| `2`   | Invalid input, existing output path, missing `--yes`/`--confirm-name`, or `fa update` on package-managed install | Fix flags or choose a new output path; do not retry unchanged.                                                                      |
+| `2`   | Invalid input, existing output path, missing `--yes`/`--confirm-name`, or `fa update` on package-managed install | Check the error and target. Never add confirmation flags just to retry.                                                             |
 | `3`   | Missing credentials or insufficient scope                                                                        | Check `FISH_API_KEY`, `--use-api-key`, and `effective_scopes`.                                                                      |
 | `4`   | Insufficient API credit or incomplete top-up                                                                     | Check `fa billing balance --use-api-key --json`.                                                                                    |
 | `5`   | Network failure, HTTP 429, or temporary 5xx                                                                      | Back off before retrying **reads**. Verify side effects before repeating paid or mutating calls.                                    |
@@ -83,9 +84,9 @@ If `fa` is not installed:
 - **TTS / ASR / Voice Design / Infill:** Check saved output and team usage first; repeating bills again.
 - **Voice Agent test batches:** Resume polling the existing batch with `fa agent check <agent_id> --batch <batch_id> --use-api-key --json`.
 - **Outbound phone calls:** Pass `--idempotency-key <KEY>` on `fa agent call start` or `fa agent create-phone-call` and reuse the same key when retrying.
-- **Top-up orders:** Poll `fa billing top-up status <REFERENCE> --wait --json`.
+- **Top-up orders:** Use the browser session and set `REFERENCE` from the checkout receipt’s `reference`. Poll `fa billing top-up status "$REFERENCE" --wait --json` without creating another order.
 
-## 5. Offline introspection (zero network calls)
+## 5. Inspect commands offline
 
 Before guessing flags or request bodies, query the installed CLI offline:
 
@@ -98,11 +99,15 @@ fa api show POST /v1/tts --json
 fa api show PATCH '/v1/agent/agents/{agent_id}/config' --schema --json
 ```
 
-- `cli.command` gives the dedicated CLI subcommand; `cli.api_key_permission` gives the required scope.
-- When `cli.api_call` is `true`, you can call the endpoint directly:
-  ```bash
-  fa api call GET /model --query page_size=5 --use-api-key --json
-  ```
+`cli.command` gives the dedicated CLI subcommand; `cli.api_key_permission` gives the required scope.
+
+### Send a request online
+
+When `cli.api_call` is `true`, `fa api call` sends a real HTTP request. This example reads the public catalog.
+
+```bash
+fa api call GET /model --query page_size=5 --json
+```
 
 ## 6. Core workflows
 
@@ -112,26 +117,47 @@ fa api show PATCH '/v1/agent/agents/{agent_id}/config' --schema --json
 # Discover live engine IDs (recommended default: s3-pro) and public voices
 fa tts models --json
 fa voice list --language en --page-size 5 --json
+```
 
-# Save MP3 + verbatim SRT subtitles + JSON receipt with timing.segments (in seconds)
+Choose one paid workflow at a time. Replace `VOICE_ID` with a public speaker ID. Use a fresh directory for output files.
+
+Save an MP3, subtitles and a JSON receipt with `timing.segments` in seconds.
+
+```bash
 fa tts --file script.txt --model s3-pro --voice VOICE_ID \
   -o narration.mp3 --srt narration.srt --use-api-key --json
+```
 
-# Stream newline-delimited phrases over WebSocket with word timings
+Stream newline-delimited phrases over WebSocket with word timings.
+
+```bash
 printf 'First phrase.\nSecond phrase.\n' | \
   fa tts --live --stdin --model s3-pro -o live.mp3 --use-api-key --json
+```
 
-# Pronunciation dictionary (up to 3 --dictionary ID:VERSION flags in order)
-dict_id=$(fa dictionary create --name "Brand terms" --use-api-key --json | jq -er '.id')
-printf '[{"key":"FA","value":"Fish Audio","type":"alias"}]\n' > rules.json
-ver_id=$(fa dictionary version publish "$dict_id" --rules rules.json --use-api-key --json | jq -er '.id')
-fa tts "Welcome to FA." --dictionary "$dict_id:$ver_id" -o welcome.mp3 --use-api-key --json
+Create and publish a dictionary, then synthesize a line. Requires Bash and `jq`. Pass up to three `--dictionary ID:VERSION` flags in application order.
 
-# Audio infill (drama-3, tts:write)
+```bash
+(
+  set -euo pipefail
+  dict_id=$(fa dictionary create --name "Brand terms" --use-api-key --json | jq -er '.id')
+  ver_id=$(printf '%s\n' '[{"key":"FA","value":"Fish Audio","type":"alias"}]' |
+    fa dictionary version publish "$dict_id" --rules - --use-api-key --json | jq -er '.id')
+  printf 'Dictionary %s, version %s\n' "$dict_id" "$ver_id" >&2
+  fa tts "Welcome to FA." --dictionary "$dict_id:$ver_id" -o welcome.mp3 --use-api-key --json
+)
+```
+
+Edit a span in seconds with `drama-3`. Provide the full revised transcript.
+
+```bash
 fa audio infill take.wav --start 1.2 --end 2.8 \
   --transcript "Full revised sentence." -o edited.wav --use-api-key --json
+```
 
-# Full-duplex speech (live-3, realtime:write)
+Start a billed Duplex session with a single reply.
+
+```bash
 fa duplex converse --say "Hello from Fish Audio." -o reply.wav --use-api-key --json
 ```
 
@@ -142,8 +168,11 @@ Batch timing fields (`segments[].start`, `segments[].end`, `speaker_turns`, `dur
 ```bash
 # Batch transcription (JSON to stdout)
 fa asr meeting.mp3 --timestamps --use-api-key --json > meeting.json
+```
 
-# Stream a local recording live as JSON Lines (add --fast for 8x speed)
+Alternatively, stream a recording as JSON Lines. Add `--fast` for 8x speed.
+
+```bash
 fa asr --live meeting.mp3 --use-api-key --jsonl
 ```
 
@@ -161,15 +190,24 @@ Both return 32-character hex IDs accepted by `fa tts --voice`:
 - Never delete existing object keys inside sections (clear values with `null`, `""`, `{}`, or `[]` as supported by the API) and add no unknown top-level keys.
 - Use `{"$env":"SECRET_NAME"}` for write-only secrets resolved during `fa agent push`.
 - Add new inline tools or tests under `"new:ALIAS"` and reference `"new:ALIAS"` in `config.tools.tool_ids` or `test_ids`.
-- Gate publishing on attached draft tests so only the tested revision goes live. Fail immediately on any error and derive the target ID from `./agent/agent.json` so a failed `push` or mismatched env var can never publish an old draft:
+- Publish only when requested. Review the diff and confirm the target team and agent first. This Bash script requires `jq`. It pushes the draft, runs the attached tests and publishes the tested configuration only on success.
   ```bash
-  set -euo pipefail
-  agent_id=$(jq -er '.agent_id' ./agent/agent.json)
-  fa agent diff --dir ./agent --use-api-key
-  fa agent push --dir ./agent --use-api-key --json
-  fa agent check "$agent_id" --use-api-key --json > report.json
-  jq -e 'select(.passed == true) | .publish_body' report.json > publish.json
-  fa agent publish "$agent_id" --body publish.json --use-api-key --json
+  (
+    set -euo pipefail
+    agent_id=$(jq -er '.agent_id' ./agent/agent.json)
+    report_dir=$(mktemp -d)
+    trap 'rm -f "$report_dir/report.json" "$report_dir/publish.json" && rmdir "$report_dir"' EXIT
+    fa agent diff --dir ./agent --use-api-key
+    fa agent push --dir ./agent --use-api-key --json
+    fa agent check "$agent_id" --use-api-key --json > "$report_dir/report.json"
+    jq -e --arg id "$agent_id" '
+      select(.passed == true and .batch.agent_id == $id)
+      | .publish_body
+      | select(.expected_config_hash | strings | length > 0)
+    ' \
+      "$report_dir/report.json" > "$report_dir/publish.json"
+    fa agent publish "$agent_id" --body "$report_dir/publish.json" --use-api-key --json
+  )
   ```
 
 ### Billing, ephemeral tokens, and audit logs

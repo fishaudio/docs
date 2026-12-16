@@ -161,7 +161,8 @@ function tokenizeShell(input) {
       else token += ch;
       continue;
     }
-    if (inDouble) {
+    // Bash still evaluates command substitutions inside double quotes.
+    if (inDouble && !(ch === "$" && next === "(")) {
       if (ch === "\\" && next !== undefined) {
         token += next;
         i++;
@@ -252,6 +253,19 @@ function tokenizeShell(input) {
   return commands;
 }
 
+// Only consume control words at command boundaries. A quoted argument such
+// as the text in `fa tts "if"` is part of the command and must be preserved.
+const controlWords = new Set([
+  "if",
+  "elif",
+  "then",
+  "else",
+  "while",
+  "until",
+  "do",
+  "!",
+]);
+
 function stripRedirectionsAndEnv(argv) {
   const out = [];
   let skippingRedirectTarget = false;
@@ -268,7 +282,10 @@ function stripRedirectionsAndEnv(argv) {
     if (/^\d+[<>]/.test(raw)) {
       continue;
     }
-    if (!started && /^[A-Za-z_][A-Za-z0-9_]*=/.test(raw)) {
+    if (
+      !started &&
+      (controlWords.has(raw) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(raw))
+    ) {
       continue;
     }
     started = true;
@@ -281,7 +298,7 @@ function extractYamlRunBlocks(yaml) {
   const blocks = [];
   const lines = yaml.split("\n");
   for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^(\s*)run:\s*(\||>)?-?\s*(.*)$/);
+    const m = lines[i].match(/^(\s*(?:-\s+)?)run:\s*(\||>)?-?\s*(.*)$/);
     if (!m) continue;
     const indent = m[1].length;
     if (m[2]) {
@@ -431,24 +448,30 @@ function validateFaCommand(argv, tree, location, errors) {
   }
 }
 
-function checkSafetyPatterns(code, location, errors) {
-  const hasPush = /\bfa\s+agent\s+push\b/.test(code);
-  const hasPublish = /\bfa\s+agent\s+publish\b/.test(code);
+function checkSafetyPatterns(code, commands, location, errors) {
+  const has = (...path) =>
+    commands.some(argv => path.every((part, i) => argv[i + 1] === part));
+  if (
+    commands.length > 1 &&
+    (has("auth", "revoke-exposed") || has("auth", "token", "mint"))
+  ) {
+    errors.push(
+      `${location}: isolate token minting and key revocation in separate examples`
+    );
+  }
+  const hasPush = has("agent", "push");
+  const hasPublish = has("agent", "publish");
   if (hasPush && hasPublish && !/\bset\s+-[a-zA-Z]*e/.test(code)) {
     errors.push(
       `${location}: script combines \`fa agent push\` and \`fa agent publish\` without \`set -e\` / \`set -euo pipefail\``
     );
   }
 
-  const hasRevoke = /\bfa\s+auth\s+revoke-exposed\b/.test(code);
-  const hasReadOnly =
-    /\bfa\s+(?:billing\s+(?:balance|plan)|audit\s+list|auth\s+(?:status|key-info))\b/.test(
-      code
-    );
-  if (hasRevoke && hasReadOnly) {
-    errors.push(
-      `${location}: do not mix irreversible \`fa auth revoke-exposed\` with read-only commands in the same code block`
-    );
+  if (
+    has("dictionary", "version", "publish") &&
+    />\s*["']?(?:\.\/)?rules\.json\b/.test(code)
+  ) {
+    errors.push(`${location}: use --rules - instead of overwriting rules.json`);
   }
 }
 
@@ -463,6 +486,23 @@ const blockRe =
 const errors = [];
 let faCommandCount = 0;
 let shellBlockCount = 0;
+
+function checkShell(code, location) {
+  const syntax = spawnSync("bash", ["-n"], { input: code, encoding: "utf8" });
+  if (syntax.status !== 0) {
+    errors.push(
+      `${location}: bash syntax error: ${syntax.error?.message ?? syntax.stderr.trim()}`
+    );
+  }
+  const commands = tokenizeShell(code)
+    .map(stripRedirectionsAndEnv)
+    .filter(argv => argv[0] === "fa" || argv[0] === "fishaudio");
+  checkSafetyPatterns(code, commands, location, errors);
+  for (const argv of commands) {
+    faCommandCount++;
+    validateFaCommand(argv, tree, location, errors);
+  }
+}
 
 for (const file of files) {
   const rel = relative(root, file);
@@ -481,31 +521,12 @@ for (const file of files) {
 
     if (lang === "sh" || lang === "bash") {
       shellBlockCount++;
-      const syntax = spawnSync("bash", ["-n"], {
-        input: body,
-        encoding: "utf8",
-      });
-      if (syntax.status !== 0) {
-        errors.push(`${loc}: bash syntax error: ${syntax.stderr.trim()}`);
-      }
-      checkSafetyPatterns(body, loc, errors);
-      for (const rawCmd of tokenizeShell(body)) {
-        const argv = stripRedirectionsAndEnv(rawCmd);
-        if (argv[0] === "fa" || argv[0] === "fishaudio") {
-          faCommandCount++;
-          validateFaCommand(argv, tree, loc, errors);
-        }
-      }
+      checkShell(body, loc);
     } else if (lang === "yaml" || lang === "yml") {
       for (const runScript of extractYamlRunBlocks(body)) {
         const cleaned = runScript.replace(/\$\{\{[^}]+\}\}/g, "GHA_EXPR");
-        for (const rawCmd of tokenizeShell(cleaned)) {
-          const argv = stripRedirectionsAndEnv(rawCmd);
-          if (argv[0] === "fa" || argv[0] === "fishaudio") {
-            faCommandCount++;
-            validateFaCommand(argv, tree, `${loc} [yaml run]`, errors);
-          }
-        }
+        shellBlockCount++;
+        checkShell(cleaned, `${loc} [yaml run]`);
       }
     }
   }

@@ -25,7 +25,7 @@ fa tts "The next train leaves at noon." --model s3-pro --voice VOICE_ID
 
 | Goal                                | Option                       |
 | ----------------------------------- | ---------------------------- |
-| Save without a speaker              | `-o announcement.mp3`        |
+| Save without playback               | `-o announcement.mp3`        |
 | Play and save with one request      | `--play -o announcement.mp3` |
 | Send audio bytes to another process | `-o -` without `--json`      |
 | Write a receipt to stdout           | `-o announcement.mp3 --json` |
@@ -36,7 +36,9 @@ The CLI refuses to overwrite existing audio or subtitle files. To generate an MP
 fa tts --file script.txt -o narration.mp3 --srt narration.srt --json
 ```
 
-For word timings use `--timestamps --json` and read `timing.segments` in seconds. Run `fa play narration.mp3` to listen again offline.
+For word timings use `--timestamps --json` and read `timing.segments` in seconds. Check `timing.alignment_status` before using captions. Run `fa play narration.mp3` to listen again offline.
+
+During playback, `ttfa_ms` measures the time from validated input until the player accepts its first frame. Device buffering may delay audible sound. For save-only requests, `ttfa_ms` is `null`.
 
 ## Stream text as it becomes available
 
@@ -54,28 +56,31 @@ printf 'First phrase.\nSecond phrase.\n' | fa tts --live --stdin -o timed.mp3 --
 
 ## Apply pronunciation dictionaries
 
-Use [pronunciation dictionaries](/developer-guide/core-features/fine-grained-control/pronunciation-dictionaries) (`models:write` to author, `tts:write` to synthesize) to enforce brand names, acronyms, or phonemes. Create a dictionary, publish an ordered rule array, and pass `DICTIONARY_ID:VERSION_ID` to `--dictionary` (up to three dictionaries in application order):
+Use [pronunciation dictionaries](/developer-guide/core-features/fine-grained-control/pronunciation-dictionaries) (`models:write` to author, `tts:write` to synthesize) to enforce brand names, acronyms, or phonemes. This Bash example uses `jq` and creates a team dictionary. It streams rules from stdin and runs one paid synthesis. Use a new output filename.
 
 ```bash
-dict_id=$(fa dictionary create --name "Brand terms" --json | jq -er '.id')
-printf '[{"key":"FA","value":"Fish Audio","type":"alias"}]\n' > rules.json
-ver_id=$(fa dictionary version publish "$dict_id" --rules rules.json --json | jq -er '.id')
-
-fa tts "Welcome to FA." --dictionary "$dict_id:$ver_id" -o welcome.mp3 --json
+(
+  set -euo pipefail
+  dict_id=$(fa dictionary create --name "Brand terms" --json | jq -er '.id')
+  ver_id=$(printf '%s\n' '[{"key":"FA","value":"Fish Audio","type":"alias"}]' |
+    fa dictionary version publish "$dict_id" --rules - --json | jq -er '.id')
+  printf 'Dictionary %s, version %s\n' "$dict_id" "$ver_id" >&2
+  fa tts "Welcome to FA." --dictionary "$dict_id:$ver_id" -o welcome.mp3 --json
+)
 ```
 
-Pass `--base "$ver_id"` on every subsequent `version publish`. Add `--yes` when archiving a dictionary or historical version (`fa dictionary archive "$dict_id" --yes`).
+Keep both IDs for reuse. Pass up to three `--dictionary DICTIONARY_ID:VERSION_ID` options in application order. For subsequent publishes, supply the current version ID with `--base`. If a request fails, find the dictionary ID with `fa dictionary list`. Use it in `fa dictionary version list DICTIONARY_ID` to check what was published before trying again.
 
 ## Edit audio and run full-duplex speech
 
-Use `fa audio infill` (`drama-3`, requires `tts:write`) to replace a timed span, insert words, or join recordings; see [Audio Infill](/features/text-to-speech/audio-infill):
+[Audio Infill](/features/text-to-speech/audio-infill) uses `drama-3` and requires `tts:write`. Set `--start` and `--end` in seconds from the beginning of the original recording. Use equal times to insert speech. Pass the full revised transcript, including the words you keep.
 
 ```sh
 fa audio infill recording.wav --start 1.2 --end 2.8 \
   --transcript "The next train leaves at one thirty." -o revised.wav --json
 ```
 
-For low-latency two-way turn taking (`live-3`, requires `realtime:write`), see [Duplex API](/features/duplex-api) and `fa duplex converse`:
+For a billed [Duplex session](/features/duplex-api) with `live-3`, use a key with `realtime:write`. This example supplies one reply.
 
 ```sh
 fa duplex converse --say "Hello from Fish Audio." -o reply.wav --json
