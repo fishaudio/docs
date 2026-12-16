@@ -13,3 +13,18 @@ To help Fish recognize names and phrases in caller audio, set `session.start.key
 
 Every message is a binary WebSocket frame containing a MessagePack map. Audio
 payloads use MessagePack binary data, not base64 strings.
+
+## Keyterm errors
+
+An invalid initial list returns `invalid_session_start` (`recoverable: false`) and closes the connection with code `4400`. A rejected update returns `invalid_message` (`recoverable: true`), keeps the previous list, and does not count toward the 20 invalid messages in 10 seconds that close a session. General frame size and connection rate limits still apply.
+
+The `error.message` field identifies the problem. For field errors, the prefix is `session.start.keyterms` at startup and `session.keyterms.keyterms` during the call. The array length and byte offset vary with the frame.
+
+| Problem                                                           | Example `message`                                                   |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------- |
+| More than 100 entries before deduplication                        | `an array of 101 items at byte 32 is over the limit of 100`         |
+| Missing list in an update                                         | `session.keyterms.keyterms is required`                             |
+| Wrong type, including `null`                                      | `session.start.keyterms must be an array of strings`                |
+| Control character or `<`                                          | `session.start.keyterms must be free of control characters and '<'` |
+| Empty or too long after whitespace normalization                  | `session.keyterms.keyterms must be strings of 1 to 32 characters`   |
+| More than 10 updates in any 2 seconds, excluding the initial list | `session.keyterms: more than 10 updates within 2 s`                 |

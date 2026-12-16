@@ -398,7 +398,7 @@ When your application decides to end the call, wait for the farewell's `reply.do
 
 ## Help Fish recognize names and phrases
 
-Use `keyterms` when you expect callers to mention names, products, or specialized vocabulary. The [first frame](#1-start-the-session-and-audio-clock) above lists two menu items. Fish passes the list to the `transcribe-stream-2` speech recognizer as `context.terms`. The glossary only affects caller transcription. Omit it for [audio-only turns](#audio-only-turns-for-audio-in-llms).
+Use `keyterms` when you expect callers to mention names, products, or specialized vocabulary. The [first frame](#1-start-the-session-and-audio-clock) above lists two menu items. Fish passes the list to the `transcribe-stream-2` speech recognizer as `context.terms`. Keyterms do not change reply text or pronunciation.
 
 If the caller asks about ingredients, you can change the glossary without restarting the call. After `session.started`, send this MessagePack frame to keep "Yuzu Kosho", drop "Katsu Sando", and add "Shiso".
 
@@ -409,11 +409,13 @@ If the caller asks about ingredients, you can change the glossary without restar
 }
 ```
 
-Each update **replaces the whole list**. Send `{"type": "session.keyterms", "keyterms": []}` to clear it. Fish restores the latest list if its speech recognizer reconnects during the call. If you open a new Duplex WebSocket, include the terms you still need in the new `session.start`.
+Each update **replaces the whole list**. Send `{"type": "session.keyterms", "keyterms": []}` to clear it. Fish sends no acknowledgement and restores the latest accepted list if its speech recognizer reconnects during the call. If you open a new Duplex WebSocket, include the terms you still need in the new `session.start`.
 
-Both frames accept up to 100 strings. Fish trims leading and trailing whitespace, collapses runs of whitespace to a single space, and keeps the first occurrence of each term in order. Each term must be 1–32 Unicode characters after normalization. Terms cannot contain ASCII control characters (including `\n`, `\r`, and `\0`) and `<`.
+Both frames accept up to **100 strings before deduplication**. Fish rejects `<` and control characters (including tabs, line breaks, and `\0`) anywhere in a term. It then trims whitespace and collapses each remaining run of whitespace to a single space. Each term must be **1–32 Unicode code points** after this step. Fish keeps the first occurrence of each identical normalized term in order, preserving case.
 
-Invalid keyterms in `session.start` cause `invalid_session_start` and close the connection with code `4400`. An invalid `session.keyterms` update returns a recoverable `error` and the call continues. Updates are rate-limited, so send one only when the vocabulary changes.
+Send at most **10 updates in any 2 seconds**, excluding the initial list. Invalid keyterms in `session.start` cause `invalid_session_start` and close the connection with code `4400`. An invalid or too frequent update returns a recoverable `invalid_message` and leaves the active list unchanged. See [keyterm errors](/api-reference/endpoint/websocket/duplex-api-converse#keyterm-errors).
+
+On `/v1/duplex/converse` with [audio-only turns](#audio-only-turns-for-audio-in-llms) (`turns.transcription: false`), Fish validates both frames and rate-limits updates, but ignores the terms. Where `/v1/duplex/speak` is enabled, it ignores `turns.*` and uses keyterms for internal interruption detection. It sends no transcripts or turn events.
 
 Keyterms require a newer SDK than the [basic Duplex example](#connect-with-an-sdk). If you use `fish-audio-sdk` through 1.17.0, `fish-audio` through 0.16.0, or `fish-audio-go` through 1.11.0, use the WebSocket frames above or upgrade to a release that includes the method below.
 

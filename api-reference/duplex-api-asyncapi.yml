@@ -17,7 +17,8 @@ info:
 
     - Every frame in both directions is **one binary WebSocket frame** containing **one MessagePack map** (`application/msgpack`).
     - Audio payloads (`audio.data`) must be raw MessagePack binary (`bin`), never base64 strings or integer arrays.
-    - Max frame size: `131,072 bytes` (128 KB); max map keys: `16`; max `keyterms` items: `100`; max `reply.text` chunk: `4,096 bytes`.
+    - Client frames can contain up to `131,072 bytes` (128 KB). Each string, including a `reply.text` chunk, can contain up to `4,096 bytes`.
+    - A map has at most 16 keys and an array at most 16 items. Only the top-level `keyterms` array accepts up to 100 items before deduplication.
     - Unknown keys or mismatched types are rejected as protocol errors. An unknown key in a message after `session.started` gets a recoverable `invalid_message` error, and the session stays open.
 servers:
   production:
@@ -125,7 +126,7 @@ components:
       contentType: application/msgpack
       description: |
         Sent **once** as the very first frame within 5 s of connecting (or within 1 s when server capacity is full). Configures voice, audio format, and eager turn options for the entire call.
-        Omit `keyterms` to start with an empty glossary (`[]`). Invalid keyterms fail startup with `invalid_session_start` and close code `4400`.
+        Omit `keyterms` to start with an empty glossary (`[]`). If present, `keyterms` must be an array, even when empty. Invalid keyterms return `invalid_session_start` (`recoverable: false`) and close the connection with code `4400`.
       payload:
         type: object
         required:
@@ -292,8 +293,8 @@ components:
       title: session.keyterms
       contentType: application/msgpack
       description: |
-        After `session.started`, send the complete replacement glossary for caller transcription. Send `[]` to clear it. Fish restores the latest list if its speech-to-text connection restarts during the call.
-        Updates are rate-limited. An invalid update returns a recoverable `error` and leaves the call open.
+        After `session.started`, send the complete replacement glossary for caller transcription. Send `[]` to clear it. No acknowledgement follows. Fish restores the latest accepted list if its speech-to-text connection restarts during the call.
+        Send at most 10 updates in any 2 seconds, excluding the initial list. An invalid or too frequent update returns an `error` with `code: invalid_message` and `recoverable: true`. The active list stays unchanged. Refused updates do not count toward the 20 invalid messages in 10 seconds that close a session. General frame size and connection rate limits still apply.
       payload:
         type: object
         required:
@@ -1148,9 +1149,10 @@ components:
       items:
         type: string
         minLength: 1
-        pattern: '^(?=.*\S)[^\x00-\x1f\x7f<]+$'
+        pattern: '^(?=[\s\S]*(?:\S|\ufeff))[^\x00-\x1f\x7f-\x9f<]+$'
       description: |
-        Up to 100 words or short phrases to help `transcribe-stream-2` recognize caller speech (`context.terms`). Each term must contain 1–32 Unicode characters after trimming and collapsing whitespace. ASCII control characters and `<` are forbidden. Fish keeps the first occurrence of each term in order.
+        Up to 100 strings before deduplication to help `transcribe-stream-2` recognize caller speech (`context.terms`). Fish rejects control characters and `<` before trimming and collapsing whitespace. Each normalized term must contain 1–32 Unicode code points. Fish keeps the first occurrence of each identical normalized term, preserving case and order.
+        With `turns.transcription: false`, Converse still validates both lists and rate-limits updates, but ignores the terms.
     AgentSnapshot:
       type: object
       required:
