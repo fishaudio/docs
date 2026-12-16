@@ -51,7 +51,11 @@ If `fa` is not installed:
 | Voice Design (`fa voice design`)                         | `voice_design:write`                                              |
 | Workspace voices and models                              | `models:read` / `models:write`                                    |
 | Pronunciation dictionaries                               | Read with `models:read` or `tts:write`, write with `models:write` |
-| Voice Agents (`fa agent ...`)                            | `agents:read` / `agents:write`                                    |
+| Read Agent drafts and live versions                      | `agents:read`                                                     |
+| Create, edit or publish agents                           | `agents:write`                                                    |
+| Start a session (`create-agent-session`)                 | `agents:session`                                                  |
+| End a session or place an outbound call                  | `agents:session` or `agents:write`                                |
+| Run and poll Voice Agent tests                           | `agents:write` and `agents:read`                                  |
 | Credit balance and subscription plan (`fa billing ...`)  | `billing:read`                                                    |
 | Mint single-use `ek-fish-` tokens (`fa auth token mint`) | `tokens:mint` + requested scopes                                  |
 | Team audit logs (`fa audit list`)                        | `audit_log:read` (owner/admin key, audit logs enabled)            |
@@ -62,6 +66,7 @@ If `fa` is not installed:
 2. **Separate `stdout` and `stderr`:**
    - `stdout` carries JSON receipts/results (or raw audio bytes when `-o -` is used **without** `--json`). Note: `fa agent check --json` still prints its JSON report to `stdout` when tests fail (exit `1`).
    - `stderr` carries progress messages and JSON error lines (for example `{"error":{"code":"api_key_required","message":"Set FISH_API_KEY to a team API key.","http_status":null,"retryable":false}}`, optionally including `error.request_id`).
+   - On HTTP 400 or 422, inspect `error.errors[]` when present. Correct all reported fields before retrying.
 3. **No silent file overwrites:** Commands writing `-o`, `--srt`, `--vtt`, or `fa agent pull` (without `--force`) refuse to overwrite existing files and exit with `2`. Always target a fresh filename.
 4. **Headless confirmations (missing confirmation without a TTY exits `2`):**
    - Verify the target, user intent and any charges before bypassing a prompt. Pass `--yes` to `fa agent phone buy`, `fa agent phone release`, `fa agent call start`, `fa agent call end`, `fa voice delete`, `fa model delete`, `fa dictionary archive`, `fa dictionary version archive`, `fa auth revoke-exposed`, and `fa api call` for `DELETE`/revocation endpoints.
@@ -185,6 +190,10 @@ Both return 32-character hex IDs accepted by `fa tts --voice`:
 
 ### Voice Agents as code and CI gating
 
+Read the draft with `fa agent get-draft-config ID --json`. For new sessions, use `fa agent get-live-config ID --json` or `fa agent get-agent-version ID live --json` for the version metadata too. After rollback, the highest version may be inactive. Never feed a read response directly to `create` or reuse team-specific IDs across accounts.
+
+For realtime calls, set `config.mode` to `realtime` on creation or `mode` in the draft update. Tests still run on the pipeline. [Google Calendar settings](https://docs.fish.audio/cli/agents#connect-google-calendar) require a connection authorized in the console.
+
 `fa agent pull <agent_id> --dir ./agent` writes `agent.json` with **exact eight top-level keys**: `agent_id`, `team_id`, `revision`, `config`, `tools`, `tests`, `test_ids`, `references`.
 
 - Never delete existing object keys inside sections (clear values with `null`, `""`, `{}`, or `[]` as supported by the API) and add no unknown top-level keys.
@@ -206,7 +215,7 @@ Both return 32-character hex IDs accepted by `fa tts --voice`:
       | select(.expected_config_hash | strings | length > 0)
     ' \
       "$report_dir/report.json" > "$report_dir/publish.json"
-    fa agent publish "$agent_id" --body "$report_dir/publish.json" --use-api-key --json
+    fa agent publish "$agent_id" --body "$report_dir/publish.json" --use-api-key --json --summary
   )
   ```
 
