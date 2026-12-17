@@ -6,6 +6,31 @@ export const AudioClip = ({ src, title, text }) => {
   const [duration, setDuration] = useState(0);
   const audioRef = useRef(null);
 
+  // Load nothing until the player is near the screen; then only the length.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || audio.preload !== 'none') return;
+    const loadMetadata = () => {
+      audio.preload = 'metadata';
+      audio.load();
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      loadMetadata();
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          loadMetadata();
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    observer.observe(audio.parentElement);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -69,10 +94,10 @@ export const AudioClip = ({ src, title, text }) => {
         </div>
       ) : null}
       <div className="flex items-center gap-3">
-        <audio ref={audioRef} src={src} preload="metadata" />
+        <audio ref={audioRef} src={src} preload="none" />
         <button
           onClick={togglePlay}
-          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-primary text-white transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-primary"
+          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-primary text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 dark:bg-primary-light dark:text-gray-950 dark:focus-visible:ring-primary-light dark:focus-visible:ring-offset-gray-950"
           aria-label={isPlaying ? `Pause ${title || 'sample'}` : `Play ${title || 'sample'}`}
         >
           {isPlaying ? (
@@ -88,9 +113,9 @@ export const AudioClip = ({ src, title, text }) => {
         <span className="w-10 font-mono text-xs tabular-nums text-gray-500 dark:text-gray-400">
           {formatTime(currentTime)}
         </span>
-        <div className="relative h-1.5 flex-1 rounded-full bg-gray-200 dark:bg-white/10 focus-within:ring-2 focus-within:ring-primary">
+        <div className="relative h-1.5 flex-1 rounded-full bg-gray-200 dark:bg-white/10 focus-within:ring-2 focus-within:ring-primary dark:focus-within:ring-primary-light">
           <div
-            className="absolute top-0 left-0 h-full rounded-full bg-primary"
+            className="absolute top-0 left-0 h-full rounded-full bg-primary dark:bg-primary-light"
             style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }}
           />
           <input
