@@ -1,12 +1,14 @@
 // The cleanup of the voices the examples create: what it deletes, what it
-// leaves, and what it says when the API will not delete one.
+// leaves, and what it says when the API will not delete one. And which code a
+// fragment runs after (the prelude, or its page's `example: setup` block).
 //   node --test scripts/examples/run-examples.test.mjs
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 process.env.EXAMPLES_API_RETRY_MS = "1";
 process.env.FISH_API_KEY = "test-key";
-const { deleteVoice, deleteTaggedVoices } = await import("./run-examples.mjs");
+const { deleteVoice, deleteTaggedVoices, extractExamples, isFragment } =
+  await import("./run-examples.mjs");
 
 const realFetch = globalThis.fetch;
 const realLog = console.log;
@@ -193,4 +195,66 @@ test("past the cleanup budget, the rest are not tried and fail", async () => {
   const left = await deleteTaggedVoices("[examples 1a2b3c4d]", { budgetMs: -1 });
   assert.equal(calls.filter(c => c.method === "DELETE").length, 0);
   assert.deepEqual(left.map(v => [v.mine, v.quota]), [[true, false]]);
+});
+
+// A page that sets up another provider's client once: its later fragments run
+// after that block, not after the Fish Audio prelude.
+test("a fragment runs after the setup block of its language", () => {
+  const page = [
+    "{/* example: setup */}",
+    "",
+    "```python",
+    "client = OpenAI()",
+    "```",
+    "",
+    "{/* example: setup */}",
+    "```javascript",
+    "const client = new OpenAI();",
+    "```",
+    "",
+    "```python",
+    "client.audio.speech.create()",
+    "```",
+    "",
+    "```ts",
+    "await client.models.list();",
+    "```",
+    "",
+    "```go",
+    "client.TTS.Convert(ctx, nil)",
+    "```",
+  ].join("\n");
+  const [setupPy, setupJs, py, ts, go] = extractExamples("page.mdx", page);
+  assert.equal(setupPy.setup, null);
+  assert.equal(setupJs.setup, null);
+  assert.equal(py.setup, "client = OpenAI()");
+  assert.equal(py.setupLine, 3);
+  assert.ok(isFragment(py));
+  // JavaScript and TypeScript share one setup block.
+  assert.equal(ts.setup, "const client = new OpenAI();");
+  assert.equal(go.setup, null);
+});
+
+test("a fragment before any setup block keeps the prelude", () => {
+  const page = [
+    "```python",
+    "client.tts.convert(text='Hi')",
+    "```",
+    "{/* example: setup */}",
+    "```python",
+    "client = OpenAI()",
+    "```",
+  ].join("\n");
+  const [before] = extractExamples("page.mdx", page);
+  assert.equal(before.setup, null);
+});
+
+test("example: setup on a Go or shell block is a bad marker", () => {
+  for (const lang of ["go", "bash"]) {
+    const [ex] = extractExamples(
+      "page.mdx",
+      `{/* example: setup */}\n\`\`\`${lang}\ncurl https://api.fish.audio/v1/tts\n\`\`\``
+    );
+    assert.match(ex.markerError, /setup works for Python/);
+  }
 });
