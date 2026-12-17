@@ -39,6 +39,9 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+// Sample clips the docs serve at /samples/: pages download them by name, so
+// an example that names one gets the real file, not a generated clip.
+const SAMPLES = path.join(HERE, "..", "..", "samples");
 const PRELUDE = path.join(HERE, "prelude");
 const HOOKS = path.join(HERE, "hooks");
 // What an example's process gets from the runner's environment.
@@ -427,7 +430,8 @@ async function placeFixtures(fixtures, dir, code) {
       continue;
     const dest = path.join(dir, name);
     await mkdir(path.dirname(dest), { recursive: true });
-    await cp(path.join(fixtures, `_sample.${m[1]}`), dest);
+    const own = path.join(SAMPLES, name);
+    await cp(existsSync(own) ? own : path.join(fixtures, `_sample.${m[1]}`), dest);
   }
   // The usual names for "your audio", also when the example builds the name.
   for (const name of ["audio.wav", "audio.mp3", "speech.wav"])

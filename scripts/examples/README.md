@@ -30,7 +30,9 @@ example that a change in the API or an SDK breaks turns CI red that day.
   Python and Go a `PATCH`, `PUT` or `DELETE` on that voice is refused before
   it is sent.
 - Every audio file name an example mentions (`meeting.wav`, `@speech.mp3`) is
-  there when it runs: a short clip the runner makes with the API at the start.
+  there when it runs: the docs' own sample clip from `samples/` when one has that
+  name (pages download these with `curl`), otherwise a short clip the runner
+  makes with the API at the start.
   The first command-line argument is `audio.wav`, for examples that read a path
   from it.
 - Docs pages run against the released SDKs (what `pip install`, `npm install`
