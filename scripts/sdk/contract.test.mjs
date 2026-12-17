@@ -51,6 +51,22 @@ function problems(change) {
 }
 
 const CASES = {
+  "a binary response": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/campaigns/{campaign_id}/export"].get.responses[
+        "200"
+      ].content = {
+        "application/octet-stream": { schema: { type: "string", format: "binary" } },
+      }),
+    /agents\.campaigns\.export: the response is not JSON/,
+  ],
+  "a non-string CSV response": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/campaigns/{campaign_id}/export"].get.responses[
+        "200"
+      ].content["text/csv"].schema.type = "object"),
+    /agents\.campaigns\.export: the response is not JSON/,
+  ],
   "an operation without a name": [
     ({ spec }) =>
       (spec.paths["/v1/agent/new"] = structuredClone(
@@ -415,6 +431,17 @@ function today() {
   applyOverlay(spec, YAML.parse(FILES[1]), []);
   return buildModel(spec, YAML.parse(FILES[2]), []);
 }
+
+test("campaign export accepts text/csv as text", () => {
+  const op = today().operations.find(o => o.name === "agents.campaigns.export");
+  assert.deepEqual(op.response, { kind: "text", status: 200 });
+});
+
+test("TypeScript requests campaign export as a string", () => {
+  const source = typescript(today()).get("src/agents/Campaigns.ts");
+  assert.match(source, /export\(.*\): ResponsePromise<string>/);
+  assert.match(source, /\/export",[^)]*text: true/);
+});
 
 // The spec can list a value apart, as `anyOf: [{enum}, {const}]`: one enum,
 // so that a released enum type keeps its name and its values.

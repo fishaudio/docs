@@ -115,3 +115,9 @@ test("every type that holds a credential, at any depth, has LogValue, and no oth
     assert.ok(holders.has(name), name);
   assert.equal([...all.matchAll(/\) LogValue\(\)/g)].length, logged.length);
 });
+
+test("campaign export sends a text operation and returns a string", () => {
+  const source = files.get("agents_campaigns.go");
+  assert.match(source, /Export\(.*\) \(string, error\)/);
+  assert.match(source, /\/export",[^)]*text: true/);
+});

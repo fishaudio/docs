@@ -312,7 +312,10 @@ function method(op, mode, types) {
   if (page && !["ref", "map"].includes(response.item.kind)) {
     throw new Error(`${op.name}: the items of a list are objects`);
   }
-  const returns = page ? `${mode.page}[${result}]` : (result ?? "None");
+  const text = response.kind === "text";
+  const returns = page
+    ? `${mode.page}[${result}]`
+    : (result ?? (text ? "str" : "None"));
 
   const keywords = [...fields, ...op.query].sort(
     (a, b) => b.required - a.required
@@ -383,7 +386,11 @@ function method(op, mode, types) {
   const body = page
     ? `return self._client.send_list(${call})`
     : `response = ${mode.wait}self._client.send(${call})\n        ` +
-      (result ? `return parse(response, ${result})` : "no_content(response)");
+      (text
+        ? "return response.text"
+        : result
+          ? `return parse(response, ${result})`
+          : "no_content(response)");
 
   // An async list is no coroutine: it is awaited for a page or looped over.
   return `    ${page ? "def" : mode.def} ${op.name.split(".").at(-1)}(${args.join(", ")},) -> ${returns}:
