@@ -15,6 +15,7 @@ import { SPECS } from "./specs.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FISH = resolve(HERE, "../..");
 const WS = resolve(FISH, "..");
+const SAMPLES = join(FISH, "samples");
 const PUBLIC_VOICE = "9a9cf47702da476aa4629e2506d4a857";
 
 function resolveKey() {
@@ -104,6 +105,8 @@ for (const spec of SPECS) {
     const dir = join(RUNS, `${spec.slug}-${c.block}`);
     mkdirSync(dir, { recursive: true });
     for (const f of ["speech.wav", "reference.wav", "sample.wav"]) writeFileSync(join(dir, f), sampleWav);
+    // The sample clips the docs serve at /samples/, which pages download by name.
+    for (const f of readdirSync(SAMPLES)) writeFileSync(join(dir, f), readFileSync(join(SAMPLES, f)));
     writeFileSync(join(dir, "run.mjs"), code);
     let ok = true, err = "", stdout = "";
     try {
