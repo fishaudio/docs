@@ -73,5 +73,8 @@ def work_cwd(tmp_path, sample_wav, monkeypatch):
     # Recipes read/write relative paths; give them an isolated cwd with inputs present.
     for name in ("reference.wav", "sample.wav", "speech.wav"):
         (tmp_path / name).write_bytes(sample_wav)
+    # The sample clips the docs serve at /samples/, which recipes download by name.
+    for clip in (Path(__file__).resolve().parents[2] / "samples").glob("*.mp3"):
+        (tmp_path / clip.name).write_bytes(clip.read_bytes())
     monkeypatch.chdir(tmp_path)
     return tmp_path
