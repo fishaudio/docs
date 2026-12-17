@@ -12,7 +12,7 @@
 //   FISH_API_KEY=... node scripts/sample-clips.mjs tts-quick-start
 //
 // Rules for a clip: `s3-pro`, no voice or a public Fish Audio library voice
-// (never a cloned real person), short text, under 100 KB. Commit the MP3s in
+// (never a cloned real person), short text, under 100 KB (set `mp3_bitrate: 64` for a longer line). Commit the MP3s in
 // samples/ together with the page change.
 
 import { rename, rm, stat } from "node:fs/promises";
@@ -21,6 +21,9 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+// "Hannah", public, by Fish Official
+const HANNAH = "9a9cf47702da476aa4629e2506d4a857";
 
 // name -> { page, model, body }: `page` is where the request is shown.
 const clips = {
@@ -37,6 +40,41 @@ const clips = {
       text: "This uses a specific voice.",
       reference_id: "9a9cf47702da476aa4629e2506d4a857",
       format: "mp3",
+    },
+  },
+  "emotions-happy": {
+    page: "developer-guide/core-features/emotions.mdx (How It Works)",
+    model: "s3-pro",
+    body: { text: "[happy] What a beautiful day!", reference_id: HANNAH, format: "mp3" },
+  },
+  "emotions-sad": {
+    page: "developer-guide/core-features/emotions.mdx (How It Works)",
+    model: "s3-pro",
+    body: { text: "[sad] I'm sorry to hear that.", reference_id: HANNAH, format: "mp3" },
+  },
+  "emotions-excited": {
+    page: "developer-guide/core-features/emotions.mdx (How It Works)",
+    model: "s3-pro",
+    body: { text: "[excited] This is amazing news!", reference_id: HANNAH, format: "mp3" },
+  },
+  "s3-pro-hard-text": {
+    page: "developer-guide/models-pricing/models/s3-pro.mdx (Benchmarks)",
+    model: "s3-pro",
+    body: {
+      text: "Take 2.5 mg twice daily, and call Dr. Okafor at (415) 555-0137 before 9:30 a.m. on Dec. 3.",
+      reference_id: HANNAH,
+      format: "mp3",
+      mp3_bitrate: 64, // keeps the clip under 100 KB
+    },
+  },
+  "s3-pro-languages": {
+    page: "developer-guide/models-pricing/models/s3-pro.mdx (Supported languages)",
+    model: "s3-pro",
+    body: {
+      text: "Welcome to Fish Audio. Bienvenidos a Fish Audio. Fish Audioへようこそ。欢迎来到 Fish Audio。",
+      reference_id: HANNAH,
+      format: "mp3",
+      mp3_bitrate: 64, // keeps the clip under 100 KB
     },
   },
 };
