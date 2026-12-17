@@ -49,6 +49,7 @@ export const AudioClip = ({ src, title, text }) => {
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    unmountedRef.current = false;
     let observer;
     if (typeof IntersectionObserver === 'undefined') {
       ensureLoaded();
