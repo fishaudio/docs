@@ -156,8 +156,8 @@ Needs Node 24, Go, `uv` and `curl` 7.76 or later.
 
 A failing example is run once more after 15 seconds. One that passes then is
 reported as a warning, not a failure; one that is really broken fails twice.
-The runner's own requests (sample clips, the voice list, deleting voices) are
-tried three times.
+The runner's own requests (sample clips, the voice list) are tried three
+times; a delete five times, with its own rule for 429 (see Known limits).
 
 ## Who can run what
 
@@ -185,10 +185,11 @@ workflow a key of a separate test account.
   the run, is deleted by a run two or more hours later.
 - A delete the API refuses with 5xx is tried five times. A 429 waits once
   per run, as long as Retry-After asks (at most a minute); after a second
-  429, or a longer Retry-After, the delete quota counts as spent: no more
+  429 that says "rate limit", or a longer Retry-After, the delete quota
+  counts as spent: no more
   deletes are sent, and the run's remaining voices are left for the sweep
-  with a warning. A voice that cannot be deleted for another reason fails
-  the run, with the API's answer in the message; the next run deletes it.
+  with a warning. Cleanup stops after five minutes. A voice that cannot be
+  deleted for another reason (or in that time) fails the run, with the API's answer in the message; the next run deletes it.
 - The tag in a voice's title is what marks it as the runner's. Use a key of
   an account that is only for tests, and do not give a voice there a title
   ending in `[examples ` and eight hex digits.

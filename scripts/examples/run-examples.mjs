@@ -331,8 +331,8 @@ function run(cmd, args, opts = {}) {
   });
 }
 
-// The runner's own requests (sample clips, the voice list, cleanup) are tried
-// three times, so a passing network error or 5xx does not stop the run. A 429
+// The runner's own requests (sample clips, the voice list) are tried three
+// times (a delete five), so a passing network error or 5xx does not stop the run. A 429
 // or 503 that says when to come back (Retry-After, in seconds, at most a
 // minute) waits that long instead. With `pass429`, a 429 is returned to the
 // caller instead (deleting voices has its own rule for it).
@@ -740,11 +740,12 @@ async function taggedVoices() {
 }
 
 // Returns null when the voice is gone, or { why, quota } when it is not;
-// `quota` is true when the API refused for the team's delete quota (429). A
-// 5xx or a network error is tried five times. A 429 waits once per cleanup,
-// as long as Retry-After asks (at most a minute), in case the limit is a short
-// burst; after a second 429, or a Retry-After over a minute, the quota counts
-// as spent and the cleanup sends no more deletes (`state` carries that).
+// `quota` is true when the API refused for the team's delete quota (a 429
+// that says "rate limit"). A 5xx or a network error is tried five times. A 429
+// waits once per cleanup, as long as Retry-After asks (at most a minute), in
+// case the limit is a short burst; after a second quota 429, or a Retry-After
+// over a minute, the quota counts as spent and the cleanup sends no more
+// deletes (`state` carries that). Any other 429 is a failure.
 const QUOTA_WAIT_MAX_S = 60;
 export async function deleteVoice(v, state = {}) {
   if ([DEFAULT_VOICE, process.env.REFERENCE_ID].includes(v._id))
@@ -762,11 +763,12 @@ export async function deleteVoice(v, state = {}) {
       if (res.ok || res.status === 404) return null;
       const answer = `HTTP ${res.status} ${(await res.text()).slice(0, 200)}`;
       if (res.status !== 429) return { why: answer, quota: false };
+      const quota = /rate limit/i.test(answer);
       const header = res.headers.get("retry-after");
       const after = header === null ? NaN : Number(header);
       if (state.waited || stopping || after > QUOTA_WAIT_MAX_S) {
-        state.spent = answer;
-        return { why: answer, quota: true };
+        if (quota) state.spent = answer;
+        return { why: answer, quota };
       }
       state.waited = true;
       await new Promise(r =>
@@ -780,9 +782,14 @@ export async function deleteVoice(v, state = {}) {
 
 // Deletes this run's voices (none when runTag is null, as in the sweep), then
 // those an earlier run left, at most `max` of these; returns every tagged voice
-// it tried and could not delete, with `mine` and the reason.
-export async function deleteTaggedVoices(runTag = RUN_TAG, { max = Infinity } = {}) {
+// it tried and could not delete, with `mine` and the reason. Past `budgetMs`
+// (a slow API), the rest are not tried and count as failures.
+export async function deleteTaggedVoices(
+  runTag = RUN_TAG,
+  { max = Infinity, budgetMs = 5 * 60 * 1000 } = {}
+) {
   const state = {};
+  const deadline = Date.now() + budgetMs;
   const left = [];
   const tagged = await taggedVoices();
   const mine = tagged.filter(v => runTag && v.title.endsWith(runTag));
@@ -792,7 +799,10 @@ export async function deleteTaggedVoices(runTag = RUN_TAG, { max = Infinity } = 
     .slice(0, max);
   for (const v of [...mine, ...stale]) {
     const isMine = mine.includes(v);
-    const res = await deleteVoice(v, state);
+    const res =
+      Date.now() > deadline
+        ? { why: "the cleanup ran out of time (five minutes)", quota: false }
+        : await deleteVoice(v, state);
     console.log(
       `${res ? "Could not delete" : "Deleted"} the voice "${v.title}" (${v._id}) that ${isMine ? "an example" : "an earlier run"} created${res ? `: ${res.why}` : ""}.`
     );
@@ -843,11 +853,17 @@ async function main() {
   // (older than two hours), at most EXAMPLES_SWEEP_MAX (default 30) so later
   // runs keep most of the hour's delete quota. Out of quota is a warning.
   if (argv.includes("--sweep")) {
+    const max = Number(process.env.EXAMPLES_SWEEP_MAX || 30);
+    if (argv.length > 1 || !Number.isInteger(max) || max < 1 || max > 60) {
+      console.error(
+        "usage: run-examples.mjs --sweep (alone; EXAMPLES_SWEEP_MAX a whole number from 1 to 60)"
+      );
+      process.exit(2);
+    }
     if (!process.env.FISH_API_KEY) {
       console.error("FISH_API_KEY is not set.");
       process.exit(2);
     }
-    const max = Number(process.env.EXAMPLES_SWEEP_MAX || 30);
     const left = await deleteTaggedVoices(null, { max });
     const quota = left.filter(v => v.quota);
     if (quota.length)
