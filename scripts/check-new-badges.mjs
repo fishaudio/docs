@@ -12,10 +12,9 @@ const root = resolve(fileURLToPath(import.meta.url), "../..");
 const MAX_LAUNCHES = 2;
 
 function isDate(s) {
-  return (
-    /^\d{4}-\d{2}-\d{2}$/.test(s) &&
-    new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s
-  );
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
 function* mdxFiles(dir) {
@@ -27,22 +26,28 @@ function* mdxFiles(dir) {
   }
 }
 
-// Comments ({/* ... */}) may show the badge as an example; they are blanked
-// out with the same number of lines, so line numbers stay right.
-function withoutComments(text) {
-  return text.replace(/\{\/\*[\s\S]*?\*\/\}/g, c => c.replace(/[^\n]/g, " "));
+// Comments ({/* ... */}) and fenced code blocks may show the badge as an
+// example; they are blanked out with the same number of lines, so line
+// numbers stay right.
+function withoutExamples(text) {
+  const blank = c => c.replace(/[^\n]/g, " ");
+  return text
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, blank)
+    .replace(/^(\s*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\2[^\n]*$/gm, blank);
 }
 
 const errors = [];
 const badges = [];
 
 for (const file of mdxFiles(root)) {
-  const text = withoutComments(readFileSync(file, "utf8"));
+  const text = withoutExamples(readFileSync(file, "utf8"));
   if (!text.includes("va-new")) continue;
   const rel = relative(root, file);
-  for (const m of text.matchAll(/<[a-zA-Z]+\b[^>]*\bva-new\b[^>]*>/g)) {
+  for (const m of text.matchAll(
+    /<[a-zA-Z]+\s[^>]*?\bclassName=(["'])(?:[^"']*\s)?va-new(?:\s[^"']*)?\1[^>]*>/g
+  )) {
     const line = text.slice(0, m.index).split("\n").length;
-    const launched = m[0].match(/\bdata-launched="([^"]*)"/)?.[1];
+    const launched = m[0].match(/\bdata-launched=(["'])([^"']*)\1/)?.[2];
     const card = text
       .slice(0, m.index)
       .match(/<Card title="([^"]*)"[^>]*>\s*$/)?.[1];
