@@ -44,19 +44,21 @@ TTS pricing is based on the size of input text, measured in millions of UTF-8 by
 
 #### How text is counted
 
-You pay for the UTF-8 bytes of the `text` field, including spaces, punctuation, line breaks, and tags such as `[laugh]`. Replacements from a [pronunciation dictionary](/developer-guide/core-features/fine-grained-control/pronunciation-dictionaries) do not change the count. A character takes 1 to 3 bytes in most scripts (an emoji takes 4):
+You pay for the UTF-8 bytes of the `text` field, including spaces, punctuation, line breaks, and tags such as `[laugh]`. On the text-to-speech WebSocket, the text you send in a session is counted the same way. With a [pronunciation dictionary](/developer-guide/core-features/fine-grained-control/pronunciation-dictionaries#request-limits-and-matching), alias rules can change the billed length.
+
+Typical bytes per character:
 
 | Text                                                        | Bytes per character | Examples                 |
 | ----------------------------------------------------------- | ------------------- | ------------------------ |
 | English letters, digits, spaces, and ASCII punctuation      | 1                   | `a`, `7`, `?`            |
-| Accented Latin letters, Greek, Cyrillic, Arabic, and Hebrew | 2                   | `é`, `ñ`, `ж`, `ع`       |
-| Chinese, Japanese, and Korean, and full-width punctuation   | 3                   | `你`, `あ`, `한`, `。`   |
+| Most accented Latin letters, Greek, Cyrillic, Arabic, and Hebrew | 2              | `é`, `ñ`, `ж`, `ع`       |
+| Chinese, Japanese, and Korean, full-width punctuation, and curly quotes | 3       | `你`, `あ`, `한`, `。`, `’` |
 
-So the same number of characters costs about three times as much in Chinese, Japanese, or Korean as in English:
+An emoji takes 4 bytes or more. So the same number of characters costs about three times as much in Chinese, Japanese, or Korean as in plain English text. The hours of speech below assume about 250 words per minute; the real length depends on the voice and its pace.
 
 | Text                                                  | UTF-8 bytes | `s3-pro`  | `drama-3` |
 | ----------------------------------------------------- | ----------- | --------- | --------- |
-| 1,000 English characters (about 180 words)            | 1,000       | \$0.015   | \$0.05    |
+| 1,000 English characters, plain ASCII (about 180 words) | 1,000       | \$0.015   | \$0.05    |
 | 1,000 Chinese or Japanese characters                  | 3,000       | \$0.045   | \$0.15    |
 | About 1 hour of English speech (about 15,000 words)   | 83,000      | \$1.25    | \$4.15    |
 | About 12 hours of English speech (about 180,000 words) | 1,000,000   | \$15.00   | \$50.00   |
@@ -158,15 +160,15 @@ See the [Fish Realtime WebSocket reference](/api-reference/endpoint/websocket/re
 
 ## Rate Limits
 
-These limits help us ensure fair usage and maintain service quality for all users. Each one applies to your whole team, shared by all its API keys.
+These limits help us ensure fair usage and maintain service quality for all users. The common ones:
 
 | Limit | What it counts | At the limit | Details |
 | --- | --- | --- | --- |
-| API concurrent requests | Requests in progress and open WebSocket sessions on the API (text to speech, speech to text, Duplex API, Fish Realtime, Voice Design) | `429`, `x-fish-error-code: concurrency_exceeded` | [Below](#concurrent-request-limits) |
-| Agents concurrent calls (lines) | Voice agent conversations in progress | `429`, code `concurrency_limit_exceeded`, with `retry_after` | [Agents Pricing & Limits](/agents/pricing#concurrent-calls) |
-| Ephemeral token mints | `POST /v1/auth/tokens` calls, 600 per minute | `429`, code `rate_limit_exceeded`, `Retry-After: 60` | [Mint Ephemeral Token](/api-reference/endpoint/apikey/mint-ephemeral-token) |
-| Billing usage reads | `GET /v1/billing/usage` calls, 60 per minute | `429`, code `rate_limit_exceeded`, `Retry-After: 60` | [Get Billing Usage](/api-reference/endpoint/billing/get-billing-usage) |
-| API key spend limit | USD spent by one key in its reset window, if you set one | `402`, `x-fish-error-code: api_key_spend_limit_exceeded` | [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes) |
+| API concurrent requests, per team | HTTP requests in progress, open speech-to-text, Duplex API, and Fish Realtime WebSocket connections, and text-to-speech WebSocket sessions while they synthesize | `429` with the header `x-fish-error-code: concurrency_exceeded` | [Below](#concurrent-request-limits) |
+| Agents concurrent calls (lines), per team | Voice agent conversations in progress | New sessions and outbound calls get `429` with `concurrency_limit_exceeded`; inbound calls wait or are declined | [Agents Pricing & Limits](/agents/pricing#concurrent-calls) |
+| Ephemeral token mints, per team | `POST /v1/auth/tokens`, 600 per minute | `429` with `rate_limit_exceeded` and `Retry-After: 60` | [Mint Ephemeral Token](/api-reference/endpoint/apikey/mint-ephemeral-token) |
+| Billing usage reads, per team | `GET /v1/billing/usage`, 60 per minute | `429` with `rate_limit_exceeded` and `Retry-After: 60` | [Get Billing Usage](/api-reference/endpoint/billing/get-billing-usage) |
+| Spend limit, per API key | USD spent by one key in its reset window, if you set one | `402` with `api_key_spend_limit_exceeded` | [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes) |
 
 The API and Agents concurrency limits are separate limits, each with its own number per plan.
 
@@ -182,11 +184,11 @@ Your concurrency limit follows your plan. The same plans also set how many voice
 | Scale         | $500        | 50 requests             | 100 calls               |
 | Enterprise    | Custom      | Custom limits           | Custom limits           |
 
-A team that has never topped up or paid for a plan has 5 API concurrent requests and 3 Agents concurrent calls.
+A team that has never topped up or paid for a plan has 5 API concurrent requests and 3 Agents concurrent calls. Agents lines you can add, and burst above the limit, are on [Agents Pricing & Limits](/agents/pricing#concurrent-calls).
 
 <Tip>
-  Topping up adds API credit but does not raise your concurrency limit. To get
-  more concurrency, upgrade on the [Plans
+  Topping up adds API credit but does not raise your API concurrency limit. To
+  get more API concurrency, upgrade on the [Plans
   page](https://fish.audio/app/developers/billing/plans/). An upgrade applies as
   soon as the payment succeeds. If your account already has a higher limit, you
   keep it.
@@ -199,7 +201,7 @@ recordings can be several minutes. Each open
 `/v1/duplex/converse` WebSocket session likewise holds one concurrency slot from
 the moment it opens until it closes, shared with your other API requests.
 
-API responses report your limit and how many of your slots were in use when the request started:
+API responses report your limit and how many of your slots were in use when the request took its slot:
 
 ```text
 ratelimit-limit-concurrency: 5
@@ -208,7 +210,8 @@ ratelimit-current-concurrency: 1
 
 When you are at the limit, the [native API](/api-reference/introduction),
 including `POST /v1/asr`, returns 429 without a `Retry-After` header. Retry
-with exponential backoff.
+with exponential backoff. When a 429 does carry `Retry-After`, for example a
+capacity refusal on realtime speech to text, wait that long first.
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -216,11 +219,15 @@ content-type: application/json
 x-fish-error-code: concurrency_exceeded
 x-fish-error-source: gateway
 ratelimit-limit-concurrency: 5
+ratelimit-current-concurrency: 5
 
-{"status":429,"message":"Too many requests. You have exceeded your current concurrency limit. See https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits to learn how to increase it. If you need higher enterprise-grade limits, please contact our sales team at https://fish.audio/contact-sales/"}
+{
+  "status": 429,
+  "message": "Too many requests. You have exceeded your current concurrency limit. See https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits to learn how to increase it. If you need higher enterprise-grade limits, please contact our sales team at https://fish.audio/contact-sales/"
+}
 ```
 
-A WebSocket connection at the limit is refused with the same `429` during the upgrade. On the [text-to-speech WebSocket](/api-reference/endpoint/openapi-v1/text-to-speech-live-with-timestamps), a session at the limit gets an `error` event and the socket closes.
+A speech-to-text, Duplex API, or Fish Realtime WebSocket connection at the limit is refused with the same `429` during the upgrade. On the [text-to-speech WebSocket](/api-reference/endpoint/openapi-v1/text-to-speech-live-with-timestamps), the limit is checked when a session starts: a session at the limit gets an `error` event and the socket closes.
 
 To raise the limit, upgrade on the [Plans page](https://fish.audio/app/developers/billing/plans/), or [contact sales](https://fish.audio/contact-sales/) for an Enterprise limit.
 
