@@ -68,7 +68,7 @@ test("a second 429 means the quota is spent: no more deletes are sent", async ()
 test("a Retry-After over a minute is not waited for", async () => {
   const calls = fakeApi({
     DELETE: [
-      { status: 429, body: "rate limit", headers: { "Retry-After": "1800" } },
+      { status: 429, body: "Model delete rate limit exceeded", headers: { "Retry-After": "1800" } },
     ],
   });
   const started = Date.now();
@@ -154,8 +154,8 @@ test("only the run's own voices and stale tagged ones are deleted, the run's fir
     // a deleted; b 429, waits, 429 again: quota spent, d is not tried.
     DELETE: [
       { status: 200 },
-      { status: 429, body: "rate limit" },
-      { status: 429, body: "rate limit" },
+      { status: 429, body: "Model delete rate limit exceeded" },
+      { status: 429, body: "Model delete rate limit exceeded" },
     ],
   });
   const lines = [];
@@ -196,10 +196,15 @@ test("the sweep deletes only stale tagged voices, at most max", async () => {
 });
 
 test("a 429 that is not the delete quota fails", async () => {
-  fakeApi({ DELETE: [{ status: 429 }, { status: 429, body: "slow down" }] });
+  fakeApi({
+    DELETE: [
+      { status: 429 },
+      { status: 429, body: "IP rate limit exceeded", headers: { "Retry-After": "120" } },
+    ],
+  });
   const res = await deleteVoice(voice);
   assert.equal(res.quota, false);
-  assert.match(res.why, /^HTTP 429 slow down/);
+  assert.match(res.why, /^HTTP 429 IP rate limit/);
 });
 
 test("past the cleanup budget, the rest are not tried and fail", async () => {

@@ -185,10 +185,10 @@ workflow a key of a separate test account.
   the run, is deleted by a run two or more hours later.
 - A delete the API refuses with 5xx is tried five times. A 429 waits once
   per run, as long as Retry-After asks (at most a minute); after a second
-  429 that says "rate limit", or a longer Retry-After, the delete quota
+  429 that says "delete rate limit", or a longer Retry-After, the delete quota
   counts as spent: no more
   deletes are sent, and the run's remaining voices are left for the sweep
-  with a warning. Cleanup stops after five minutes. A voice that cannot be
+  with a warning. Cleanup stops trying new voices after five minutes. A voice that cannot be
   deleted for another reason (or in that time) fails the run, with the API's answer in the message; the next run deletes it.
 - The tag in a voice's title is what marks it as the runner's. Use a key of
   an account that is only for tests, and do not give a voice there a title

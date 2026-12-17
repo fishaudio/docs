@@ -741,7 +741,7 @@ async function taggedVoices() {
 
 // Returns null when the voice is gone, or { why, quota } when it is not;
 // `quota` is true when the API refused for the team's delete quota (a 429
-// that says "rate limit"). A 5xx or a network error is tried five times. A 429
+// that says "delete rate limit"). A 5xx or a network error is tried five times. A 429
 // waits once per cleanup, as long as Retry-After asks (at most a minute), in
 // case the limit is a short burst; after a second quota 429, or a Retry-After
 // over a minute, the quota counts as spent and the cleanup sends no more
@@ -763,7 +763,7 @@ export async function deleteVoice(v, state = {}) {
       if (res.ok || res.status === 404) return null;
       const answer = `HTTP ${res.status} ${(await res.text()).slice(0, 200)}`;
       if (res.status !== 429) return { why: answer, quota: false };
-      const quota = /rate limit/i.test(answer);
+      const quota = /delete rate limit/i.test(answer);
       const header = res.headers.get("retry-after");
       const after = header === null ? NaN : Number(header);
       if (state.waited || stopping || after > QUOTA_WAIT_MAX_S) {
@@ -783,7 +783,9 @@ export async function deleteVoice(v, state = {}) {
 // Deletes this run's voices (none when runTag is null, as in the sweep), then
 // those an earlier run left, at most `max` of these; returns every tagged voice
 // it tried and could not delete, with `mine` and the reason. Past `budgetMs`
-// (a slow API), the rest are not tried and count as failures.
+// (a slow API), the rest are not tried and count as failures; the voice in
+// hand may still take its five tries, so cleanup ends within about nine
+// minutes in the worst case.
 export async function deleteTaggedVoices(
   runTag = RUN_TAG,
   { max = Infinity, budgetMs = 5 * 60 * 1000 } = {}
@@ -818,7 +820,8 @@ async function untaggedNewVoices(startedAt) {
   const res = await apiFetch(
     "https://api.fish.audio/model?self=true&sort_by=created_at&page_size=100"
   );
-  if (!res.ok) return [];
+  if (!res.ok)
+    throw new Error(`could not list your voices: HTTP ${res.status}`);
   return ((await res.json()).items ?? []).filter(
     v => !TAG_RE.test(v.title ?? "") && Date.parse(v.created_at) >= startedAt
   );
