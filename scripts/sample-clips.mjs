@@ -104,13 +104,18 @@ async function cloneVoice(file) {
   });
   if (!res.ok) throw new Error(`cloning failed: HTTP ${res.status} ${await res.text()}`);
   const voice = await res.json();
-  for (let i = 0; voice.state !== "trained" && i < 30; i++) {
-    if (voice.state === "failed") break;
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    const check = await fetch(`https://api.fish.audio/model/${voice._id}`, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-    });
-    Object.assign(voice, await check.json());
+  try {
+    for (let i = 0; voice.state !== "trained" && i < 30; i++) {
+      if (voice.state === "failed") break;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const check = await fetch(`https://api.fish.audio/model/${voice._id}`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      Object.assign(voice, await check.json());
+    }
+  } catch (error) {
+    await deleteVoice(voice._id);
+    throw error;
   }
   if (voice.state !== "trained") {
     await deleteVoice(voice._id);
@@ -120,11 +125,16 @@ async function cloneVoice(file) {
 }
 
 async function deleteVoice(id) {
-  const res = await fetch(`https://api.fish.audio/model/${id}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${apiKey}` },
-  });
-  if (!res.ok) console.warn(`Could not delete the temporary voice ${id}: HTTP ${res.status}; delete it by hand.`);
+  try {
+    const res = await fetch(`https://api.fish.audio/model/${id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (res.ok) return;
+    console.warn(`Could not delete the temporary voice ${id}: HTTP ${res.status}; delete it by hand.`);
+  } catch (error) {
+    console.warn(`Could not delete the temporary voice ${id}: ${error.message}; delete it by hand.`);
+  }
 }
 
 const apiKey = process.env.FISH_API_KEY;
@@ -160,22 +170,27 @@ for (const [name, clip] of Object.entries(clips)) {
     }
   }
   const body = clonedId ? { ...clip.body, reference_id: clonedId } : clip.body;
-  const res = await fetch("https://api.fish.audio/v1/tts", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-      model: clip.model,
-    },
-    body: JSON.stringify(body),
-  });
-  if (clonedId) await deleteVoice(clonedId);
-  if (!res.ok) {
-    console.error(`${name}: HTTP ${res.status} ${await res.text()}`);
+  let audio;
+  try {
+    const res = await fetch("https://api.fish.audio/v1/tts", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        model: clip.model,
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${await res.text()}`);
+    audio = Buffer.from(await res.arrayBuffer());
+  } catch (error) {
+    console.error(`${name}: ${error.message}`);
     failed = true;
     continue;
+  } finally {
+    // The temporary voice goes once the audio has been read, or on any error.
+    if (clonedId) await deleteVoice(clonedId);
   }
-  const audio = Buffer.from(await res.arrayBuffer());
   const file = path.join(root, "samples", `${name}.mp3`);
   const tmp = `${file}.tmp.mp3`;
   const remux = spawnSync(
