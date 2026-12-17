@@ -37,7 +37,7 @@ Done when: you have a value for all four.
 ## Step 2: Get the API key
 
 1. Look for `FISH_API_KEY` in the environment, then in a `.env` file at the project root.
-2. If neither has it, ask the user to create a key at `https://fish.audio/app/agents/api-keys?new=1` and add it to `.env` as `FISH_API_KEY=...` themselves. The key is shown once. If `.env` is not listed in `.gitignore`, tell the user and offer to add it.
+2. If neither has it, ask the user to create a key at `https://fish.ai/app/api-keys?new=1` and add it to `.env` as `FISH_API_KEY=...` themselves. The key is shown once. If `.env` is not listed in `.gitignore`, tell the user and offer to add it.
 3. Check the key:
 
 ```bash
@@ -109,7 +109,7 @@ Follow the delivery the user chose in step 1.
 
 ### Console test call
 
-Give the user `https://fish.audio/app/agents/<agent_id>` and tell them to click **Test call** in the top bar. The browser asks for the microphone, then they are talking to the agent. A test call runs the draft, which matches the published version right after publishing.
+Give the user `https://fish.ai/app/agents/<agent_id>` and tell them to click **Test call** in the top bar. The browser asks for the microphone, then they are talking to the agent. A test call runs the draft, which matches the published version right after publishing.
 
 ### Your own page
 
@@ -244,7 +244,7 @@ Errors come back as JSON `{ "status": ..., "message": ... }`. A `422` from field
 
 | Status | Message or cause | What to do |
 | --- | --- | --- |
-| `401` | Missing, invalid, or expired key | Ask the user for a new key from `https://fish.audio/app/agents/api-keys?new=1`. |
+| `401` | Missing, invalid, or expired key | Ask the user for a new key from `https://fish.ai/app/api-keys?new=1`. |
 | `402` | Out of API credit | Session creation only checks the balance; number purchase charges the first day up front. Ask the user to top up. |
 | `403` | `Phone number limit reached for this team (N)` | Release a number first, or use one the team already holds. |
 | `404` | Missing id, or one that belongs to another team | Treat both the same. Check the id came from this account. |
