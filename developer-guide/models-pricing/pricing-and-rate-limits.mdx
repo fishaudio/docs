@@ -1,6 +1,6 @@
 ---
 title: "Pricing & Rate Limits"
-description: "Understand Fish Audio pricing plans, usage costs, and API rate limits"
+description: "Prices per model, what text costs in English and in Chinese, Japanese, or Korean, and the limits of each plan with what happens when you reach them"
 icon: "dollar-sign"
 ---
 
@@ -39,8 +39,43 @@ TTS pricing is based on the size of input text, measured in millions of UTF-8 by
 
 <Info>
   1M UTF-8 bytes is approximately 180,000 English words, or about 12 hours of
-  speech
+  English speech.
 </Info>
+
+#### How text is counted
+
+You pay for the UTF-8 bytes of the `text` field, including spaces, punctuation, line breaks, and tags such as `[laugh]`. Replacements from a [pronunciation dictionary](/developer-guide/core-features/fine-grained-control/pronunciation-dictionaries) do not change the count. A character takes 1 to 3 bytes in most scripts (an emoji takes 4):
+
+| Text                                                        | Bytes per character | Examples                 |
+| ----------------------------------------------------------- | ------------------- | ------------------------ |
+| English letters, digits, spaces, and ASCII punctuation      | 1                   | `a`, `7`, `?`            |
+| Accented Latin letters, Greek, Cyrillic, Arabic, and Hebrew | 2                   | `é`, `ñ`, `ж`, `ع`       |
+| Chinese, Japanese, and Korean, and full-width punctuation   | 3                   | `你`, `あ`, `한`, `。`   |
+
+So the same number of characters costs about three times as much in Chinese, Japanese, or Korean as in English:
+
+| Text                                                  | UTF-8 bytes | `s3-pro`  | `drama-3` |
+| ----------------------------------------------------- | ----------- | --------- | --------- |
+| 1,000 English characters (about 180 words)            | 1,000       | \$0.015   | \$0.05    |
+| 1,000 Chinese or Japanese characters                  | 3,000       | \$0.045   | \$0.15    |
+| About 1 hour of English speech (about 15,000 words)   | 83,000      | \$1.25    | \$4.15    |
+| About 12 hours of English speech (about 180,000 words) | 1,000,000   | \$15.00   | \$50.00   |
+
+To estimate the cost of your own text, count its bytes before you send it:
+
+<CodeGroup>
+```python Python
+text = "你好，世界。Hello, world."
+print(len(text.encode("utf-8")))  # 31 bytes: 6 characters × 3 + 13 × 1
+```
+
+```javascript JavaScript
+const text = "你好，世界。Hello, world.";
+console.log(new TextEncoder().encode(text).length); // 31
+```
+</CodeGroup>
+
+The bytes your team was billed per day and model are in [`GET /v1/billing/usage`](/api-reference/endpoint/billing/get-billing-usage) (`unit: "bytes"`).
 
 The `drama-3` launch promotion price of $10.00 / M UTF-8 bytes ended on
 December 14, 2026 (December 15, 00:00 PT / 08:00 UTC). Since then, `drama-3` is
@@ -52,13 +87,13 @@ the same list price. See [Migrate from S1](/developer-guide/models-pricing/migra
 
 ### Automatic Speech Recognition (ASR) Models
 
-| Model Name                                    | Price (USD)          |
-| --------------------------------------------- | -------------------- |
-| `transcribe-2-pro` (recommended)              | $0.16 / audio hour   |
-| `transcribe-1-pro`                            | $0.36 / audio hour   |
-| `transcribe-1`                                | $0.36 / audio hour   |
-| `transcribe-stream-1` (Realtime ASR)          | $0.36 / session hour |
-| `transcribe-stream-2` (Realtime ASR, recommended) | $0.26 / session hour |
+| Model Name                                        | Price through December 31, 2026 (USD) | Price from January 1, 2027 (USD)                    |
+| ------------------------------------------------- | ------------------------------------- | --------------------------------------------------- |
+| `transcribe-2-pro` (recommended)                  | \$0.06 / audio hour (launch price)    | \$0.16 / audio hour                                 |
+| `transcribe-1-pro`                                | \$0.36 / audio hour                   | \$0.36 / audio hour                                 |
+| `transcribe-1`                                    | \$0.36 / audio hour                   | Retired: served and billed as `transcribe-2-pro`    |
+| `transcribe-stream-2` (Realtime ASR, recommended) | \$0.12 / session hour (launch price)  | \$0.26 / session hour                               |
+| `transcribe-stream-1` (Realtime ASR)              | \$0.36 / session hour                 | \$0.36 / session hour                               |
 
 For recordings, we recommend `transcribe-2-pro`, which handles multi-speaker conversations (speaker markers and speaker turns), long recordings, and inline emotion cues, and adds language hints, written or spoken numbers, a verbatim option, and key terms. All three file models use the [Speech to Text API](/api-reference/endpoint/openapi-v1/speech-to-text). Send the `model: transcribe-2-pro` or `model: transcribe-1-pro` HTTP header to select a Pro model; a request whose `model` header is missing or not an exact match is served and billed as `transcribe-1`. See [Transcribe 2](/developer-guide/models-pricing/models/transcribe-2).
 
@@ -123,19 +158,31 @@ See the [Fish Realtime WebSocket reference](/api-reference/endpoint/websocket/re
 
 ## Rate Limits
 
-These limits help us ensure fair usage and maintain service quality for all users.
+These limits help us ensure fair usage and maintain service quality for all users. Each one applies to your whole team, shared by all its API keys.
+
+| Limit | What it counts | At the limit | Details |
+| --- | --- | --- | --- |
+| API concurrent requests | Requests in progress and open WebSocket sessions on the API (text to speech, speech to text, Duplex API, Fish Realtime, Voice Design) | `429`, `x-fish-error-code: concurrency_exceeded` | [Below](#concurrent-request-limits) |
+| Agents concurrent calls (lines) | Voice agent conversations in progress | `429`, code `concurrency_limit_exceeded`, with `retry_after` | [Agents Pricing & Limits](/agents/pricing#concurrent-calls) |
+| Ephemeral token mints | `POST /v1/auth/tokens` calls, 600 per minute | `429`, code `rate_limit_exceeded`, `Retry-After: 60` | [Mint Ephemeral Token](/api-reference/endpoint/apikey/mint-ephemeral-token) |
+| Billing usage reads | `GET /v1/billing/usage` calls, 60 per minute | `429`, code `rate_limit_exceeded`, `Retry-After: 60` | [Get Billing Usage](/api-reference/endpoint/billing/get-billing-usage) |
+| API key spend limit | USD spent by one key in its reset window, if you set one | `402`, `x-fish-error-code: api_key_spend_limit_exceeded` | [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes) |
+
+The API and Agents concurrency limits are separate limits, each with its own number per plan.
 
 ### Concurrent Request Limits
 
-Your concurrency limit follows your plan.
+Your concurrency limit follows your plan. The same plans also set how many voice agent calls your team can run at once.
 
-| Plan          | Monthly Fee | Concurrent Requests |
-| ------------- | ----------- | ------------------- |
-| Pay as you go | $0          | 5 requests          |
-| Starter       | $20         | 10 requests         |
-| Growth        | $100        | 15 requests         |
-| Scale         | $500        | 50 requests         |
-| Enterprise    | Custom      | Custom limits       |
+| Plan          | Monthly Fee | API Concurrent Requests | Agents Concurrent Calls |
+| ------------- | ----------- | ----------------------- | ----------------------- |
+| Pay as you go | $0          | 5 requests              | 10 calls                |
+| Starter       | $20         | 10 requests             | 10 calls                |
+| Growth        | $100        | 15 requests             | 30 calls                |
+| Scale         | $500        | 50 requests             | 100 calls               |
+| Enterprise    | Custom      | Custom limits           | Custom limits           |
+
+A team that has never topped up or paid for a plan has 5 API concurrent requests and 3 Agents concurrent calls.
 
 <Tip>
   Topping up adds API credit but does not raise your concurrency limit. To get
@@ -152,9 +199,30 @@ recordings can be several minutes. Each open
 `/v1/duplex/converse` WebSocket session likewise holds one concurrency slot from
 the moment it opens until it closes, shared with your other API requests.
 
+API responses report your limit and how many of your slots were in use when the request started:
+
+```text
+ratelimit-limit-concurrency: 5
+ratelimit-current-concurrency: 1
+```
+
 When you are at the limit, the [native API](/api-reference/introduction),
 including `POST /v1/asr`, returns 429 without a `Retry-After` header. Retry
 with exponential backoff.
+
+```http
+HTTP/1.1 429 Too Many Requests
+content-type: application/json
+x-fish-error-code: concurrency_exceeded
+x-fish-error-source: gateway
+ratelimit-limit-concurrency: 5
+
+{"status":429,"message":"Too many requests. You have exceeded your current concurrency limit. See https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits to learn how to increase it. If you need higher enterprise-grade limits, please contact our sales team at https://fish.audio/contact-sales/"}
+```
+
+A WebSocket connection at the limit is refused with the same `429` during the upgrade. On the [text-to-speech WebSocket](/api-reference/endpoint/openapi-v1/text-to-speech-live-with-timestamps), a session at the limit gets an `error` event and the socket closes.
+
+To raise the limit, upgrade on the [Plans page](https://fish.audio/app/developers/billing/plans/), or [contact sales](https://fish.audio/contact-sales/) for an Enterprise limit.
 
 ### Convert Concurrency to QPS or QPM
 
