@@ -10,13 +10,7 @@ Fish Audio errors come back as JSON with a `message` and a `status`:
 { "message": "Invalid Token", "status": 401 }
 ```
 
-On `POST /v1/tts` and the voice model endpoints, a body that can't be parsed, such as malformed JSON or MessagePack, returns `400` in the same shape, with a `message` that says what failed to parse. Other endpoints can answer a body they can't parse with `422`.
-
-Some endpoints add fields. For example, `transcribe-1-pro` and `transcribe-2-pro` speech-to-text errors also include `code` and `request_id`; see [Speech to Text errors](/api-reference/endpoint/openapi-v1/speech-to-text#errors). Some errors are not JSON: responses from the network edge in front of the API, such as some `413` or `5xx`, and the `415` some endpoints return for a body in an unsupported format, for example the voice model endpoints `POST /model` and `PATCH /model/{id}`, which is plain text (`Entity body in unsupported format`). Check the response's `Content-Type` before you decode the body as JSON.
-
-When the edge gateway in front of the API refuses a request (a missing key, a used-up token, a spend limit, your concurrency limit), the body keeps the same two fields and the reason is in the `x-fish-error-code` header, with `x-fish-error-source: gateway`. Platform endpoints such as `/model`, `/v1/auth/tokens` and `/v1/agent/*` put a machine code in the body instead, as `code` or `reason`; some of those bodies have no `status`, and a few endpoints answer a missing `Authorization` header in plain text. The HTTP status is always there. Both are listed in [Machine codes](#machine-codes). Responses from text to speech and speech to text also carry `x-fish-trace-id`: log it, and include it when you contact support.
-
-This page covers the whole API. The Voice Agents API (`/v1/agent/*`) has more causes per status, listed in [Agent errors](/api-reference/agent-errors).
+Log the `x-fish-trace-id` header of text-to-speech and speech-to-text responses, and include it when you contact support. Voice Agents API (`/v1/agent/*`) errors are listed in [Agent errors](/api-reference/agent-errors).
 
 ## Find your error
 
@@ -47,6 +41,14 @@ The SDKs retry only a failed connection, `408`, `429`, `5xx` and one kind of `40
 | `422` | Invalid query parameters or form fields on some endpoints, for example `GET /model?page_size=0` or `POST /model` without `title`. The response can add `errors`, a list of `{ field, in, code, message }`; it is not always present | Fix the request; when `errors` is present, fix each listed field (`in` says where it was sent: `query`, `body`, `header`). |
 | `429` | Too many requests, for example when your account is at its [concurrency limit](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits) (`concurrency_exceeded`) | Back off and retry (see below). The SDKs retry it for some calls, see [Retries](#retries). |
 | `5xx` | Server error | Retry with backoff; if it persists, contact support. The SDKs retry it for some calls, see [Retries](#retries). |
+
+## Response shapes
+
+On `POST /v1/tts` and the voice model endpoints, a body that can't be parsed, such as malformed JSON or MessagePack, returns `400` in the shape above, with a `message` that says what failed to parse. Other endpoints can answer a body they can't parse with `422`.
+
+Some endpoints add fields. For example, `transcribe-1-pro` and `transcribe-2-pro` speech-to-text errors also include `code` and `request_id`; see [Speech to Text errors](/api-reference/endpoint/openapi-v1/speech-to-text#errors). Some errors are not JSON: responses from the network edge in front of the API, such as some `413` or `5xx`, and the `415` some endpoints return for a body in an unsupported format, for example the voice model endpoints `POST /model` and `PATCH /model/{id}`, which is plain text (`Entity body in unsupported format`). Check the response's `Content-Type` before you decode the body as JSON.
+
+When the edge gateway in front of the API refuses a request, the body keeps `status` and `message`, and the reason is in the `x-fish-error-code` header, with `x-fish-error-source: gateway`. Platform endpoints such as `/model`, `/v1/auth/tokens` and `/v1/agent/*` put a machine code in the body instead, as `code` or `reason`; some of those bodies have no `status`, and a few endpoints answer a missing `Authorization` header in plain text. Both kinds are listed below.
 
 ## Machine codes
 
