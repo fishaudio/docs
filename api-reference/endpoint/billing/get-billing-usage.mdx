@@ -1,0 +1,245 @@
+---
+openapi: get /v1/billing/usage
+title: "Get Billing Usage"
+description: "Retrieve account-wide daily UTC usage costs in USD dollars broken down by model and SKU"
+icon: "chart-line"
+iconType: "solid"
+playground: simple
+---
+
+Retrieve daily billing usage and cost breakdowns for your entire team across all API keys. This endpoint is designed for FinOps pipelines, internal cost allocation, and scheduled billing jobs.
+
+## Before you start
+
+Create an API key with the `billing:read` scope (a team **owner** or **admin** can create one from [API Keys](https://fish.audio/app/api-keys/)):
+
+- Send the key in the `Authorization: Bearer` header of every request.
+- Classic API keys held by an active team `owner`, `admin`, or `billing` member are also accepted.
+- Every call verifies that the team is active and that the key's creator still holds an `owner`, `admin`, or `billing` role. Removing or demoting the creator stops the key on its next call.
+- Results cover the entire team across all API keys, not only the calling key.
+
+<Note>
+  A `billing:read` key cannot call inference endpoints or spend credit, so it is
+  safe to store in a scheduled FinOps job's secret manager.
+</Note>
+
+## Pricing, credits, and invoices
+
+All monetary fields are exact decimal strings denominated in **USD dollars** (`currency: "USD"`, `amount_unit: "dollars"`). Totals satisfy `sum(items) == day == summary` to the last decimal digit with no intermediate rounding.
+
+| Field                    | Meaning                                                                                                                                        |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cost_usd`               | Effective metered usage cost after refunds and contracted, tier, or promotional rate discounts, **before** credit packages or prepaid balance. |
+| `covered_by_credits_usd` | Portion of `cost_usd` covered by included, contract, grant, or trial credit packages.                                                          |
+| `paid_from_balance_usd`  | Portion of `cost_usd` debited from prepaid API credit balance.                                                                                 |
+| `overage_usd`            | Metered usage beyond credit packages and prepaid balance.                                                                                      |
+| `net_of_credits_usd`     | Equals `paid_from_balance_usd + overage_usd` (`cost_usd - covered_by_credits_usd`).                                                            |
+
+Each item in `days[].items[]` carries a `pricing` mode:
+
+- `metered`: ordinary priced usage settled at your effective rate.
+- `included_free`: usage on a free tier or inside a contracted fixed-zero free window (`cost_usd: "0"`, delivered `quantity` preserved).
+- `deferred_to_invoice`: usage metered at `$0` at call time and priced on a period-end invoice line (`cost_usd: "0"`, delivered `quantity` preserved).
+
+<Note>
+  Invoices remain authoritative (`pricing_basis.invoice_authoritative: true`).
+  Enterprise invoices may additionally include monthly minimums, fixed platform
+  fees, overage premiums, deferred invoice lines, invoice offsets, and manual
+  adjustments, and may use a non-UTC calendar indicated by `invoice_timezone`.
+</Note>
+
+## Scheduled polling and restatements
+
+- Days are bucketed in **UTC** (`timezone: "UTC"`).
+- `days[].is_partial` is `true` only for the current in-progress UTC day.
+- Past days can be restated due to refunds, delayed settlement, or credit adjustments. Re-pull the **trailing 7 days** on each scheduled run and compare `days[].last_changed_at` to detect updates.
+- By default (`include_empty_days=true`), every UTC date in `[from, to]` is returned, emitting a zero-cost day object (`cost_usd: "0"`, `items: []`) for days with no usage.
+- Historical pre-ledger days migrated from legacy usage counters have `source: "legacy_stats"` and `null` funding-split fields (`covered_by_credits_usd`, `paid_from_balance_usd`, `overage_usd`, `net_of_credits_usd`). Dates prior to retained history return `available: false` and `cost_usd: null`.
+
+## Filtering and grouping
+
+- `from` / `to`: inclusive UTC dates (`YYYY-MM-DD`). Defaults to the last 30 days ending today (UTC).
+- `group_by`: `sku` (default, breaks down by product, canonical model, optional category, SKU, unit, and pricing mode) or `product` (rolls up per product and pricing mode).
+- `product`: optional comma-separated filter (for example `tts,asr`).
+- `model`: optional comma-separated canonical model filter (for example `s3-pro,s2-pro`).
+
+## Limits
+
+- Maximum `90` days per request (`to - from + 1 <= 90`).
+- Lookback up to `730` days before today (UTC).
+- Maximum `10,000` breakdown items per response (`400 result_too_large` if exceeded; narrow the date range, pass filters, or use `group_by=product`).
+- Rate limit: `60` requests per minute per team (`429 rate_limit_exceeded` with `Retry-After: 60`).
+
+## Errors
+
+| Status | Code / cause                                                                                   | What to do                                                                  |
+| ------ | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `400`  | `result_too_large`: response exceeds 10,000 items                                              | Narrow `from`/`to`, filter by `product`/`model`, or set `group_by=product`. |
+| `401`  | Missing, invalid, expired, or revoked API key                                                  | Check `Authorization: Bearer` header or rotate the key.                     |
+| `403`  | `api_key_scope_forbidden`: scoped key lacks `billing:read`                                     | Use a key with the `billing:read` scope.                                    |
+| `403`  | `team_mismatch`: `team_id` or `x-team-id` does not match the key's team                        | Omit `team_id` or pass the key's own team ID.                               |
+| `403`  | Key creator is not an active `owner`, `admin`, or `billing` member                             | Have a team owner or admin create a new `billing:read` key.                 |
+| `404`  | Team does not exist or has been closed                                                         | Stop the scheduled job.                                                     |
+| `422`  | Invalid `from`/`to` format, `from > to`, future date, range > 90 days, or lookback > 730 days  | Fix the date parameters.                                                    |
+| `429`  | `rate_limit_exceeded`: over 60 requests/min                                                    | Wait `Retry-After` seconds before retrying.                                 |
+| `503`  | `rate_limit_unavailable`, `usage_rollup_pending`, `usage_query_busy`, or `usage_query_timeout` | Retry with backoff after `Retry-After` seconds.                             |
+
+## Request and response
+
+<RequestExample>
+
+```bash cURL
+curl -G "https://api.fish.audio/v1/billing/usage" \
+  -H "Authorization: Bearer $FISH_BILLING_KEY" \
+  --data-urlencode "from=2026-12-01" \
+  --data-urlencode "to=2026-12-16"
+```
+
+```python Python
+import os
+import requests
+
+response = requests.get(
+    "https://api.fish.audio/v1/billing/usage",
+    headers={"Authorization": f"Bearer {os.environ['FISH_BILLING_KEY']}"},
+    params={"from": "2026-12-01", "to": "2026-12-16"},
+    timeout=30,
+)
+response.raise_for_status()
+report = response.json()
+print("Total USD:", report["summary"]["cost_usd"])
+for day in report["days"]:
+    print(day["date"], day["cost_usd"], len(day["items"]))
+```
+
+```javascript JavaScript
+const params = new URLSearchParams({
+  from: "2026-12-01",
+  to: "2026-12-16",
+});
+
+const response = await fetch(
+  `https://api.fish.audio/v1/billing/usage?${params}`,
+  {
+    headers: { Authorization: `Bearer ${process.env.FISH_BILLING_KEY}` },
+  }
+);
+if (!response.ok) {
+  throw new Error(`${response.status}: ${await response.text()}`);
+}
+const report = await response.json();
+console.log("Total USD:", report.summary.cost_usd);
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{
+  "schema_version": "1",
+  "team_id": "5e1c7a9f3b2d4c6e8a0f1b3d5c7e9a2b",
+  "from": "2026-12-15",
+  "to": "2026-12-16",
+  "timezone": "UTC",
+  "invoice_timezone": "UTC",
+  "currency": "USD",
+  "amount_unit": "dollars",
+  "pricing_basis": {
+    "discounts": "after_discounts",
+    "credits": "broken_out",
+    "invoice_authoritative": true,
+    "description": "cost_usd is metered usage valued at your effective rates (after refunds and contracted, tier, or promotional rate discounts), before applying credit packages or prepaid balance. covered_by_credits_usd is the portion covered by included, contract, grant, or trial credit packages; paid_from_balance_usd is debited from prepaid API credit; overage_usd is metered usage beyond credits and balance; net_of_credits_usd equals paid_from_balance_usd + overage_usd. Invoices are authoritative and may additionally include monthly minimums, fixed platform fees, overage premiums, deferred usage lines (pricing='deferred_to_invoice'), invoice offsets, and adjustments. Past days may be restated due to refunds, late usage settlement, or credit adjustments; re-pull the trailing 7 days on each scheduled run. Days with source='legacy_stats' come from pre-ledger historical usage counters where credit/balance/overage splits are null."
+  },
+  "as_of": "2026-12-16T23:10:00Z",
+  "summary": {
+    "cost_usd": "412.5",
+    "covered_by_credits_usd": "100",
+    "paid_from_balance_usd": "12.5",
+    "overage_usd": "300",
+    "net_of_credits_usd": "312.5"
+  },
+  "days": [
+    {
+      "date": "2026-12-15",
+      "available": true,
+      "source": "ledger",
+      "is_partial": false,
+      "last_changed_at": "2026-12-16T00:31:04Z",
+      "cost_usd": "412.5",
+      "covered_by_credits_usd": "100",
+      "paid_from_balance_usd": "12.5",
+      "overage_usd": "300",
+      "net_of_credits_usd": "312.5",
+      "items": [
+        {
+          "product": "tts",
+          "model": "s3-pro",
+          "category": null,
+          "sku": "tts:s3-pro",
+          "unit": "bytes",
+          "pricing": "metered",
+          "quantity": "27500000",
+          "cost_usd": "412.5",
+          "covered_by_credits_usd": "100",
+          "paid_from_balance_usd": "12.5",
+          "overage_usd": "300",
+          "net_of_credits_usd": "312.5"
+        },
+        {
+          "product": "asr",
+          "model": "transcribe-2-pro",
+          "category": null,
+          "sku": "asr:transcribe-2-pro",
+          "unit": "seconds",
+          "pricing": "included_free",
+          "quantity": "112500",
+          "cost_usd": "0",
+          "covered_by_credits_usd": "0",
+          "paid_from_balance_usd": "0",
+          "overage_usd": "0",
+          "net_of_credits_usd": "0"
+        }
+      ]
+    },
+    {
+      "date": "2026-12-16",
+      "available": true,
+      "source": "ledger",
+      "is_partial": true,
+      "last_changed_at": "2026-12-16T23:10:00Z",
+      "cost_usd": "0",
+      "covered_by_credits_usd": "0",
+      "paid_from_balance_usd": "0",
+      "overage_usd": "0",
+      "net_of_credits_usd": "0",
+      "items": []
+    }
+  ]
+}
+```
+
+```json 403 Missing scope
+{
+  "code": "api_key_scope_forbidden",
+  "required_scope": "billing:read",
+  "required_scopes": ["billing:read"],
+  "message": "This API key is missing required scope: billing:read."
+}
+```
+
+```json 422 Invalid range
+{
+  "status": 422,
+  "message": "date range must not exceed 90 days"
+}
+```
+
+```json 429 Rate limited
+{
+  "code": "rate_limit_exceeded",
+  "message": "Too many billing usage requests. Please retry shortly."
+}
+```
+
+</ResponseExample>
