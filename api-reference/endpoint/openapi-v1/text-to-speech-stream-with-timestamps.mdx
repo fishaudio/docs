@@ -318,7 +318,7 @@ curl --fail --no-buffer --request POST \
   --data '{
     "text": "Hello! Welcome to Fish Audio.",
     "reference_id": "933563129e564b19a115bedd57b7406a",
-    "format": "mp3"
+    "format": "opus"
   }'
 ```
 
@@ -334,9 +334,9 @@ result = client.tts.stream_with_timestamps(
     text="Hello! Welcome to Fish Audio.",
     reference_id="933563129e564b19a115bedd57b7406a",
     model="s3-pro",
-    format="mp3",
+    format="opus",
 ).collect()
-Path("speech.mp3").write_bytes(result.audio)
+Path("speech.opus").write_bytes(result.audio)
 # Times are on the complete audio's timeline.
 for segment in result.segments:
     print(f"{segment.start:.2f}-{segment.end:.2f} s  {segment.text}")
@@ -370,7 +370,7 @@ const { body } = await client
       body: {
         text: "Hello! Welcome to Fish Audio.",
         reference_id: "933563129e564b19a115bedd57b7406a",
-        format: "mp3",
+        format: "opus",
       },
     },
     { headers: { model: "s3-pro" } }
@@ -380,13 +380,21 @@ const { body } = await client
 const audio: Buffer[] = [];
 // The latest alignment of each text chunk replaces the one before.
 const latest = new Map<number, StreamEvent>();
-for (const line of new TextDecoder().decode(body).split("\n")) {
-  if (!line.startsWith("data: ")) continue;
-  const event: StreamEvent = JSON.parse(line.slice(6));
+const text = new TextDecoder().decode(body).replace(/\r\n/g, "\n");
+for (const frame of text.split("\n\n")) {
+  let name = "message";
+  let data = "";
+  for (const line of frame.split("\n")) {
+    if (line.startsWith("event:")) name = line.slice(6).trim();
+    if (line.startsWith("data:")) data += line.slice(5).trimStart();
+  }
+  if (name === "error") throw new Error(`Stream failed: ${data}`);
+  if (name !== "message" || data === "") continue;
+  const event: StreamEvent = JSON.parse(data);
   audio.push(Buffer.from(event.audio_base64, "base64"));
   if (event.alignment !== null) latest.set(event.chunk_seq, event);
 }
-await writeFile("speech.mp3", Buffer.concat(audio));
+await writeFile("speech.opus", Buffer.concat(audio));
 for (const event of latest.values()) {
   const offset = event.chunk_audio_offset_sec;
   for (const s of event.alignment!.segments) {
@@ -436,7 +444,7 @@ func main() {
 		Body: map[string]any{
 			"text":         "Hello! Welcome to Fish Audio.",
 			"reference_id": "933563129e564b19a115bedd57b7406a",
-			"format":       "mp3",
+			"format":       "opus",
 		},
 	}, fishaudio.RequestOptions{AdditionalHeaders: map[string]string{"model": "s3-pro"}})
 	if err != nil {
@@ -447,9 +455,21 @@ func main() {
 	// The latest alignment of each text chunk replaces the one before.
 	latest := map[int]streamEvent{}
 	order := []int{}
-	for _, line := range strings.Split(string(resp.Body), "\n") {
-		data, ok := strings.CutPrefix(line, "data: ")
-		if !ok {
+	text := strings.ReplaceAll(string(resp.Body), "\r\n", "\n")
+	for _, frame := range strings.Split(text, "\n\n") {
+		name, data := "message", ""
+		for _, line := range strings.Split(frame, "\n") {
+			if v, ok := strings.CutPrefix(line, "event:"); ok {
+				name = strings.TrimSpace(v)
+			}
+			if v, ok := strings.CutPrefix(line, "data:"); ok {
+				data += strings.TrimLeft(v, " ")
+			}
+		}
+		if name == "error" {
+			log.Fatalf("stream failed: %s", data)
+		}
+		if name != "message" || data == "" {
 			continue
 		}
 		var event streamEvent
@@ -468,7 +488,7 @@ func main() {
 			latest[event.ChunkSeq] = event
 		}
 	}
-	if err := os.WriteFile("speech.mp3", audio.Bytes(), 0o644); err != nil {
+	if err := os.WriteFile("speech.opus", audio.Bytes(), 0o644); err != nil {
 		log.Fatal(err)
 	}
 	for _, seq := range order {
@@ -488,7 +508,7 @@ func main() {
 
 ```text 200
 event: message
-data: {"audio_base64":"IAABTBGcn2ycJkL+upBbaPsy…","content":"Hello! Welcome to Fish Audio.","alignment":{"segments":[{"text":"Hello","start":0.0,"end":0.56},{"text":"Welcome","start":0.8,"end":1.28},{"text":"to","start":1.36,"end":1.44},{"text":"Fish","start":1.44,"end":1.84},{"text":"Audio","start":1.84,"end":2.48}],"audio_duration":2.693514739229025},"chunk_seq":0,"chunk_audio_offset_sec":0.0}
+data: {"audio_base64":"T2dnUwAEgOcBAAAAAADT3CPj…","content":"Hello! Welcome to Fish Audio.","alignment":{"segments":[{"text":"Hello","start":0.0,"end":0.48},{"text":"Welcome","start":0.8,"end":1.28},{"text":"to","start":1.28,"end":1.36},{"text":"Fish","start":1.36,"end":1.76},{"text":"Audio","start":1.76,"end":2.4}],"audio_duration":2.6006349206349206},"chunk_seq":0,"chunk_audio_offset_sec":0.0}
 ```
 
 ```json 400 Unknown reference_id
