@@ -34,7 +34,7 @@ All keyword-only:
 | `reference_id`    | `str \| None`                       | `None`        | Voice model id to speak with.                                    |
 | `references`      | `list[ReferenceAudio] \| None`      | `None`        | Inline clone samples; see [voice-cloning.md](voice-cloning.md). |
 | `format`          | `"mp3" \| "wav" \| "pcm" \| "opus"` | `None`        | Output format. `None` uses `config.format` (`TTSConfig` default `"mp3"`). |
-| `latency`         | `"normal" \| "balanced" \| "low"`  | `None`        | `None` uses `config.latency` (`TTSConfig` default `"balanced"`). `normal` = higher quality, `balanced` = faster, `low` = earliest first audio on `s3-pro` (not on `s3-pro-free`). `TTSConfig` accepts `"low"` from 1.8.1. |
+| `latency`         | `"normal" \| "balanced" \| "low"`  | `None`        | `None` uses `config.latency` (`TTSConfig` default `"balanced"`). `normal` = higher quality, `balanced` = faster, `low` = earliest first audio on `s3-pro` (on `s3-pro-free`, accepted without error and runs at `balanced` latency). `TTSConfig` accepts `"low"` from 1.8.1. |
 | `speed`           | `float`                             | —             | Shortcut for prosody speed (0.5–2.0).                            |
 | `language`        | `str \| None`                       | `None`        | BCP-47 tag (`en`, `zh-CN`) for text normalization and word-timestamp alignment, not the voice (1.9.0+). `None` uses `config.language`, and the API then detects it. |
 | `config`          | `TTSConfig`                         | `TTSConfig()` | Reusable bundle of the settings below.                           |
