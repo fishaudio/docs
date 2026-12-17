@@ -230,8 +230,9 @@ test("a fragment runs after the setup block of its language", () => {
   assert.equal(py.setup, "client = OpenAI()");
   assert.equal(py.setupLine, 3);
   assert.ok(isFragment(py));
-  // JavaScript and TypeScript share one setup block.
-  assert.equal(ts.setup, "const client = new OpenAI();");
+  // A TypeScript block needs a TypeScript setup block: a JavaScript one is
+  // not valid where types are, and the other way round.
+  assert.equal(ts.setup, null);
   assert.equal(go.setup, null);
 });
 
@@ -257,4 +258,33 @@ test("example: setup on a Go or shell block is a bad marker", () => {
     );
     assert.match(ex.markerError, /setup works for Python/);
   }
+});
+
+test("a block that uses a name the setup defines is a fragment", () => {
+  const page = [
+    "{/* example: setup */}",
+    "```python",
+    "from acme import init",
+    "provider = init()",
+    "```",
+    "```python",
+    "provider.run()",
+    "```",
+    "{/* example: setup */}",
+    "```ts",
+    'import { Acme } from "acme";',
+    "const acme = new Acme();",
+    "```",
+    "```ts",
+    "await acme.run();",
+    "```",
+    "```ts",
+    'import { Acme } from "acme";',
+    "const other = new Acme();",
+    "```",
+  ].join("\n");
+  const [, py, , ts, whole] = extractExamples("page.mdx", page);
+  assert.ok(isFragment(py));
+  assert.ok(isFragment(ts));
+  assert.ok(!isFragment(whole));
 });

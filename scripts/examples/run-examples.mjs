@@ -167,12 +167,12 @@ export function extractExamples(file, text) {
       continues: !!continues,
       expectsApiError,
       // Run in front of this block, if it is a fragment, instead of the
-      // prelude. JavaScript and TypeScript share a setup block.
-      setup: setups[lang === "ts" ? "js" : lang]?.code ?? null,
-      setupLine: setups[lang === "ts" ? "js" : lang]?.line ?? null,
+      // prelude.
+      setup: setups[lang]?.code ?? null,
+      setupLine: setups[lang]?.line ?? null,
     };
     out.push(ex);
-    if (isSetup) setups[lang === "ts" ? "js" : lang] = ex;
+    if (isSetup) setups[lang] = ex;
   }
   return out;
 }
@@ -226,13 +226,43 @@ function uses(code, name) {
     .some(l => new RegExp(`(?<![\\w.$])${n}\\b(?!\\s*:(?!:))`).test(l));
 }
 
+// The top-level names a setup block defines (its client, its imports).
+function setupNames(code, lang) {
+  const names = new Set();
+  const add = list =>
+    list
+      .split(",")
+      .map(n => n.trim().split(/\s+as\s+/).pop().trim())
+      .filter(n => /^[A-Za-z_$][\w$]*$/.test(n))
+      .forEach(n => names.add(n));
+  for (const line of code.split("\n")) {
+    let m;
+    if (lang === "python") {
+      if ((m = /^([A-Za-z_]\w*)\s*(?::[^=]*)?=(?!=)/.exec(line))) add(m[1]);
+      else if ((m = /^(?:async\s+def|def|class)\s+(\w+)/.exec(line))) add(m[1]);
+      else if ((m = /^from\s+\S+\s+import\s+\(?([^)#]*)/.exec(line))) add(m[1]);
+      else if ((m = /^import\s+([^#]*)/.exec(line)))
+        add(m[1].replace(/\.\w+/g, ""));
+    } else {
+      if ((m = /^(?:export\s+)?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/.exec(line)))
+        add(m[1]);
+      else if ((m = /^import\s+(?:type\s+)?([^"']*?)\s+from\b/.exec(line)))
+        add(m[1].replace(/[{}*]/g, ",").replace(/\btype\s+/g, ""));
+    }
+  }
+  return [...names];
+}
+
 export function isFragment(ex) {
   if (ex.lang === "go") return !/^package\s+main\b/m.test(ex.code);
   const names = PAGE_NAMES[ex.lang];
   if (!names) return false;
-  return names
-    .split(" ")
-    .some(n => uses(ex.code, n) && !defines(ex.code, n, ex.lang));
+  // On a page with a setup block, the names it defines are page names too.
+  const all = [
+    ...names.split(" "),
+    ...(ex.setup ? setupNames(ex.setup, ex.lang) : []),
+  ];
+  return all.some(n => uses(ex.code, n) && !defines(ex.code, n, ex.lang));
 }
 
 // Placeholders a reader replaces with their own values. The runner puts in a
@@ -658,8 +688,9 @@ async function runIn(ex, dir, env, workRoot, fixtures) {
       const name = ex.lang === "ts" ? "example.mts" : "example.mjs";
       await writeFile(path.join(dir, name), pre + code + "\n");
       // Node runs TypeScript by stripping the types, so a complete TypeScript
-      // example is type-checked first: a wrong field type fails it.
-      if (ex.lang === "ts" && !frag) {
+      // example, or a fragment with its page's setup in front, is
+      // type-checked first: a wrong field type fails it.
+      if (ex.lang === "ts" && (!frag || setup)) {
         const tc = await run(
           path.join(workRoot, "node_modules", ".bin", "tsc"),
           [

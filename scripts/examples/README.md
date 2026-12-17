@@ -126,8 +126,10 @@ client is not the Fish Audio SDK's (the prelude makes that one), says:
 ```
 
 It runs as an example itself, and every later fragment in its language on the
-page runs with it in front instead of the prelude. JavaScript and TypeScript
-share one setup block; Go and shell blocks cannot be one.
+page runs with it in front instead of the prelude; a block that uses a name the
+setup block defines counts as a fragment. A TypeScript fragment is type-checked
+together with its setup block. JavaScript and TypeScript blocks each need a
+setup block of their own language; Go and shell blocks cannot be one.
 
 ## Trying a README change
 
@@ -157,6 +159,8 @@ scripts/examples/compare-dev-docs.sh ../fish-audio-python ../fish-audio-typescri
 ## Cost
 
 A full run (every docs page and the three READMEs) cost $0.13 on 2026-12-05,
+before the compatibility pages were added (2026-12-17: about 55 more short
+speech, transcription and Realtime requests a run),
 measured as the change in the test account's balance: about 5 KB of text to
 text to speech, about 65 short transcriptions of a 6-second clip, and the
 sample clips on the free `s3-pro-free` model. Daily, that is about $4 a
