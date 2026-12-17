@@ -57,7 +57,7 @@ Represents a TTS voice that can be used for synthesis.
 - `description` - Detailed description of the voice model
 - `cover_image` - URL to the voice model's cover image
 - `train_mode` - Training mode used. Options: "fast", "full"
-- `state` - Current model state (e.g., "ready", "training", "failed")
+- `state` - Current model state. Options: "created", "training", "trained", "failed"
 - `tags` - List of tags for categorization (e.g., ["male", "english", "young"])
 - `samples` - List of audio samples demonstrating the voice
 - `created_at` - Timestamp when the model was created
@@ -166,8 +166,8 @@ class AgentPromptPatchParam(TypedDict)
 #### system\_prompt
 
 Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-`google/gemma-4-26b-a4b-it`; keeping it under 2000 tokens is recommended for latency
-and cost.
+`google/gemma-4-26b-a4b-it`, 32000 on `realtime-1-mini` when `mode` is `realtime`;
+keeping it under 2000 tokens is recommended for latency and cost.
 
 <a id="fishaudio.types.agents.params.AgentPromptPatchParam.first_message_start"></a>
 
@@ -498,6 +498,23 @@ call. A warm transfer sends the headers on the call the agent places to the
 destination. A cold transfer hands them to the caller's carrier, which decides
 whether to pass them on.
 
+<a id="fishaudio.types.agents.params.AgentTransferDestinationPatchParam.warm_briefing_type"></a>
+
+#### warm\_briefing\_type
+
+How `warm_briefing_instructions` is used. Applies to warm transfers whose
+warm_connect is `confirm` or `briefing`, and is ignored for cold transfers and
+`direct`. `prompt` (the default): the instructions guide the agent, which words the
+briefing itself and adds what it knows about the call. `fixed`: the instructions,
+with `{{variable}}` placeholders filled in, are exactly what the agent says to the
+person who answers, with nothing added. With `briefing`, the caller is connected
+once it is said. With `confirm`, the agent then waits for the person's answer and
+can still tell them more about the call if they ask. When
+`warm_briefing_instructions` is empty, or only whitespace once placeholders are
+filled in, `fixed` works like `prompt`. With `warm_press_keys` on and
+`warm_human_detection` off, the agent first gets through the phone menu and says the
+instructions once a person answers.
+
 <a id="fishaudio.types.agents.params.AgentTransferDestinationPatchParam.warm_human_detection"></a>
 
 #### warm\_human\_detection
@@ -519,10 +536,14 @@ Beta. Key presses on the call in which the agent reaches this destination, for a
 number that an automated phone menu answers before a person does. Applies to warm
 transfers whose warm_connect is `confirm` or `briefing`, and is ignored for cold
 transfers and `direct`. It has no effect while warm_human_detection is true, because
-that setting ends the transfer when a phone menu answers. The time spent in the menu
-counts toward `warm_confirm_timeout_seconds`, so such a destination usually needs a
-longer one. Absent means off. The list of destinations is replaced as a whole, so a
-destination sent without the field has it off.
+that setting ends the transfer when a phone menu answers. With warm_briefing_type
+`fixed`, the agent gets through the menu first and says `warm_briefing_instructions`
+word for word once a person answers, unless that text is empty or only whitespace
+once placeholders are filled in, in which case it words the briefing itself as with
+`prompt`. The time spent in the menu counts toward `warm_confirm_timeout_seconds`,
+so such a destination usually needs a longer one. Absent means off. The list of
+destinations is replaced as a whole, so a destination sent without the field has it
+off.
 
 <a id="fishaudio.types.agents.params.AgentTransferDestinationPatchParam.warm_consult_uses_agent_settings"></a>
 
@@ -536,11 +557,13 @@ turn-taking (response timing: `eagerness`, `response_wait_ms` and
 `interruption_ignore_phrases`) and language (`voice.speaking_language`) settings as
 on the call with the caller. False: that call keeps the older fixed behavior.
 Destinations that existed before this setting were set to false so their behavior
-did not change. Either way the destination can always interrupt the agent on that
-call, whatever `interruptible` is set to. A destination sent without the field keeps
-the value of the existing destination it replaces (same label, else a renamed one
-with the same phone number or SIP URI) and is true when it is new. Send true to
-switch a destination to the agent's settings.
+did not change. Either way the destination can interrupt the agent on that call,
+whatever `interruptible` is set to, except while the agent says
+`warm_briefing_instructions` word for word under warm_briefing_type `fixed`; talking
+over that line does not stop it. A destination sent without the field keeps the
+value of the existing destination it replaces (same label, else a renamed one with
+the same phone number or SIP URI) and is true when it is new. Send true to switch a
+destination to the agent's settings.
 
 <a id="fishaudio.types.agents.params.AgentTransferDestinationPatchParam.auth_username"></a>
 
@@ -1357,10 +1380,9 @@ Replaces the agent's `llm.fallback` for this session, same shape and rules. Each
 class AgentSessionOverridesParam(TypedDict)
 ```
 
-Wire twin of @fishaudio/agent-protocol `SessionOverrides` (session.ts).
-
-Every field must be allow-listed in Agent.overrides_allowed; unauthorized fields
-fail session creation loudly rather than being silently dropped.
+Agent settings to change for this session only. The agent's `overrides_allowed` must
+cover each override; if one is not covered, session creation fails with 400. Without
+an API key, only `language` and `voice_id` can be overridden.
 
 <a id="fishaudio.types.agents.params.AgentSessionOverridesParam.first_message_start"></a>
 
@@ -1393,8 +1415,8 @@ the agent's value.
 #### system\_prompt
 
 Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-`google/gemma-4-26b-a4b-it` (the agent's), same budget as the configured prompt it
-replaces.
+`google/gemma-4-26b-a4b-it`, 32000 on `realtime-1-mini` when `mode` is `realtime`
+(the agent's), same budget as the configured prompt it replaces.
 
 <a id="fishaudio.types.agents.params.AgentSessionOverridesParam.voice_id"></a>
 
@@ -1534,6 +1556,94 @@ class AgentToolPreToolSpeechParam(TypedDict)
 #### message
 
 What to say. Required, and only used, when `mode` is `static`.
+
+<a id="fishaudio.types.agents.params.CallingWindowParam"></a>
+
+## CallingWindowParam Objects
+
+```python
+class CallingWindowParam(TypedDict)
+```
+
+Some weekdays, from `start` up to `end` on the local clock.
+
+<a id="fishaudio.types.agents.params.CallingWindowParam.end"></a>
+
+#### end
+
+Later than `start` on the same day. 24:00 is midnight.
+
+<a id="fishaudio.types.agents.params.CallingHoursParam"></a>
+
+## CallingHoursParam Objects
+
+```python
+class CallingHoursParam(TypedDict)
+```
+
+<a id="fishaudio.types.agents.params.CallingHoursParam.timezone"></a>
+
+#### timezone
+
+The campaign's time zone, an IANA name.
+
+<a id="fishaudio.types.agents.params.CallingHoursParam.contact_timezone"></a>
+
+#### contact\_timezone
+
+Which clock each contact's calling hours are read on. `infer`: the contact's own
+`timezone`, else the zones its number can be in, else the campaign's. `provided`:
+the contact's own `timezone`, else the campaign's. `campaign`: the campaign's for
+everyone.
+
+<a id="fishaudio.types.agents.params.CampaignContactInputParam"></a>
+
+## CampaignContactInputParam Objects
+
+```python
+class CampaignContactInputParam(TypedDict)
+```
+
+One contact to add. A row that cannot be called is left out and named in `rejected`,
+so `timezone` and `start_at` are checked row by row.
+
+<a id="fishaudio.types.agents.params.CampaignContactInputParam.to_number"></a>
+
+#### to\_number
+
+The number to call, in E.164. Spaces, brackets, dots and dashes in it are dropped.
+
+<a id="fishaudio.types.agents.params.CampaignContactInputParam.metadata"></a>
+
+#### metadata
+
+Returned as is on the session of each call to this contact.
+
+<a id="fishaudio.types.agents.params.CampaignContactInputParam.timezone"></a>
+
+#### timezone
+
+The contact's time zone, an IANA name.
+
+<a id="fishaudio.types.agents.params.CampaignContactInputParam.start_at"></a>
+
+#### start\_at
+
+The contact's earliest call, with an offset or Z.
+
+<a id="fishaudio.types.agents.params.CampaignRetryParam"></a>
+
+## CampaignRetryParam Objects
+
+```python
+class CampaignRetryParam(TypedDict)
+```
+
+<a id="fishaudio.types.agents.params.CampaignRetryParam.after_seconds"></a>
+
+#### after\_seconds
+
+Seconds after the call before it ended.
 
 <a id="fishaudio.types.agents.params.ToolHeaderInputParam"></a>
 
@@ -2064,6 +2174,23 @@ call. A warm transfer sends the headers on the call the agent places to the
 destination. A cold transfer hands them to the caller's carrier, which decides
 whether to pass them on.
 
+<a id="fishaudio.types.agents.responses.AgentTransferDestination.warm_briefing_type"></a>
+
+#### warm\_briefing\_type
+
+How `warm_briefing_instructions` is used. Applies to warm transfers whose
+warm_connect is `confirm` or `briefing`, and is ignored for cold transfers and
+`direct`. `prompt` (the default): the instructions guide the agent, which words the
+briefing itself and adds what it knows about the call. `fixed`: the instructions,
+with `{{variable}}` placeholders filled in, are exactly what the agent says to the
+person who answers, with nothing added. With `briefing`, the caller is connected
+once it is said. With `confirm`, the agent then waits for the person's answer and
+can still tell them more about the call if they ask. When
+`warm_briefing_instructions` is empty, or only whitespace once placeholders are
+filled in, `fixed` works like `prompt`. With `warm_press_keys` on and
+`warm_human_detection` off, the agent first gets through the phone menu and says the
+instructions once a person answers.
+
 <a id="fishaudio.types.agents.responses.AgentTransferDestination.warm_human_detection"></a>
 
 #### warm\_human\_detection
@@ -2085,10 +2212,14 @@ Beta. Key presses on the call in which the agent reaches this destination, for a
 number that an automated phone menu answers before a person does. Applies to warm
 transfers whose warm_connect is `confirm` or `briefing`, and is ignored for cold
 transfers and `direct`. It has no effect while warm_human_detection is true, because
-that setting ends the transfer when a phone menu answers. The time spent in the menu
-counts toward `warm_confirm_timeout_seconds`, so such a destination usually needs a
-longer one. Absent means off. The list of destinations is replaced as a whole, so a
-destination sent without the field has it off.
+that setting ends the transfer when a phone menu answers. With warm_briefing_type
+`fixed`, the agent gets through the menu first and says `warm_briefing_instructions`
+word for word once a person answers, unless that text is empty or only whitespace
+once placeholders are filled in, in which case it words the briefing itself as with
+`prompt`. The time spent in the menu counts toward `warm_confirm_timeout_seconds`,
+so such a destination usually needs a longer one. Absent means off. The list of
+destinations is replaced as a whole, so a destination sent without the field has it
+off.
 
 <a id="fishaudio.types.agents.responses.AgentTransferDestination.warm_consult_uses_agent_settings"></a>
 
@@ -2102,11 +2233,13 @@ turn-taking (response timing: `eagerness`, `response_wait_ms` and
 `interruption_ignore_phrases`) and language (`voice.speaking_language`) settings as
 on the call with the caller. False: that call keeps the older fixed behavior.
 Destinations that existed before this setting were set to false so their behavior
-did not change. Either way the destination can always interrupt the agent on that
-call, whatever `interruptible` is set to. A destination sent without the field keeps
-the value of the existing destination it replaces (same label, else a renamed one
-with the same phone number or SIP URI) and is true when it is new. Send true to
-switch a destination to the agent's settings.
+did not change. Either way the destination can interrupt the agent on that call,
+whatever `interruptible` is set to, except while the agent says
+`warm_briefing_instructions` word for word under warm_briefing_type `fixed`; talking
+over that line does not stop it. A destination sent without the field keeps the
+value of the existing destination it replaces (same label, else a renamed one with
+the same phone number or SIP URI) and is true when it is new. Send true to switch a
+destination to the agent's settings.
 
 <a id="fishaudio.types.agents.responses.AgentTransferDestination.auth_username"></a>
 
@@ -2852,6 +2985,26 @@ menu could not run (a resumed conversation or no SIP caller). `value` is what th
 menu variable received: the chosen option's value, or the fallback value when the
 caller never made a valid choice.
 
+<a id="fishaudio.types.agents.responses.SessionCampaign"></a>
+
+## SessionCampaign Objects
+
+```python
+class SessionCampaign(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.SessionCampaign.attempt"></a>
+
+#### attempt
+
+Which call to this contact this is, from 1.
+
+<a id="fishaudio.types.agents.responses.SessionCampaign.callback"></a>
+
+#### callback
+
+A call to this contact before this one asked to be called back.
+
 <a id="fishaudio.types.agents.responses.AgentSessionSilenceWindow"></a>
 
 ## AgentSessionSilenceWindow Objects
@@ -3323,9 +3476,10 @@ How the conversation went, derived from `status` and `end_reason`. Current value
 `active` is still going; `resolved` ended normally, which does not mean the caller's
 problem was solved; `escalated` was transferred to a person; `missed` is a call
 nobody connected to, or one the caller left before the agent started; `error` is a
-conversation the platform ended because something failed. New values may be added,
-so treat an unknown value as a status you do not recognise rather than an error.
-Filter the list with `conversation_status`, which accepts only the values above.
+conversation the platform ended because something failed; `deleted` is a session
+your team deleted (see `deleted_at`). New values may be added, so treat an unknown
+value as a status you do not recognise rather than an error. Filter the list with
+`conversation_status`, which accepts every value above but `deleted`.
 
 <a id="fishaudio.types.agents.responses.AgentSession.rejection_reason"></a>
 
@@ -3418,6 +3572,23 @@ six decimals, for example `0.066500`: the price of silence_duration_seconds at t
 session's own agent minute, less what they were billed. Null whenever
 silence_duration_seconds is null.
 
+<a id="fishaudio.types.agents.responses.AgentSession.deleted_at"></a>
+
+#### deleted\_at
+
+When your team deleted the session, as an RFC 3339 timestamp in UTC. Null on a
+session that was not deleted. A deleted session stays in the list and in `total`.
+Its `conversation_status` is `deleted` and it keeps `session_id`, `agent_id`,
+`agent_name`, `status`, `source`, `direction`, `created_at` and `campaign`. Every
+other field is null or empty, and its detail has no items, analysis or recording.
+
+<a id="fishaudio.types.agents.responses.AgentSession.campaign"></a>
+
+#### campaign
+
+The outbound campaign that placed this call and the contact it called. Null on every
+other session.
+
 <a id="fishaudio.types.agents.responses.AgentSession.silence_windows"></a>
 
 #### silence\_windows
@@ -3435,6 +3606,38 @@ is null.
 Per-turn latency, ascending by `turn_id`. Only returned when `include=turns` is set;
 null otherwise. A turn's messages and tool calls are in `items` with the same
 `turn_id`.
+
+<a id="fishaudio.types.agents.responses.AgentSessionDeleteOutcome"></a>
+
+## AgentSessionDeleteOutcome Objects
+
+```python
+class AgentSessionDeleteOutcome(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.AgentSessionDeleteOutcome.outcome"></a>
+
+#### outcome
+
+What happened to this session. `deleted`: the session is deleted, by this request or
+an earlier one. `not_found`: your team has no session with this ID. `in_progress`:
+the call, or the work that follows it, is still running, so the session was not
+deleted. Send the request again shortly. `failed`: the session could not be deleted
+this time and was left unchanged. Treat a value you do not know as not deleted.
+
+<a id="fishaudio.types.agents.responses.AgentSessionDeleteResult"></a>
+
+## AgentSessionDeleteResult Objects
+
+```python
+class AgentSessionDeleteResult(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.AgentSessionDeleteResult.results"></a>
+
+#### results
+
+One result per requested session ID, in the order the IDs were first listed.
 
 <a id="fishaudio.types.agents.responses.AgentSessionListenToken"></a>
 
@@ -3476,9 +3679,10 @@ How the conversation went, derived from `status` and `end_reason`. Current value
 `active` is still going; `resolved` ended normally, which does not mean the caller's
 problem was solved; `escalated` was transferred to a person; `missed` is a call
 nobody connected to, or one the caller left before the agent started; `error` is a
-conversation the platform ended because something failed. New values may be added,
-so treat an unknown value as a status you do not recognise rather than an error.
-Filter the list with `conversation_status`, which accepts only the values above.
+conversation the platform ended because something failed; `deleted` is a session
+your team deleted (see `deleted_at`). New values may be added, so treat an unknown
+value as a status you do not recognise rather than an error. Filter the list with
+`conversation_status`, which accepts every value above but `deleted`.
 
 <a id="fishaudio.types.agents.responses.AgentSessionSummary.rejection_reason"></a>
 
@@ -3571,6 +3775,23 @@ six decimals, for example `0.066500`: the price of silence_duration_seconds at t
 session's own agent minute, less what they were billed. Null whenever
 silence_duration_seconds is null.
 
+<a id="fishaudio.types.agents.responses.AgentSessionSummary.deleted_at"></a>
+
+#### deleted\_at
+
+When your team deleted the session, as an RFC 3339 timestamp in UTC. Null on a
+session that was not deleted. A deleted session stays in the list and in `total`.
+Its `conversation_status` is `deleted` and it keeps `session_id`, `agent_id`,
+`agent_name`, `status`, `source`, `direction`, `created_at` and `campaign`. Every
+other field is null or empty, and its detail has no items, analysis or recording.
+
+<a id="fishaudio.types.agents.responses.AgentSessionSummary.campaign"></a>
+
+#### campaign
+
+The outbound campaign that placed this call and the contact it called. Null on every
+other session.
+
 <a id="fishaudio.types.agents.responses.AgentSessionToken"></a>
 
 ## AgentSessionToken Objects
@@ -3579,7 +3800,7 @@ silence_duration_seconds is null.
 class AgentSessionToken(APIModel)
 ```
 
-Wire twin of @fishaudio/agent-protocol `SessionToken` (session.ts); keep in sync.
+A created session and what a client needs to join it.
 
 <a id="fishaudio.types.agents.responses.AgentTemplateLocaleText"></a>
 
@@ -3667,8 +3888,8 @@ class AgentPromptPatch(APIModel)
 #### system\_prompt
 
 Limited to 64000 tokens (o200k_base), 32000 when `llm.model` is
-`google/gemma-4-26b-a4b-it`; keeping it under 2000 tokens is recommended for latency
-and cost.
+`google/gemma-4-26b-a4b-it`, 32000 on `realtime-1-mini` when `mode` is `realtime`;
+keeping it under 2000 tokens is recommended for latency and cost.
 
 <a id="fishaudio.types.agents.responses.AgentPromptPatch.first_message_start"></a>
 
@@ -4018,6 +4239,23 @@ call. A warm transfer sends the headers on the call the agent places to the
 destination. A cold transfer hands them to the caller's carrier, which decides
 whether to pass them on.
 
+<a id="fishaudio.types.agents.responses.AgentTransferDestinationPatch.warm_briefing_type"></a>
+
+#### warm\_briefing\_type
+
+How `warm_briefing_instructions` is used. Applies to warm transfers whose
+warm_connect is `confirm` or `briefing`, and is ignored for cold transfers and
+`direct`. `prompt` (the default): the instructions guide the agent, which words the
+briefing itself and adds what it knows about the call. `fixed`: the instructions,
+with `{{variable}}` placeholders filled in, are exactly what the agent says to the
+person who answers, with nothing added. With `briefing`, the caller is connected
+once it is said. With `confirm`, the agent then waits for the person's answer and
+can still tell them more about the call if they ask. When
+`warm_briefing_instructions` is empty, or only whitespace once placeholders are
+filled in, `fixed` works like `prompt`. With `warm_press_keys` on and
+`warm_human_detection` off, the agent first gets through the phone menu and says the
+instructions once a person answers.
+
 <a id="fishaudio.types.agents.responses.AgentTransferDestinationPatch.warm_human_detection"></a>
 
 #### warm\_human\_detection
@@ -4039,10 +4277,14 @@ Beta. Key presses on the call in which the agent reaches this destination, for a
 number that an automated phone menu answers before a person does. Applies to warm
 transfers whose warm_connect is `confirm` or `briefing`, and is ignored for cold
 transfers and `direct`. It has no effect while warm_human_detection is true, because
-that setting ends the transfer when a phone menu answers. The time spent in the menu
-counts toward `warm_confirm_timeout_seconds`, so such a destination usually needs a
-longer one. Absent means off. The list of destinations is replaced as a whole, so a
-destination sent without the field has it off.
+that setting ends the transfer when a phone menu answers. With warm_briefing_type
+`fixed`, the agent gets through the menu first and says `warm_briefing_instructions`
+word for word once a person answers, unless that text is empty or only whitespace
+once placeholders are filled in, in which case it words the briefing itself as with
+`prompt`. The time spent in the menu counts toward `warm_confirm_timeout_seconds`,
+so such a destination usually needs a longer one. Absent means off. The list of
+destinations is replaced as a whole, so a destination sent without the field has it
+off.
 
 <a id="fishaudio.types.agents.responses.AgentTransferDestinationPatch.warm_consult_uses_agent_settings"></a>
 
@@ -4056,11 +4298,13 @@ turn-taking (response timing: `eagerness`, `response_wait_ms` and
 `interruption_ignore_phrases`) and language (`voice.speaking_language`) settings as
 on the call with the caller. False: that call keeps the older fixed behavior.
 Destinations that existed before this setting were set to false so their behavior
-did not change. Either way the destination can always interrupt the agent on that
-call, whatever `interruptible` is set to. A destination sent without the field keeps
-the value of the existing destination it replaces (same label, else a renamed one
-with the same phone number or SIP URI) and is true when it is new. Send true to
-switch a destination to the agent's settings.
+did not change. Either way the destination can interrupt the agent on that call,
+whatever `interruptible` is set to, except while the agent says
+`warm_briefing_instructions` word for word under warm_briefing_type `fixed`; talking
+over that line does not stop it. A destination sent without the field keeps the
+value of the existing destination it replaces (same label, else a renamed one with
+the same phone number or SIP URI) and is true when it is new. Send true to switch a
+destination to the agent's settings.
 
 <a id="fishaudio.types.agents.responses.AgentTransferDestinationPatch.auth_username"></a>
 
@@ -5801,6 +6045,12 @@ E.164. An empty string on web sessions and when the number is withheld.
 
 Reserved. Always null today.
 
+<a id="fishaudio.types.agents.responses.WebhookSession.campaign"></a>
+
+#### campaign
+
+The campaign that placed the call. Null on every other session.
+
 <a id="fishaudio.types.agents.responses.WebhookSession.started_at"></a>
 
 #### started\_at
@@ -5957,6 +6207,272 @@ class CallLlmFallbackEvent(APIModel)
 #### event\_id
 
 The same on every endpoint and every retry of this event. Use it to drop duplicates.
+
+<a id="fishaudio.types.agents.responses.CallingWindow"></a>
+
+## CallingWindow Objects
+
+```python
+class CallingWindow(APIModel)
+```
+
+Some weekdays, from `start` up to `end` on the local clock.
+
+<a id="fishaudio.types.agents.responses.CallingWindow.end"></a>
+
+#### end
+
+Later than `start` on the same day. 24:00 is midnight.
+
+<a id="fishaudio.types.agents.responses.CallingHours"></a>
+
+## CallingHours Objects
+
+```python
+class CallingHours(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.CallingHours.timezone"></a>
+
+#### timezone
+
+The campaign's time zone, an IANA name.
+
+<a id="fishaudio.types.agents.responses.CallingHours.contact_timezone"></a>
+
+#### contact\_timezone
+
+Which clock each contact's calling hours are read on. `infer`: the contact's own
+`timezone`, else the zones its number can be in, else the campaign's. `provided`:
+the contact's own `timezone`, else the campaign's. `campaign`: the campaign's for
+everyone.
+
+<a id="fishaudio.types.agents.responses.CampaignRetry"></a>
+
+## CampaignRetry Objects
+
+```python
+class CampaignRetry(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.CampaignRetry.after_seconds"></a>
+
+#### after\_seconds
+
+Seconds after the call before it ended.
+
+<a id="fishaudio.types.agents.responses.CampaignNextCall"></a>
+
+## CampaignNextCall Objects
+
+```python
+class CampaignNextCall(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.CampaignNextCall.at"></a>
+
+#### at
+
+The earliest instant of the call, moved into the calling hours.
+
+<a id="fishaudio.types.agents.responses.CampaignNextCall.callback"></a>
+
+#### callback
+
+The contact asked to be called back.
+
+<a id="fishaudio.types.agents.responses.Campaign"></a>
+
+## Campaign Objects
+
+```python
+class Campaign(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.Campaign.pause_reason"></a>
+
+#### pause\_reason
+
+Paused only: `manual`, or the reason a dial was refused with, as on the phone calls
+API.
+
+<a id="fishaudio.types.agents.responses.Campaign.stop_reason"></a>
+
+#### stop\_reason
+
+Stopped only: `manual` or `end_at_reached`.
+
+<a id="fishaudio.types.agents.responses.Campaign.next_call"></a>
+
+#### next\_call
+
+Running with no call under way: the call the campaign waits for, the earliest one of
+the contacts still to call. Null when a contact is due now. Only the list and the
+read of one campaign work it out.
+
+<a id="fishaudio.types.agents.responses.CampaignCall"></a>
+
+## CampaignCall Objects
+
+```python
+class CampaignCall(APIModel)
+```
+
+One call to a contact. The values are the session's.
+
+<a id="fishaudio.types.agents.responses.CampaignCall.voicemail_message_left"></a>
+
+#### voicemail\_message\_left
+
+True when a voicemail answered and the agent said its voicemail message to it. False
+on a voicemail it hung up on and on every other answered call. Null on a call that
+was not answered or has not been read yet.
+
+<a id="fishaudio.types.agents.responses.CampaignContact"></a>
+
+## CampaignContact Objects
+
+```python
+class CampaignContact(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.CampaignContact.next_attempt_at"></a>
+
+#### next\_attempt\_at
+
+Pending only: the earliest instant of the next call, moved into the calling hours.
+
+<a id="fishaudio.types.agents.responses.CampaignContactSummary"></a>
+
+## CampaignContactSummary Objects
+
+```python
+class CampaignContactSummary(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.CampaignContactSummary.next_attempt_at"></a>
+
+#### next\_attempt\_at
+
+Pending only: the earliest instant of the next call, moved into the calling hours.
+
+<a id="fishaudio.types.agents.responses.CampaignContactRejection"></a>
+
+## CampaignContactRejection Objects
+
+```python
+class CampaignContactRejection(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.CampaignContactRejection.index"></a>
+
+#### index
+
+The row's position in `contacts`, from 0.
+
+<a id="fishaudio.types.agents.responses.CampaignContactRejection.contact_id"></a>
+
+#### contact\_id
+
+`duplicate`: the contact already there.
+
+<a id="fishaudio.types.agents.responses.CampaignContactRejection.variables"></a>
+
+#### variables
+
+`missing_dynamic_variables`: the names.
+
+<a id="fishaudio.types.agents.responses.DoNotCallAddResult"></a>
+
+## DoNotCallAddResult Objects
+
+```python
+class DoNotCallAddResult(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.DoNotCallAddResult.added"></a>
+
+#### added
+
+Numbers put on the list by this request.
+
+<a id="fishaudio.types.agents.responses.DoNotCallAddResult.already_listed"></a>
+
+#### already\_listed
+
+Numbers that were on it already.
+
+<a id="fishaudio.types.agents.responses.DoNotCallAddResult.invalid"></a>
+
+#### invalid
+
+Values that are not phone numbers in E.164, as sent.
+
+<a id="fishaudio.types.agents.responses.DoNotCallEntry"></a>
+
+## DoNotCallEntry Objects
+
+```python
+class DoNotCallEntry(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.DoNotCallEntry.phone_number"></a>
+
+#### phone\_number
+
+The number, in E.164.
+
+<a id="fishaudio.types.agents.responses.DoNotCallEntry.source"></a>
+
+#### source
+
+How the number got on the list. `call`: the person asked not to be called again
+during an outbound call. `manual`: added in the console. `api`: added through this
+API.
+
+<a id="fishaudio.types.agents.responses.DoNotCallEntry.session_id"></a>
+
+#### session\_id
+
+The call the request was made in (`call`).
+
+<a id="fishaudio.types.agents.responses.DoNotCallEntry.created_by"></a>
+
+#### created\_by
+
+The user who added it (`manual`).
+
+<a id="fishaudio.types.agents.responses.DoNotCallEntry.created_at"></a>
+
+#### created\_at
+
+When it was added, UTC.
+
+<a id="fishaudio.types.agents.responses.DoNotCallRemoveResult"></a>
+
+## DoNotCallRemoveResult Objects
+
+```python
+class DoNotCallRemoveResult(APIModel)
+```
+
+<a id="fishaudio.types.agents.responses.DoNotCallRemoveResult.removed"></a>
+
+#### removed
+
+Numbers taken off the list.
+
+<a id="fishaudio.types.agents.responses.DoNotCallRemoveResult.not_listed"></a>
+
+#### not\_listed
+
+Numbers that were not on it.
+
+<a id="fishaudio.types.agents.responses.DoNotCallRemoveResult.invalid"></a>
+
+#### invalid
+
+Values that are not phone numbers in E.164, as sent.
 
 <a id="fishaudio.types.agents.responses.IntegrationCredential"></a>
 
@@ -7094,7 +7610,16 @@ The agent's voice.
 class DuplexTurns(_Settings)
 ```
 
-Which turn events the server sends. Each is False on the server unless set.
+Turn detection and transcription.
+
+The server defaults each flag to False except ``transcription``, which
+defaults to True.
+
+In audio-only mode, ``audio_start_ms`` and ``audio_end_ms`` measure
+milliseconds from the first input sample. They include every audio frame
+the SDK sends, including any silence it adds. To slice your own audio,
+pass ``silence_fill=False`` to ``converse`` and send any silence yourself:
+your code never sees the silence the SDK adds.
 
 **Attributes**:
 
@@ -7104,6 +7629,10 @@ Which turn events the server sends. Each is False on the server unless set.
   the agent speaks
 - `interim` - ``turn.interim`` drafts of the caller's words, for captions
 - `speech_started` - ``turn.speech_started`` and ``turn.speech_ended``
+- `transcription` - Set to False for audio-only turn detection
+- `eagerness` - Only with ``transcription=False``: with transcription on,
+  the server refuses the session (``invalid_session_start``). "low"
+  waits longer than "default" before ending a turn
 
 <a id="fishaudio.types.duplex.DuplexBackchannel"></a>
 
@@ -7237,6 +7766,14 @@ class DuplexTurnEagerEvent(_Event)
 
 The caller paused and may be done. Start your reply with ``for_=eager_id``.
 
+**Attributes**:
+
+- `text` - The caller's words; None when transcription is off
+- `audio_start_ms` - Where the turn starts in the caller audio sent, in ms
+  (see ``DuplexTurns``); None when transcription is on
+- `audio_end_ms` - Where it ends, from the same start; None when
+  transcription is on
+
 <a id="fishaudio.types.duplex.DuplexTurnResumedEvent"></a>
 
 ## DuplexTurnResumedEvent Objects
@@ -7259,6 +7796,11 @@ The caller's turn is final.
 
 **Attributes**:
 
+- `text` - The caller's words; None when transcription is off
+- `audio_start_ms` - Where the turn starts in the caller audio sent, in ms
+  (see ``DuplexTurns``); None when transcription is on
+- `audio_end_ms` - Where it ends, from the same start; None when
+  transcription is on
 - `kind` - "turn", or "aside" (it should not cancel a committed reply)
 - `approved_eager_id` - The eager turn this commits, if any: a reply sent
   for it is released
@@ -7288,6 +7830,10 @@ class DuplexTurnBackchannelEvent(_Event)
 
 The caller acknowledged the agent ("mm-hm") while it spoke.
 
+**Attributes**:
+
+- `text` - The caller's words; None when transcription is off
+
 <a id="fishaudio.types.duplex.DuplexTurnInterimEvent"></a>
 
 ## DuplexTurnInterimEvent Objects
@@ -7307,6 +7853,12 @@ class DuplexTurnSpeechStartedEvent(_Event)
 ```
 
 The server began tracking a caller sound (not necessarily a turn).
+
+**Attributes**:
+
+- `at_ms` - When, on the session's output clock
+- `audio_start_ms` - Where the sound starts in the caller audio sent, in ms
+  (see ``DuplexTurns``); None when transcription is on
 
 <a id="fishaudio.types.duplex.DuplexTurnSpeechEndedEvent"></a>
 
