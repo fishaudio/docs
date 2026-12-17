@@ -32,19 +32,21 @@ This page covers the whole API. The Voice Agents API (`/v1/agent/*`) has more ca
 
 ## Status codes
 
-| Status | Meaning | What to do | SDK retries |
-|---|---|---|---|
-| `400` | Bad request: invalid parameters, or a `reference_id` / voice that doesn't exist | Fix the request; read the `message`. | No |
-| `401` | Invalid or missing API key (`missing_api_key`, `invalid_api_key`), or an invalid, used or expired `ek-fish-` token | Send `Authorization: Bearer <key>`; check it on [API Keys](https://fish.audio/app/api-keys). For a token, mint a new one. | No |
-| `402` | No API credit for the model you called (`insufficient_balance`), or the API key reached its USD spend limit (`x-fish-error-code: api_key_spend_limit_exceeded`) | On a $0 balance, use the model `s3-pro-free`. For paid models, add API credit on [API Billing](https://fish.audio/app/developers/billing/). New developer accounts may receive a one-time free API credit on [Get Started](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=errors&utm_content=signup-credit), which works with every model. For a per-key spend cap, raise or reset the key's limit on [API Keys](https://fish.audio/app/api-keys) or inspect remaining budget via [`GET /apikey/self`](/api-reference/endpoint/apikey/get-self-api-key). | No |
-| `403` | Not permitted for this key, scope, origin, or resource | On inference routes, inspect the `x-fish-error-code` (`insufficient_scope`, `origin_not_allowed`) and `x-fish-required-scope` headers; on most platform routes, inspect `code: api_key_scope_forbidden` and `required_scopes` (`GET /v1/audit-logs` returns `{ status, message }`). See [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes) and [Ephemeral Tokens](/developer-guide/getting-started/ephemeral-tokens). | No |
-| `404` | Resource not found, for example a voice model on `GET /model/{id}` (text to speech with an unknown `reference_id` returns `400`) | Verify the ID in the path. | No |
-| `409` | A conflict, for example an outbound call whose `Idempotency-Key` is still in use by its first request (`idempotency_key_conflict`) | See [Agent errors](/api-reference/agent-errors#409-conflicts). | Some calls, see [Retries](#retries) |
-| `413` | Request body too large | Send a smaller request body. | No |
-| `415` | Unsupported `Content-Type` for the endpoint | Send the `Content-Type` the endpoint documents, for example JSON or MessagePack for text to speech and `multipart/form-data` for file uploads such as `POST /v1/asr` and `POST /model`. | No |
-| `422` | Invalid query parameters or form fields on some endpoints, for example `GET /model?page_size=0` or `POST /model` without `title`. The response can add `errors`, a list of `{ field, in, code, message }`; it is not always present | Fix the request; when `errors` is present, fix each listed field (`in` says where it was sent: `query`, `body`, `header`). | No |
-| `429` | Too many requests, for example when your account is at its [concurrency limit](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits) (`concurrency_exceeded`) | Back off and retry (see below). | Some calls, see [Retries](#retries) |
-| `5xx` | Server error | Retry with backoff; if it persists, contact support. | Some calls, see [Retries](#retries) |
+The SDKs retry only a failed connection, `408`, `429`, `5xx` and one kind of `409`, and only for some calls (see [Retries](#retries)). Every other status reaches your code at once.
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `400` | Bad request: invalid parameters, or a `reference_id` / voice that doesn't exist | Fix the request; read the `message`. |
+| `401` | Invalid or missing API key (`missing_api_key`, `invalid_api_key`), or an invalid, used or expired `ek-fish-` token | Send `Authorization: Bearer <key>`; check it on [API Keys](https://fish.audio/app/api-keys). For a token, mint a new one. |
+| `402` | No API credit for the model you called (`insufficient_balance`), or the API key reached its USD spend limit (`x-fish-error-code: api_key_spend_limit_exceeded`) | On a $0 balance, use the model `s3-pro-free`. For paid models, add API credit on [API Billing](https://fish.audio/app/developers/billing/). New developer accounts may receive a one-time free API credit on [Get Started](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=errors&utm_content=signup-credit), which works with every model. For a per-key spend cap, raise or reset the key's limit on [API Keys](https://fish.audio/app/api-keys) or inspect remaining budget via [`GET /apikey/self`](/api-reference/endpoint/apikey/get-self-api-key). |
+| `403` | Not permitted for this key, scope, origin, or resource | On inference routes, inspect the `x-fish-error-code` (`insufficient_scope`, `origin_not_allowed`) and `x-fish-required-scope` headers; on most platform routes, inspect `code: api_key_scope_forbidden` and `required_scopes` (`GET /v1/audit-logs` returns `{ status, message }`). See [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes) and [Ephemeral Tokens](/developer-guide/getting-started/ephemeral-tokens). |
+| `404` | Resource not found, for example a voice model on `GET /model/{id}` (text to speech with an unknown `reference_id` returns `400`) | Verify the ID in the path. |
+| `409` | A conflict, for example an outbound call whose `Idempotency-Key` is still in use by its first request (`idempotency_key_conflict`) | See [Agent errors](/api-reference/agent-errors#409-conflicts). The SDKs retry it for some calls, see [Retries](#retries). |
+| `413` | Request body too large | Send a smaller request body. |
+| `415` | Unsupported `Content-Type` for the endpoint | Send the `Content-Type` the endpoint documents, for example JSON or MessagePack for text to speech and `multipart/form-data` for file uploads such as `POST /v1/asr` and `POST /model`. |
+| `422` | Invalid query parameters or form fields on some endpoints, for example `GET /model?page_size=0` or `POST /model` without `title`. The response can add `errors`, a list of `{ field, in, code, message }`; it is not always present | Fix the request; when `errors` is present, fix each listed field (`in` says where it was sent: `query`, `body`, `header`). |
+| `429` | Too many requests, for example when your account is at its [concurrency limit](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits) (`concurrency_exceeded`) | Back off and retry (see below). The SDKs retry it for some calls, see [Retries](#retries). |
+| `5xx` | Server error | Retry with backoff; if it persists, contact support. The SDKs retry it for some calls, see [Retries](#retries). |
 
 ## Machine codes
 
@@ -269,14 +271,38 @@ try {
 
 Every status error carries what the API sent besides the status. For a refused WebSocket upgrade, Python keeps no body and Go at most 1,024 bytes of it, so read the status and headers there:
 
-| | Python | JavaScript | Go |
-|---|---|---|---|
-| Response headers | `e.headers` | `err.rawResponse?.headers` | `Header` |
-| `x-fish-error-code` | `e.error_code` | `headers.get("x-fish-error-code")` | `Header.Get("x-fish-error-code")` |
-| Body `reason`, else `code` | `e.reason` | `err.reason` | `Reason` |
-| Wait asked for, in seconds | `e.retry_after` | `err.retryAfter` | `RetryAfter.Get()`, a `time.Duration` |
-| Request ID | `e.request_id` | `err.requestId` | `RequestID` |
-| Field errors of a `422` | `e.errors` | `err.errors` | `Errors` |
+<Tabs>
+  <Tab title="Python">
+    | What | Attribute |
+    |---|---|
+    | Response headers | `e.headers` |
+    | `x-fish-error-code` | `e.error_code` |
+    | Body `reason`, else `code` | `e.reason` |
+    | Wait asked for, in seconds | `e.retry_after` |
+    | Request ID | `e.request_id` |
+    | Field errors of a `422` | `e.errors` |
+  </Tab>
+  <Tab title="JavaScript">
+    | What | Property |
+    |---|---|
+    | Response headers | `err.rawResponse?.headers` |
+    | `x-fish-error-code` | `headers.get("x-fish-error-code")` |
+    | Body `reason`, else `code` | `err.reason` |
+    | Wait asked for, in seconds | `err.retryAfter` |
+    | Request ID | `err.requestId` |
+    | Field errors of a `422` | `err.errors` |
+  </Tab>
+  <Tab title="Go">
+    | What | Field of `*APIError` |
+    |---|---|
+    | Response headers | `Header` |
+    | `x-fish-error-code` | `Header.Get("x-fish-error-code")` |
+    | Body `reason`, else `code` | `Reason` |
+    | Wait asked for | `RetryAfter.Get()`, a `time.Duration` |
+    | Request ID | `RequestID` |
+    | Field errors of a `422` | `Errors` |
+  </Tab>
+</Tabs>
 
 This request sends a key that is not valid, and prints the status, the machine code and the trace ID:
 
