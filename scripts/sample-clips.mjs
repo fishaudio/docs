@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Regenerates the audio clips that pages play next to an example
 // (<AudioClip> under a code block). Each clip is the real output of the
-// request the page shows: same endpoint, headers and JSON body, saved as the
-// API returns it, with no re-encoding.
+// request the page shows: same endpoint, headers and JSON body. The audio
+// frames are kept as the API returns them, with no re-encoding; ffmpeg only
+// adds an MP3 info header (`-c:a copy`), without which a browser may show
+// the length as unknown. Needs ffmpeg on PATH.
 //
 // When an example changes, change its entry below to match the page, then run:
 //
@@ -13,7 +15,8 @@
 // (never a cloned real person), short text, under 100 KB. Commit the MP3s in
 // samples/ together with the page change.
 
-import { writeFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -71,7 +74,16 @@ for (const [name, clip] of Object.entries(clips)) {
   }
   const audio = Buffer.from(await res.arrayBuffer());
   const file = path.join(root, "samples", `${name}.mp3`);
-  await writeFile(file, audio);
+  const remux = spawnSync(
+    "ffmpeg",
+    ["-v", "error", "-y", "-i", "pipe:0", "-map_metadata", "-1", "-c:a", "copy", "-write_xing", "1", "-id3v2_version", "0", file],
+    { input: audio },
+  );
+  if (remux.status !== 0) {
+    console.error(`${name}: ffmpeg failed: ${remux.error?.message ?? remux.stderr}`);
+    failed = true;
+    continue;
+  }
   const kb = Math.round((await stat(file)).size / 1024);
   console.log(`${name}: samples/${name}.mp3, ${kb} KB (${clip.page})`);
   if (kb > 100) console.warn(`${name}: over 100 KB, shorten the example text`);
