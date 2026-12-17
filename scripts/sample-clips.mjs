@@ -15,7 +15,7 @@
 // (never a cloned real person), short text, under 100 KB. Commit the MP3s in
 // samples/ together with the page change.
 
-import { stat } from "node:fs/promises";
+import { rename, rm, stat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -55,6 +55,11 @@ for (const name of wanted) {
   }
 }
 
+if (spawnSync("ffmpeg", ["-version"]).status !== 0) {
+  console.error("ffmpeg not found on PATH; install it first (no request was sent).");
+  process.exit(1);
+}
+
 let failed = false;
 for (const [name, clip] of Object.entries(clips)) {
   if (wanted.length && !wanted.includes(name)) continue;
@@ -74,16 +79,19 @@ for (const [name, clip] of Object.entries(clips)) {
   }
   const audio = Buffer.from(await res.arrayBuffer());
   const file = path.join(root, "samples", `${name}.mp3`);
+  const tmp = `${file}.tmp.mp3`;
   const remux = spawnSync(
     "ffmpeg",
-    ["-v", "error", "-y", "-i", "pipe:0", "-map_metadata", "-1", "-c:a", "copy", "-write_xing", "1", "-id3v2_version", "0", file],
+    ["-v", "error", "-y", "-i", "pipe:0", "-map_metadata", "-1", "-c:a", "copy", "-write_xing", "1", "-id3v2_version", "0", tmp],
     { input: audio },
   );
   if (remux.status !== 0) {
-    console.error(`${name}: ffmpeg failed: ${remux.error?.message ?? remux.stderr}`);
+    console.error(`${name}: ffmpeg failed, ${file} left as it was: ${remux.stderr}`);
+    await rm(tmp, { force: true });
     failed = true;
     continue;
   }
+  await rename(tmp, file);
   const kb = Math.round((await stat(file)).size / 1024);
   console.log(`${name}: samples/${name}.mp3, ${kb} KB (${clip.page})`);
   if (kb > 100) console.warn(`${name}: over 100 KB, shorten the example text`);

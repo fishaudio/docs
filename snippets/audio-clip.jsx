@@ -6,29 +6,66 @@ export const AudioClip = ({ src, title, text }) => {
   const [duration, setDuration] = useState(0);
   const audioRef = useRef(null);
 
-  // Load nothing until the player is near the screen; then only the length.
+  // Focus outlines in plain CSS: the input is transparent, so the track shows
+  // the focus instead.
+  const clipStyles = `
+  .fa-audio-clip button:focus-visible,
+  .fa-audio-clip-seek:has(input:focus-visible) {
+    outline: 2px solid rgb(var(--primary));
+    outline-offset: 2px;
+  }
+  .dark .fa-audio-clip button:focus-visible,
+  .dark .fa-audio-clip-seek:has(input:focus-visible) {
+    outline-color: rgb(var(--primary-light));
+  }
+  `;
+
+  const loadRef = useRef(null);
+  const objectUrlRef = useRef(null);
+  const name = title && text ? `${title}: ${text}` : title || text || 'sample';
+
+  // Nothing loads until the player is near the screen. Then the whole clip is
+  // fetched once (clips are small) and played from memory: the docs host
+  // answers byte-range requests with the full file, so a clip played from
+  // its URL cannot be seeked in Chromium.
+  const ensureLoaded = () => {
+    const audio = audioRef.current;
+    if (!audio || loadRef.current) return loadRef.current;
+    loadRef.current = fetch(src)
+      .then((response) => (response.ok ? response.blob() : Promise.reject(response.status)))
+      .then((blob) => {
+        if (audio.src) return; // playback already started from the URL
+        objectUrlRef.current = URL.createObjectURL(blob);
+        audio.src = objectUrlRef.current;
+      })
+      .catch(() => {
+        if (!audio.src) audio.src = src;
+      });
+    return loadRef.current;
+  };
+
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || audio.preload !== 'none') return;
-    const loadMetadata = () => {
-      audio.preload = 'metadata';
-      audio.load();
-    };
+    if (!audio) return;
+    let observer;
     if (typeof IntersectionObserver === 'undefined') {
-      loadMetadata();
-      return;
+      ensureLoaded();
+    } else {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            observer.disconnect();
+            ensureLoaded();
+          }
+        },
+        { rootMargin: '200px' }
+      );
+      observer.observe(audio.parentElement);
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          observer.disconnect();
-          loadMetadata();
-        }
-      },
-      { rootMargin: '200px' }
-    );
-    observer.observe(audio.parentElement);
-    return () => observer.disconnect();
+    return () => {
+      if (observer) observer.disconnect();
+      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -64,6 +101,12 @@ export const AudioClip = ({ src, title, text }) => {
       document.querySelectorAll('audio').forEach((other) => {
         if (other !== audio) other.pause();
       });
+      // Clicked before the clip arrived: play from the URL now, inside the
+      // click, so the browser allows it.
+      if (!audio.src) {
+        ensureLoaded();
+        audio.src = src;
+      }
       audio.play().catch(() => setIsPlaying(false));
     } else {
       audio.pause();
@@ -84,7 +127,7 @@ export const AudioClip = ({ src, title, text }) => {
   };
 
   return (
-    <div className="not-prose my-3 rounded-xl border border-gray-200 px-3 py-2 dark:border-white/10">
+    <div className="fa-audio-clip not-prose my-3 rounded-xl border border-gray-200 px-3 py-2 dark:border-white/10">
       {title || text ? (
         <div className="mb-2">
           {title ? <p className="m-0 text-sm font-medium">{title}</p> : null}
@@ -96,11 +139,12 @@ export const AudioClip = ({ src, title, text }) => {
         </div>
       ) : null}
       <div className="flex items-center gap-3">
-        <audio ref={audioRef} src={src} preload="none" />
+        <style>{clipStyles}</style>
+        <audio ref={audioRef} preload="metadata" />
         <button
           onClick={togglePlay}
-          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-primary text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 dark:bg-primary-light dark:text-gray-950 dark:focus-visible:ring-primary-light dark:focus-visible:ring-offset-gray-950"
-          aria-label={isPlaying ? `Pause ${title || 'sample'}` : `Play ${title || 'sample'}`}
+          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-primary text-white transition-opacity hover:opacity-90 dark:bg-primary-light dark:text-gray-950"
+          aria-label={isPlaying ? `Pause ${name}` : `Play ${name}`}
         >
           {isPlaying ? (
             <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -115,7 +159,7 @@ export const AudioClip = ({ src, title, text }) => {
         <span className="w-10 font-mono text-xs tabular-nums text-gray-500 dark:text-gray-400">
           {formatTime(currentTime)}
         </span>
-        <div className="relative h-1.5 flex-1 rounded-full bg-gray-200 dark:bg-white/10 focus-within:ring-2 focus-within:ring-primary dark:focus-within:ring-primary-light">
+        <div className="fa-audio-clip-seek relative h-1.5 flex-1 rounded-full bg-gray-200 dark:bg-white/10">
           <div
             className="absolute top-0 left-0 h-full rounded-full bg-primary dark:bg-primary-light"
             style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }}
@@ -127,8 +171,10 @@ export const AudioClip = ({ src, title, text }) => {
             step="0.1"
             value={currentTime}
             onChange={handleProgressChange}
-            aria-label={`Seek ${title || 'sample'}`}
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            aria-label={`Seek ${name}`}
+            aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
+            className="absolute left-0 w-full cursor-pointer opacity-0"
+            style={{ top: '50%', height: '24px', margin: 0, transform: 'translateY(-50%)' }}
           />
         </div>
         <span className="w-10 text-right font-mono text-xs tabular-nums text-gray-500 dark:text-gray-400">
