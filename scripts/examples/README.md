@@ -30,7 +30,9 @@ example that a change in the API or an SDK breaks turns CI red that day.
   Python and Go a `PATCH`, `PUT` or `DELETE` on that voice is refused before
   it is sent.
 - Every audio file name an example mentions (`meeting.wav`, `@speech.mp3`) is
-  there when it runs: a short clip the runner makes with the API at the start.
+  there when it runs: the docs' own sample clip from `samples/` when one has that
+  name (pages download these with `curl`), otherwise a short clip the runner
+  makes with the API at the start.
   The first command-line argument is `audio.wav`, for examples that read a path
   from it.
 - Docs pages run against the released SDKs (what `pip install`, `npm install`
@@ -39,11 +41,17 @@ example that a change in the API or an SDK breaks turns CI red that day.
   run is cancelled or the runner itself fails. The runner adds its own tag to
   the title of every voice an example creates (`My Voice [examples 1a2b3c4d]`)
   and deletes exactly the voices with that tag; voices someone else made, and
-  voices another run is still using, are left alone. Tagged voices that a
-  killed run left behind are deleted by the next run after two hours. A voice
-  an example creates under a title the runner could not tag (not a plain
-  string) is not deleted and fails the run, as does a voice that cannot be
-  deleted.
+  voices of other runs, are left alone. Tagged voices that a run left behind
+  (killed, or out of delete quota) are deleted after two hours by the sweep
+  (`examples-sweep.yaml`, every two hours, at most 30 a time; by hand:
+  `node scripts/examples/run-examples.mjs --sweep`), never inside another
+  run. A voice an example creates under a title the runner could not tag
+  (not a plain string) is not deleted and fails the run, as does a voice
+  that cannot be deleted for a reason other than the quota.
+- The API lets a team delete 60 voices an hour. When that quota is used up
+  (several full runs in one hour), the run's voices stay, tagged, for the
+  sweep, and the run passes with a warning that lists them: the quota says
+  nothing about the examples. A failed example still fails the run.
 
 ## What counts as passing
 
@@ -151,8 +159,8 @@ Needs Node 24, Go, `uv` and `curl` 7.76 or later.
 
 A failing example is run once more after 15 seconds. One that passes then is
 reported as a warning, not a failure; one that is really broken fails twice.
-The runner's own requests (sample clips, the voice list, deleting voices) are
-tried three times.
+The runner's own requests (sample clips, the voice list) are tried three
+times; a delete five times, with its own rule for 429 (see Known limits).
 
 ## Who can run what
 
@@ -177,11 +185,14 @@ workflow a key of a separate test account.
 - A run cancelled while an example is creating a voice waits 5 seconds for
   the create to finish before it cleans up; a voice whose create finishes
   later, or that a slow cleanup had no time to delete before GitHub killed
-  the run, is deleted by a run two or more hours later.
-- A delete the API refuses with 5xx or 429 is tried five times, about a
-  minute, honouring Retry-After. A voice of the run that is still there after
-  that fails the run, with the API's answer in the message; the next run
-  deletes it.
+  the run, is deleted by the sweep two or more hours later.
+- A delete the API refuses with 5xx is tried five times. A 429 waits once
+  per run, as long as Retry-After asks (at most a minute); after a second
+  429 that says "delete rate limit", or a longer Retry-After, the delete quota
+  counts as spent: no more
+  deletes are sent, and the run's remaining voices are left for the sweep
+  with a warning. Cleanup takes at most two minutes. A voice that cannot be
+  deleted for another reason (or in that time) fails the run, with the API's answer in the message; the sweep deletes it.
 - The tag in a voice's title is what marks it as the runner's. Use a key of
   an account that is only for tests, and do not give a voice there a title
   ending in `[examples ` and eight hex digits.
