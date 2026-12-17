@@ -36,15 +36,21 @@ export const AudioTranscript = ({ voices, page }) => {
     const updateTime = () => setCurrentTime(audio.currentTime);
     const updateDuration = () => setDuration(audio.duration);
     const handleEnded = () => setIsPlaying(false);
+    const handlePlay = () => setIsPlaying(true);
 
     audio.addEventListener('timeupdate', updateTime);
     audio.addEventListener('loadedmetadata', updateDuration);
     audio.addEventListener('ended', handleEnded);
+    // Follow the element, also when a sample player elsewhere pauses it.
+    audio.addEventListener('play', handlePlay);
+    audio.addEventListener('pause', handleEnded);
 
     return () => {
       audio.removeEventListener('timeupdate', updateTime);
       audio.removeEventListener('loadedmetadata', updateDuration);
       audio.removeEventListener('ended', handleEnded);
+      audio.removeEventListener('play', handlePlay);
+      audio.removeEventListener('pause', handleEnded);
     };
   }, []);
 
@@ -76,12 +82,15 @@ export const AudioTranscript = ({ voices, page }) => {
   }, [selectedVoice]);
 
   const togglePlay = () => {
-    if (isPlaying) {
-      audioRef.current.pause();
+    const audio = audioRef.current;
+    if (!audio.paused) {
+      audio.pause();
     } else {
-      audioRef.current.play();
+      document.querySelectorAll('audio').forEach((other) => {
+        if (other !== audio) other.pause();
+      });
+      audio.play().catch(() => setIsPlaying(false));
     }
-    setIsPlaying(!isPlaying);
   };
 
   const handleProgressChange = (e) => {

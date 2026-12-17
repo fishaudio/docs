@@ -41,19 +41,50 @@ const voice = {
   title: "My Voice [examples 1a2b3c4d]",
 };
 
-test("a delete answered 429 is tried again and succeeds", async () => {
+test("a delete answered 429 waits once and succeeds", async () => {
   const calls = fakeApi({
-    DELETE: [{ status: 429 }, { status: 429 }, { status: 200 }],
+    DELETE: [{ status: 429 }, { status: 200 }],
   });
   assert.equal(await deleteVoice(voice), null);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 2);
+});
+
+test("a second 429 means the quota is spent: no more deletes are sent", async () => {
+  const calls = fakeApi({
+    DELETE: [
+      { status: 429, body: "Model delete rate limit exceeded" },
+      { status: 429, body: "Model delete rate limit exceeded" },
+    ],
+  });
+  const state = {};
+  const first = await deleteVoice(voice, state);
+  assert.equal(first.quota, true);
+  assert.match(first.why, /^HTTP 429 Model delete rate limit/);
+  const second = await deleteVoice(voice, state);
+  assert.equal(second.quota, true);
+  assert.equal(calls.length, 2);
+});
+
+test("a Retry-After over a minute is not waited for", async () => {
+  const calls = fakeApi({
+    DELETE: [
+      { status: 429, body: "Model delete rate limit exceeded", headers: { "Retry-After": "1800" } },
+    ],
+  });
+  const started = Date.now();
+  const res = await deleteVoice(voice);
+  assert.equal(res.quota, true);
+  assert.equal(calls.length, 1);
+  assert.ok(Date.now() - started < 5_000);
 });
 
 test("a delete that keeps failing says why, after five tries", async () => {
   const calls = fakeApi({
     DELETE: Array.from({ length: 5 }, () => ({ status: 503, body: "busy" })),
   });
-  assert.match(await deleteVoice(voice), /^HTTP 503 busy/);
+  const res = await deleteVoice(voice);
+  assert.match(res.why, /^HTTP 503 busy/);
+  assert.equal(res.quota, false);
   assert.equal(calls.length, 5);
 });
 
@@ -61,7 +92,9 @@ test("a refused delete is not tried again and says why", async () => {
   const calls = fakeApi({
     DELETE: [{ status: 403, body: '{"message":"Permission denied"}' }],
   });
-  assert.match(await deleteVoice(voice), /^HTTP 403 .*Permission denied/);
+  const res = await deleteVoice(voice);
+  assert.match(res.why, /^HTTP 403 .*Permission denied/);
+  assert.equal(res.quota, false);
   assert.equal(calls.length, 1);
 });
 
@@ -89,39 +122,24 @@ test("Retry-After sets the wait", async () => {
   }
 });
 
-test("only the run's own voices and stale tagged ones are deleted; a failure is returned with its reason", async () => {
+test("a run deletes only its own voices; a spent quota is returned as such", async () => {
   const old = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
   const now = new Date().toISOString();
   const items = [
     { _id: "a".repeat(32), title: "Mine [examples 1a2b3c4d]", created_at: now },
-    {
-      _id: "b".repeat(32),
-      title: "Mine too [examples 1a2b3c4d]",
-      created_at: now,
-    },
-    {
-      _id: "c".repeat(32),
-      title: "Another run [examples 99999999]",
-      created_at: now,
-    },
-    {
-      _id: "d".repeat(32),
-      title: "Left over [examples 88888888]",
-      created_at: old,
-    },
-    {
-      _id: "e".repeat(32),
-      title: "Someone's [examples 1a2b3c4d] copy",
-      created_at: old,
-    },
+    { _id: "b".repeat(32), title: "Mine too [examples 1a2b3c4d]", created_at: now },
+    { _id: "c".repeat(32), title: "Another run [examples 99999999]", created_at: now },
+    { _id: "d".repeat(32), title: "Left over [examples 88888888]", created_at: old },
+    { _id: "e".repeat(32), title: "Someone's [examples 1a2b3c4d] copy", created_at: old },
     { _id: "f".repeat(32), title: "Someone's voice", created_at: old },
   ];
   const calls = fakeApi({
     GET: [{ body: { items } }],
+    // a deleted; b 429, waits, 429 again: quota spent.
     DELETE: [
       { status: 200 },
-      ...Array.from({ length: 5 }, () => ({ status: 429 })),
-      { status: 200 },
+      { status: 429, body: "Model delete rate limit exceeded" },
+      { status: 429, body: "Model delete rate limit exceeded" },
     ],
   });
   const lines = [];
@@ -130,12 +148,49 @@ test("only the run's own voices and stale tagged ones are deleted; a failure is 
   const deleted = calls
     .filter(c => c.method === "DELETE")
     .map(c => c.url.slice(-32)[0]);
-  assert.deepEqual([...new Set(deleted)], ["a", "b", "d"]);
+  assert.deepEqual(deleted, ["a", "b", "b"]);
+  assert.deepEqual(left.map(v => [v._id[0], v.mine, v.quota]), [["b", true, true]]);
+  assert.ok(lines.some(l => l.includes("Could not delete") && l.includes("HTTP 429")));
+});
+
+test("the sweep deletes only stale tagged voices, at most max", async () => {
+  const old = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+  const now = new Date().toISOString();
+  const items = [
+    { _id: "a".repeat(32), title: "Fresh [examples 1a2b3c4d]", created_at: now },
+    { _id: "b".repeat(32), title: "Old [examples 88888888]", created_at: old },
+    { _id: "c".repeat(32), title: "Old too [examples 77777777]", created_at: old },
+  ];
+  const calls = fakeApi({ GET: [{ body: { items } }], DELETE: [{ status: 200 }] });
+  console.log = () => {};
+  const left = await deleteTaggedVoices(null, { max: 1 });
   assert.deepEqual(
-    left.map(v => [v._id[0], v.why.slice(0, 8)]),
-    [["b", "HTTP 429"]]
+    calls.filter(c => c.method === "DELETE").map(c => c.url.slice(-32)[0]),
+    ["b"]
   );
-  assert.ok(
-    lines.some(l => l.includes("Could not delete") && l.includes("HTTP 429"))
-  );
+  assert.deepEqual(left, []);
+});
+
+test("a 429 that is not the delete quota fails", async () => {
+  fakeApi({
+    DELETE: [
+      { status: 429 },
+      { status: 429, body: "IP rate limit exceeded", headers: { "Retry-After": "120" } },
+    ],
+  });
+  const res = await deleteVoice(voice);
+  assert.equal(res.quota, false);
+  assert.match(res.why, /^HTTP 429 IP rate limit/);
+});
+
+test("past the cleanup budget, the rest are not tried and fail", async () => {
+  const now = new Date().toISOString();
+  const items = [
+    { _id: "a".repeat(32), title: "Mine [examples 1a2b3c4d]", created_at: now },
+  ];
+  const calls = fakeApi({ GET: [{ body: { items } }], DELETE: [] });
+  console.log = () => {};
+  const left = await deleteTaggedVoices("[examples 1a2b3c4d]", { budgetMs: -1 });
+  assert.equal(calls.filter(c => c.method === "DELETE").length, 0);
+  assert.deepEqual(left.map(v => [v.mine, v.quota]), [[true, false]]);
 });

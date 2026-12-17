@@ -96,12 +96,12 @@ model.
 ```bash
 curl --no-buffer --request POST \
   --url https://api.fish.audio/v1/tts/stream/with-timestamp \
-  --header 'Authorization: Bearer <token>' \
+  --header "Authorization: Bearer $FISH_API_KEY" \
   --header 'Content-Type: application/json' \
   --header 'model: s3-pro' \
   --data '{
     "text": "Hello! Welcome to Fish Audio.",
-    "reference_id": "model-id",
+    "reference_id": "933563129e564b19a115bedd57b7406a",
     "format": "opus",
     "latency": "balanced"
   }'
@@ -119,18 +119,20 @@ latest alignment snapshot for `chunk_seq` whenever `alignment` is non-null.
     ```python
     import base64
     import json
+    import os
+
     import requests
 
     response = requests.post(
         "https://api.fish.audio/v1/tts/stream/with-timestamp",
         headers={
-            "Authorization": "Bearer <token>",
+            "Authorization": f"Bearer {os.environ['FISH_API_KEY']}",
             "Content-Type": "application/json",
             "model": "s3-pro",
         },
         json={
             "text": "Hello! Welcome to Fish Audio.",
-            "reference_id": "model-id",
+            "reference_id": "933563129e564b19a115bedd57b7406a",
             "format": "opus",
             "latency": "balanced",
         },
@@ -166,13 +168,13 @@ latest alignment snapshot for `chunk_seq` whenever `alignment` is non-null.
       {
         method: "POST",
         headers: {
-          Authorization: "Bearer <token>",
+          Authorization: `Bearer ${process.env.FISH_API_KEY}`,
           "Content-Type": "application/json",
           model: "s3-pro",
         },
         body: JSON.stringify({
           text: "Hello! Welcome to Fish Audio.",
-          reference_id: "model-id",
+          reference_id: "933563129e564b19a115bedd57b7406a",
           format: "opus",
           latency: "balanced",
         }),
@@ -302,3 +304,232 @@ expects raw audio.
 </Warning>
 
 This endpoint accepts the same TTS request fields as the [Text to Speech API](/api-reference/endpoint/openapi-v1/text-to-speech), including `reference_id`, `references`, `prosody`, `temperature`, `top_p`, `chunk_length`, `format`, and `latency`.
+
+<RequestExample>
+
+```bash cURL
+# Sarah is a public voice from the Voice Library.
+# Prints the events as they arrive.
+curl --fail --no-buffer --request POST \
+  https://api.fish.audio/v1/tts/stream/with-timestamp \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --header "model: s3-pro" \
+  --data '{
+    "text": "Hello! Welcome to Fish Audio.",
+    "reference_id": "933563129e564b19a115bedd57b7406a",
+    "format": "opus"
+  }'
+```
+
+```python Python
+from pathlib import Path
+
+from fishaudio import FishAudio
+
+client = FishAudio()  # reads FISH_API_KEY
+
+# Sarah is a public voice from the Voice Library.
+result = client.tts.stream_with_timestamps(
+    text="Hello! Welcome to Fish Audio.",
+    reference_id="933563129e564b19a115bedd57b7406a",
+    model="s3-pro",
+    format="opus",
+).collect()
+Path("speech.opus").write_bytes(result.audio)
+# Times are on the complete audio's timeline.
+for segment in result.segments:
+    print(f"{segment.start:.2f}-{segment.end:.2f} s  {segment.text}")
+```
+
+```typescript TypeScript
+import { FishAudioClient } from "fish-audio";
+import { writeFile } from "node:fs/promises";
+
+// Reads FISH_API_KEY from the environment.
+const client = new FishAudioClient();
+
+type Alignment = {
+  segments: { text: string; start: number; end: number }[];
+};
+type StreamEvent = {
+  audio_base64: string;
+  alignment: Alignment | null;
+  chunk_seq: number;
+  chunk_audio_offset_sec: number;
+};
+
+// The SDK has no method for this endpoint yet; client.request() sends it
+// and returns the whole event stream once it has ended.
+// Sarah is a public voice from the Voice Library.
+const { body } = await client
+  .request(
+    "POST",
+    "/v1/tts/stream/with-timestamp",
+    {
+      body: {
+        text: "Hello! Welcome to Fish Audio.",
+        reference_id: "933563129e564b19a115bedd57b7406a",
+        format: "opus",
+      },
+    },
+    { headers: { model: "s3-pro" } }
+  )
+  .withRawResponse();
+
+const audio: Buffer[] = [];
+// The latest alignment of each text chunk replaces the one before.
+const latest = new Map<number, StreamEvent>();
+const text = new TextDecoder().decode(body).replace(/\r\n/g, "\n");
+for (const frame of text.split("\n\n")) {
+  let name = "message";
+  let data = "";
+  for (const line of frame.split("\n")) {
+    if (line.startsWith("event:")) name = line.slice(6).trim();
+    if (line.startsWith("data:")) data += line.slice(5).trimStart();
+  }
+  if (name === "error") throw new Error(`Stream failed: ${data}`);
+  if (name !== "message" || data === "") continue;
+  const event: StreamEvent = JSON.parse(data);
+  audio.push(Buffer.from(event.audio_base64, "base64"));
+  if (event.alignment !== null) latest.set(event.chunk_seq, event);
+}
+await writeFile("speech.opus", Buffer.concat(audio));
+for (const event of latest.values()) {
+  const offset = event.chunk_audio_offset_sec;
+  for (const s of event.alignment!.segments) {
+    const start = (s.start + offset).toFixed(2);
+    const end = (s.end + offset).toFixed(2);
+    console.log(`${start}-${end} s  ${s.text}`);
+  }
+}
+```
+
+```go Go
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/fishaudio/fish-audio-go"
+)
+
+type streamEvent struct {
+	AudioBase64 string `json:"audio_base64"`
+	Alignment   *struct {
+		Segments []struct {
+			Text  string  `json:"text"`
+			Start float64 `json:"start"`
+			End   float64 `json:"end"`
+		} `json:"segments"`
+	} `json:"alignment"`
+	ChunkSeq            int     `json:"chunk_seq"`
+	ChunkAudioOffsetSec float64 `json:"chunk_audio_offset_sec"`
+}
+
+func main() {
+	client := fishaudio.NewClient() // reads FISH_API_KEY
+	ctx := context.Background()
+	// The SDK has no method for this endpoint yet; client.Request sends it
+	// and returns the whole event stream once it has ended.
+	// Sarah is a public voice from the Voice Library.
+	resp, err := client.Request(ctx, "POST", "/v1/tts/stream/with-timestamp", &fishaudio.RequestParams{
+		Body: map[string]any{
+			"text":         "Hello! Welcome to Fish Audio.",
+			"reference_id": "933563129e564b19a115bedd57b7406a",
+			"format":       "opus",
+		},
+	}, fishaudio.RequestOptions{AdditionalHeaders: map[string]string{"model": "s3-pro"}})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	var audio bytes.Buffer
+	// The latest alignment of each text chunk replaces the one before.
+	latest := map[int]streamEvent{}
+	order := []int{}
+	text := strings.ReplaceAll(string(resp.Body), "\r\n", "\n")
+	for _, frame := range strings.Split(text, "\n\n") {
+		name, data := "message", ""
+		for _, line := range strings.Split(frame, "\n") {
+			if v, ok := strings.CutPrefix(line, "event:"); ok {
+				name = strings.TrimSpace(v)
+			}
+			if v, ok := strings.CutPrefix(line, "data:"); ok {
+				data += strings.TrimLeft(v, " ")
+			}
+		}
+		if name == "error" {
+			log.Fatalf("stream failed: %s", data)
+		}
+		if name != "message" || data == "" {
+			continue
+		}
+		var event streamEvent
+		if err := json.Unmarshal([]byte(data), &event); err != nil {
+			log.Fatal(err)
+		}
+		chunk, err := base64.StdEncoding.DecodeString(event.AudioBase64)
+		if err != nil {
+			log.Fatal(err)
+		}
+		audio.Write(chunk)
+		if event.Alignment != nil {
+			if _, seen := latest[event.ChunkSeq]; !seen {
+				order = append(order, event.ChunkSeq)
+			}
+			latest[event.ChunkSeq] = event
+		}
+	}
+	if err := os.WriteFile("speech.opus", audio.Bytes(), 0o644); err != nil {
+		log.Fatal(err)
+	}
+	for _, seq := range order {
+		event := latest[seq]
+		for _, s := range event.Alignment.Segments {
+			start := s.Start + event.ChunkAudioOffsetSec
+			end := s.End + event.ChunkAudioOffsetSec
+			fmt.Printf("%.2f-%.2f s  %s\n", start, end, s.Text)
+		}
+	}
+}
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```text 200
+event: message
+data: {"audio_base64":"T2dnUwAEgOcBAAAAAADT3CPj…","content":"Hello! Welcome to Fish Audio.","alignment":{"segments":[{"text":"Hello","start":0.0,"end":0.48},{"text":"Welcome","start":0.8,"end":1.28},{"text":"to","start":1.28,"end":1.36},{"text":"Fish","start":1.36,"end":1.76},{"text":"Audio","start":1.76,"end":2.4}],"audio_duration":2.6006349206349206},"chunk_seq":0,"chunk_audio_offset_sec":0.0}
+```
+
+```json 400 Unknown reference_id
+{
+  "message": "Reference not found",
+  "status": 400
+}
+```
+
+```json 400 Missing text
+{
+  "message": "Failed to parse json request body: missing field `text` at line 1 column 51",
+  "status": 400
+}
+```
+
+```json 401
+{
+  "status": 401,
+  "message": "Invalid Token"
+}
+```
+
+</ResponseExample>

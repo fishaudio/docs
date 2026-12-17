@@ -1,6 +1,6 @@
 ---
 title: "Errors"
-description: "HTTP status codes, the error response shape, and how to handle them in any language"
+description: "Every Fish Audio API error in one place: status codes, machine codes, WebSocket close codes, what to do, and how each SDK reports them"
 icon: "triangle-exclamation"
 ---
 
@@ -10,24 +10,107 @@ Fish Audio errors come back as JSON with a `message` and a `status`:
 { "message": "Invalid Token", "status": 401 }
 ```
 
-On `POST /v1/tts` and the voice model endpoints, a body that can't be parsed, such as malformed JSON or MessagePack, returns `400` in the same shape, with a `message` that says what failed to parse. Other endpoints can answer a body they can't parse with `422`.
+Log the `x-fish-trace-id` header of text-to-speech and speech-to-text responses, and include it when you contact support. Voice Agents API (`/v1/agent/*`) errors are listed in [Agent errors](/api-reference/agent-errors).
 
-Some endpoints add fields. For example, `transcribe-1-pro` and `transcribe-2-pro` speech-to-text errors also include `code` and `request_id`; see [Speech to Text errors](/api-reference/endpoint/openapi-v1/speech-to-text#errors). Some errors are not JSON: responses from the network edge in front of the API, such as some `413` or `5xx`, and the `415` some endpoints return for a body in an unsupported format, for example the voice model endpoints `POST /model` and `PATCH /model/{id}`, which is plain text (`Entity body in unsupported format`). Check the response's `Content-Type` before you decode the body as JSON.
+## Find your error
+
+| What you see | Cause | What to do |
+|---|---|---|
+| The saved audio file is tiny or won't play | The request failed and its JSON error body was saved as audio | Check the status before you write the file. With curl, add `--fail`. The SDKs raise an error instead. |
+| `401` although your key looks right | `missing_api_key`: the `Authorization` header did not arrive, or does not start with `Bearer `. `invalid_api_key`: the key is mistyped, deleted, or from another account | Send `Authorization: Bearer <key>` with the key you stored when you created it. A key is shown only once: if you no longer have it, create a new one on [API Keys](https://fish.audio/app/api-keys). |
+| `402` although your account has credits | The API spends API credit (and the subscription credit of an API plan), not the credits of a fish.audio app subscription (`insufficient_balance`). Or the key reached its own spend limit (`api_key_spend_limit_exceeded`) | Add API credit on [API Billing](https://fish.audio/app/developers/billing/), or raise the key's limit on [API Keys](https://fish.audio/app/api-keys). |
+| `400` `Reference not found` | The `reference_id` does not name a voice the API can find | Copy the id again: on [My Voices](https://fish.audio/app/my-voices/), open the voice's menu and choose **Copy Model Id**. |
+| `400` `Failed to parse json request body: unknown variant ...` | A field has a value that is not allowed, for example `"format": "xyz"` | The message lists the allowed values. |
+| `429` with only a few requests running | Every open request and WebSocket connection holds a slot of your [concurrency limit](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits) until it ends (`concurrency_exceeded`) | Close connections you no longer use, then retry with backoff. |
+| A WebSocket connection fails at once, or closes | The upgrade was refused with an HTTP status, or the session ended with a close code | See [WebSocket errors](#websocket-errors). |
 
 ## Status codes
+
+The SDKs retry only a failed connection, `408`, `429`, `5xx` and one kind of `409`, and only for some calls (see [Retries](#retries)). Every other status reaches your code at once.
 
 | Status | Meaning | What to do |
 |---|---|---|
 | `400` | Bad request: invalid parameters, or a `reference_id` / voice that doesn't exist | Fix the request; read the `message`. |
-| `401` | Invalid or missing API key | Send `Authorization: Bearer <key>`; check it on [API Keys](https://fish.audio/app/api-keys). |
-| `402` | No API credit for the model you called, or the API key reached its USD spend limit (`x-fish-error-code: api_key_spend_limit_exceeded`) | On a $0 balance, use the model `s3-pro-free`. For paid models, add API credit on [API Billing](https://fish.audio/app/developers/billing/). New developer accounts may receive a one-time free API credit on [Get Started](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=errors&utm_content=signup-credit), which works with every model. For a per-key spend cap, raise or reset the key's limit on [API Keys](https://fish.audio/app/api-keys) or inspect remaining budget via [`GET /apikey/self`](/api-reference/endpoint/apikey/get-self-api-key). |
+| `401` | Invalid or missing API key (`missing_api_key`, `invalid_api_key`), or an invalid, used or expired `ek-fish-` token | Send `Authorization: Bearer <key>`; check it on [API Keys](https://fish.audio/app/api-keys). For a token, mint a new one. |
+| `402` | No API credit for the model you called (`insufficient_balance`), or the API key reached its USD spend limit (`x-fish-error-code: api_key_spend_limit_exceeded`) | On a $0 balance, use the model `s3-pro-free`. For paid models, add API credit on [API Billing](https://fish.audio/app/developers/billing/). New developer accounts may receive a one-time free API credit on [Get Started](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=errors&utm_content=signup-credit), which works with every model. For a per-key spend cap, raise or reset the key's limit on [API Keys](https://fish.audio/app/api-keys) or inspect remaining budget via [`GET /apikey/self`](/api-reference/endpoint/apikey/get-self-api-key). |
 | `403` | Not permitted for this key, scope, origin, or resource | On inference routes, inspect the `x-fish-error-code` (`insufficient_scope`, `origin_not_allowed`) and `x-fish-required-scope` headers; on most platform routes, inspect `code: api_key_scope_forbidden` and `required_scopes` (`GET /v1/audit-logs` returns `{ status, message }`). See [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes) and [Ephemeral Tokens](/developer-guide/getting-started/ephemeral-tokens). |
 | `404` | Resource not found, for example a voice model on `GET /model/{id}` (text to speech with an unknown `reference_id` returns `400`) | Verify the ID in the path. |
+| `409` | A conflict, for example an outbound call whose `Idempotency-Key` is still in use by its first request (`idempotency_key_conflict`) | See [Agent errors](/api-reference/agent-errors#409-conflicts). The SDKs retry it for some calls, see [Retries](#retries). |
 | `413` | Request body too large | Send a smaller request body. |
 | `415` | Unsupported `Content-Type` for the endpoint | Send the `Content-Type` the endpoint documents, for example JSON or MessagePack for text to speech and `multipart/form-data` for file uploads such as `POST /v1/asr` and `POST /model`. |
 | `422` | Invalid query parameters or form fields on some endpoints, for example `GET /model?page_size=0` or `POST /model` without `title`. The response can add `errors`, a list of `{ field, in, code, message }`; it is not always present | Fix the request; when `errors` is present, fix each listed field (`in` says where it was sent: `query`, `body`, `header`). |
-| `429` | Too many requests, for example when your account is at its [concurrency limit](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits) | Back off and retry (see below). |
-| `5xx` | Server error | Retry with backoff; if it persists, contact support. |
+| `429` | Too many requests, for example when your account is at its [concurrency limit](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits) (`concurrency_exceeded`) | Back off and retry (see below). The SDKs retry it for some calls, see [Retries](#retries). |
+| `5xx` | Server error | Retry with backoff; if it persists, contact support. The SDKs retry it for some calls, see [Retries](#retries). |
+
+## Response shapes
+
+On `POST /v1/tts` and the voice model endpoints, a body that can't be parsed, such as malformed JSON or MessagePack, returns `400` in the shape above, with a `message` that says what failed to parse. Other endpoints can answer a body they can't parse with `422`.
+
+Some endpoints add fields. For example, `transcribe-1-pro` and `transcribe-2-pro` speech-to-text errors also include `code` and `request_id`; see [Speech to Text errors](/api-reference/endpoint/openapi-v1/speech-to-text#errors). Some errors are not JSON: responses from the network edge in front of the API, such as some `413` or `5xx`, and the `415` some endpoints return for a body in an unsupported format, for example the voice model endpoints `POST /model` and `PATCH /model/{id}`, which is plain text (`Entity body in unsupported format`). Check the response's `Content-Type` before you decode the body as JSON.
+
+When the edge gateway in front of the API refuses a request, the body keeps `status` and `message`, and the reason is in the `x-fish-error-code` header, with `x-fish-error-source: gateway`. Platform endpoints such as `/model`, `/v1/auth/tokens` and `/v1/agent/*` put a machine code in the body instead, as `code` or `reason`; some of those bodies have no `status`, and a few endpoints answer a missing `Authorization` header in plain text. Both kinds are listed below.
+
+## Machine codes
+
+### In the `x-fish-error-code` header
+
+The edge gateway sends these codes, among others for its own internal routes, on text to speech, speech to text, Voice Design, and the WebSocket endpoints (`/v1/tts/live`, `/v1/asr/realtime`, `/v1/realtime`, `/v1/duplex/converse`). A WebSocket upgrade it refuses gets the same status, header and body. The body is `{"status": <int>, "message": <string>}` with the message shown.
+
+| Status and code | Message | Cause and what to do |
+|---|---|---|
+| `401` `missing_api_key` | `this route requires an api-key or Authorization: Bearer <api key> header` | No `Authorization` header, or one that does not start with `Bearer `. Send `Authorization: Bearer <key>`. |
+| `401` `invalid_api_key` | `Invalid Token` | The key is not a valid key: mistyped, deleted, or cut short. Check the key you stored; if you no longer have it, create a new one on [API Keys](https://fish.audio/app/api-keys). |
+| `401` `invalid_ephemeral_token` | `invalid or expired ephemeral token` | The `ek-fish-` token is unknown or malformed, was removed after it expired, or its parent key was revoked. Mint a new one. |
+| `401` `ephemeral_token_already_used` | `this ephemeral token has already been used` | A token works for one request or connection, including one that failed. Mint a new one for every retry. The JavaScript SDK retries `textToSpeech.convert()` and `speechToText.convert()` on `408`, `429` and `5xx` with the same token, which then fails with this code: pass `maxRetries: 0` when you call with a token. |
+| `401` `ephemeral_token_expired` | `this ephemeral token has expired` | The token passed its `expires_at` before it was used. Mint a new one. |
+| `400` `long_lived_key_in_query_forbidden` | `long-lived API keys are forbidden in query parameters; use Authorization: Bearer or mint an ek-fish- ephemeral token` | Something other than an `ek-fish-` token in `?token=`, or an `sk-fish-` key in the WebSocket subprotocol list. Send the key in the `Authorization` header from a server, or [mint a token](/developer-guide/getting-started/ephemeral-tokens). |
+| `400` `conflicting_model` | `conflicting model values across model header, query parameter, and WebSocket subprotocol` | Two different models named on one WebSocket upgrade. Name the model once. |
+| `400` `invalid_model_parameter` | `invalid model parameter in WebSocket upgrade request` | A `?model=` or subprotocol model that is repeated, empty, malformed, or looks like a key. |
+| `402` `insufficient_balance` | Starts with `Insufficient API credit for this model.` | No API credit for the model. Add API credit on [API Billing](https://fish.audio/app/developers/billing/); credits of a fish.audio app subscription do not count. The response also has a `Link` header to API Billing and to pricing. |
+| `402` `api_key_spend_limit_exceeded` | `API key spend limit exceeded for the current reset window` | The key, or the parent key of a token, reached its USD spend limit. Raise or reset it on [API Keys](https://fish.audio/app/api-keys), or wait for the reset. |
+| `403` `insufficient_scope` | `this API key or ephemeral token does not have the required scope for this endpoint` | The scoped key or token lacks the scope named in `x-fish-required-scope`. Add it to the key, or mint the token with it. See [scopes](/developer-guide/getting-started/api-keys-and-scopes). |
+| `403` `origin_not_allowed` | `request Origin is not allowed for this ephemeral token` | The token was minted with `allowed_origins` and the request's `Origin` is missing or not in the list. Native apps send no `Origin`: mint their tokens without `allowed_origins`. |
+| `429` `concurrency_exceeded` | Starts with `Too many requests. You have exceeded your current concurrency limit.` | Your account is at its [concurrency limit](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits). Retry with backoff, or raise the limit. |
+| `502` `upstream_connect_failed`, `504` `upstream_timeout` | `failed to reach upstream`, `upstream connect timed out` | The service behind the gateway could not be reached in time. Retry with backoff. |
+| `503` `ephemeral_auth_unavailable`, `overloaded`, `shutting_down`, `region_unavailable`, `no_available_upstream`, `service_off` | A short message that ends in `retry` for the first three | Temporarily unavailable. Retry with backoff; `overloaded`, `shutting_down` and `region_unavailable` send `Retry-After: 1`. |
+
+### In the response body
+
+| Status and code | Where | Cause and what to do |
+|---|---|---|
+| `403` `classic_key_cannot_mint` | `POST /v1/auth/tokens` | A classic API key cannot mint ephemeral tokens. Create a scoped key with the `tokens:mint` scope. |
+| `403` `ephemeral_token_cannot_mint` | `POST /v1/auth/tokens` | An `ek-fish-` token cannot mint tokens. Mint on your server with a scoped key. |
+| `403` `api_key_scope_forbidden` | Platform endpoints such as `/model` and `/v1/agent/*` | The scoped key lacks a scope listed in `required_scopes`. See [scopes](/developer-guide/getting-started/api-keys-and-scopes#handling-scope-and-spend-errors). |
+| `402` `api_key_spend_limit_exceeded` | Platform endpoints such as `POST /v1/auth/tokens` | As in the header table; the body adds `limit_usd`, `spent_usd` and `resets_at`. |
+| `400`, `402`, `429` `multi_use_not_supported`, `invalid_ephemeral_scope`, `invalid_allowed_origin`, `insufficient_credit`, `rate_limit_exceeded` | `POST /v1/auth/tokens` | See [Mint ephemeral token](/api-reference/endpoint/apikey/mint-ephemeral-token#errors). |
+| `400`, `403`, `429`, `503` `result_too_large`, `team_mismatch`, `rate_limit_exceeded`, `rate_limit_unavailable`, `usage_rollup_pending`, `usage_query_busy`, `usage_query_timeout` | Billing usage | See [Get billing usage](/api-reference/endpoint/billing/get-billing-usage). |
+| `400`, `401`, `403` `cursor_too_old`, `cursor_in_future`, `account_pending_closure`, `audit_log_disabled`, `team_mismatch` | `GET /v1/audit-logs` | See [List audit events](/api-reference/endpoint/audit-logs/list-audit-events). |
+| `4xx`, `5xx` `invalid_request`, `upstream_timeout` and others | `POST /v1/asr` | Speech-to-text errors can add `code` and `request_id`. See [Speech to Text errors](/api-reference/endpoint/openapi-v1/speech-to-text#errors). |
+| `4xx` `concurrency_limit_exceeded`, `cps_limit_exceeded`, `idempotency_key_conflict`, ... | `/v1/agent/*` | See [Agent errors](/api-reference/agent-errors). |
+
+## WebSocket errors
+
+A refused WebSocket upgrade is an HTTP response with a status from the tables above, and for gateway refusals an `x-fish-error-code`. The SDKs raise the same error class for it as for an HTTP request, and do not retry it.
+
+After the connection opens, a session reports errors as `error` events and ends with a WebSocket close code. Each endpoint's page lists its own events and codes: [Realtime speech to text](/api-reference/endpoint/websocket/asr-realtime#errors-and-close-codes), [Duplex API](/features/duplex-api#connection-errors-and-recovery), [Realtime1-Mini](/api-reference/endpoint/websocket/realtime). Some `error` events are recoverable and the session goes on; read `recoverable` where the endpoint sends it. Realtime text to speech reports a failed request as `finish` with `reason: "error"`, see [Text to Speech live](/api-reference/endpoint/openapi-v1/text-to-speech-live-with-timestamps). The close codes:
+
+| Close code | Meaning | What to do |
+|---|---|---|
+| `1000` | Normal close | A complete session ends with the endpoint's final event first (`session_done` on realtime speech to text). A `1000` without it means the session ended early, and the SDKs raise an error for realtime speech to text. |
+| `1002` | Protocol error (Duplex API) | Check the binary MessagePack framing. |
+| `1006` | No close frame. A browser reports this when the upgrade was refused, and hides the status | Retry the same request from a server, or with `curl`, to see the status and `x-fish-error-code`. |
+| `1009` | A message was larger than the endpoint allows | Send smaller frames. |
+| `1012` | The service is restarting | Reconnect; the new connection is a new session. |
+| `4002` | The API key reached its USD spend limit during the session (`api_key_spend_limit_exceeded`) | Raise or reset the key's spend limit, then reconnect. |
+| `4008` | The session was opened with an `ek-fish-` token and reached its `max_session_duration_seconds` | Mint a new token, with a longer duration if you need one. |
+| `4400` | The first message or a setting was invalid | Fix the message the `error` event names; do not reconnect unchanged. |
+| `4408` | No first message in time, or no client message for too long | Send the first message at once, and keep sending audio or keepalives. |
+| `4409` | The client is not reading fast enough (Duplex API) | Read incoming events and audio without blocking. |
+| `4413` | The session reached its maximum length | Start a new session. |
+| `4429` | The server is busy (Duplex API) | Retry with backoff. |
+| `4500` | Internal error | Reconnect with backoff. |
+
+The SDKs put the close code on the error a realtime speech-to-text or Duplex session raises: `close_code` on `ASRRealtimeError` and `DuplexError` in Python, `closeCode` on `RealtimeSTTError` and `DuplexError` in JavaScript, `CloseCode` on `*ASRRealtimeError` and `*DuplexError` in Go.
 
 ## Retries
 
@@ -35,11 +118,11 @@ Before you retry a write, check whether it already took effect. For example, a s
 
 An `Idempotency-Key` header makes a retry safe only on endpoints that document it, such as [outbound calls](/agents/telephony/outbound-calls#retry-safely-with-an-idempotency-key). Other endpoints, for example text to speech, speech to text and creating a voice or an agent, ignore the header and run the request again.
 
-All three SDKs allow two retries by default for Agents reads, outbound calls (`calls.create`), campaign creation (`campaigns.create`, since `fish-audio-sdk` 1.18.0, `fish-audio` 0.17.0 and `fish-audio-go` 1.12.0) and raw `GET` requests. They retry a failed connection, `408`, `429` or `5xx`. An outbound call or a campaign creation reuses its `Idempotency-Key` and can also retry `409` with `idempotency_key_conflict`. Other Agents writes, token mints and other raw requests get no SDK retries.
+All three SDKs allow two retries by default for Agents reads, outbound calls (`calls.create`), campaign creation (`campaigns.create`, since `fish-audio-sdk` 1.18.0, `fish-audio` 0.17.0 and `fish-audio-go` 1.12.0) and raw `GET` requests. They retry a failed connection (not a timeout), `408`, `429` or `5xx`. They wait as long as `Retry-After`, or else `retry_after` in the body, says; a wait over 60 seconds stops retries at once, and the error carries it (`retry_after` in Python, `retryAfter` in JavaScript, `RetryAfter` in Go). An outbound call or a campaign creation reuses its `Idempotency-Key` and can also retry `409` with `idempotency_key_conflict`. Other Agents writes, token mints and other raw requests get no SDK retries.
 
-- **JavaScript** also retries voice and User reads on the same failures. Both HTTP `convert()` methods and voice creation, updates and deletes retry only on `408`, `429` or `5xx`. A `Retry-After` over 60 seconds stops retries at once. See [Request options](/api-reference/sdk/javascript/api-reference#request-options).
-- **Python** also retries `client.voices.list()`, `client.voices.get()`, `client.account.get_credits()` and `client.account.get_package()`. It sends HTTP speech requests and voice writes once.
-- **Go** limits SDK retries to reads under `client.Agents`, `client.Agents.Calls.Create`, `client.Agents.Campaigns.Create` and `client.Request` with `GET`.
+- **JavaScript** also retries voice and User reads on the same failures. Both HTTP `convert()` methods and voice creation, updates and deletes retry only on `408`, `429` or `5xx`, and wait only as the `Retry-After` or `X-RateLimit-Reset` header says; over 60 seconds stops retries at once. See [Request options](/api-reference/sdk/javascript/api-reference#request-options).
+- **Python** also retries `client.voices.list()`, `client.voices.get()`, `client.account.get_credits()` and `client.account.get_package()`, with the same 60-second limit. It sends HTTP speech requests and voice writes once.
+- **Go** limits SDK retries to reads under `client.Agents`, `client.Agents.Calls.Create`, `client.Agents.Campaigns.Create` and `client.Request` with `GET`, with the same 60-second limit.
 
 This Python example retries text to speech on `429` and `5xx`. Use it only if you accept the risk of a second charge.
 
@@ -66,7 +149,7 @@ for attempt in range(5):
 
 ## Handling errors in the SDKs
 
-The tables show the errors from `fish-audio-sdk` 1.16.0 (Python), `fish-audio` 0.15.0 (JavaScript) and `fish-audio-go` v1.10.0 (Go).
+The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0.17.0 (JavaScript) and `fish-audio-go` v1.12.0 (Go).
 
 <Tabs>
   <Tab title="Python">
@@ -182,6 +265,102 @@ try {
   } else {
     throw err;
   }
+}
+```
+</CodeGroup>
+
+### Read the machine code
+
+Every status error carries what the API sent besides the status. For a refused WebSocket upgrade, Python keeps no body and Go at most 1,024 bytes of it, so read the status and headers there:
+
+<Tabs>
+  <Tab title="Python">
+    | What | Attribute |
+    |---|---|
+    | Response headers | `e.headers` |
+    | `x-fish-error-code` | `e.error_code` |
+    | Body `reason`, else `code` | `e.reason` |
+    | Wait asked for, in seconds | `e.retry_after` |
+    | Request ID | `e.request_id` |
+    | Field errors of a `422` | `e.errors` |
+  </Tab>
+  <Tab title="JavaScript">
+    | What | Property |
+    |---|---|
+    | Response headers | `err.rawResponse?.headers` |
+    | `x-fish-error-code` | `headers.get("x-fish-error-code")` |
+    | Body `reason`, else `code` | `err.reason` |
+    | Wait asked for, in seconds | `err.retryAfter` |
+    | Request ID | `err.requestId` |
+    | Field errors of a `422` | `err.errors` |
+  </Tab>
+  <Tab title="Go">
+    | What | Field of `*APIError` |
+    |---|---|
+    | Response headers | `Header` |
+    | `x-fish-error-code` | `Header.Get("x-fish-error-code")` |
+    | Body `reason`, else `code` | `Reason` |
+    | Wait asked for | `RetryAfter.Get()`, a `time.Duration` |
+    | Request ID | `RequestID` |
+    | Field errors of a `422` | `Errors` |
+  </Tab>
+</Tabs>
+
+This request sends a key that is not valid, and prints the status, the machine code and the trace ID:
+
+<CodeGroup>
+{/* example: expects-api-error 401 */}
+```python Python
+from fishaudio import FishAudio
+from fishaudio.exceptions import APIError
+
+client = FishAudio(api_key="not-a-valid-key")
+
+try:
+    client.tts.convert(text="Hello!")
+except APIError as e:
+    print(e.status, e.error_code, e.trace_id)  # 401 invalid_api_key 4bf92f35...
+```
+
+{/* example: expects-api-error 401 */}
+```javascript JavaScript
+import { FishAudioClient, FishAudioError } from "fish-audio";
+
+const client = new FishAudioClient({ apiKey: "not-a-valid-key" });
+
+try {
+  await client.textToSpeech.convert({ text: "Hello!" });
+} catch (err) {
+  if (!(err instanceof FishAudioError)) throw err;
+  const headers = err.rawResponse?.headers;
+  // 401 invalid_api_key 4bf92f35...
+  console.log(err.statusCode, headers?.get("x-fish-error-code"), headers?.get("x-fish-trace-id"));
+}
+```
+
+{/* example: expects-api-error 401 */}
+```go Go
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+
+	fishaudio "github.com/fishaudio/fish-audio-go"
+)
+
+func main() {
+	client := fishaudio.NewClient(fishaudio.WithAPIKey("not-a-valid-key"))
+
+	_, err := client.TTS.Convert(context.Background(), &fishaudio.ConvertParams{Text: "Hello!"})
+	var apiErr *fishaudio.APIError
+	if !errors.As(err, &apiErr) {
+		log.Fatal(err)
+	}
+	// 401 invalid_api_key 4bf92f35...
+	fmt.Println(apiErr.StatusCode, apiErr.Header.Get("x-fish-error-code"), apiErr.Header.Get("x-fish-trace-id"))
 }
 ```
 </CodeGroup>
