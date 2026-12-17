@@ -352,7 +352,7 @@ function method(op, mode, types) {
       ? [
           entry(
             "idempotency_key",
-            "Your own key for this request. The API acts once per key, so reuse it when you repeat the call yourself, for example after a timeout. By default each call gets a new one, which the SDK's own retries share."
+            "Your own key for this request. For 24 hours the API acts once per key and body, so reuse it with the same arguments when you repeat the call yourself, for example after a timeout; after that, check whether the first call took effect before you send it again. By default each call gets a new one, which the SDK's own retries share."
           ),
         ]
       : []),
