@@ -11,11 +11,12 @@
 //   FISH_API_KEY=... node scripts/sample-clips.mjs            # all clips
 //   FISH_API_KEY=... node scripts/sample-clips.mjs tts-quick-start
 //
-// Rules for a clip: `s3-pro`, no voice or a public Fish Audio library voice
-// (never a cloned real person), short text, under 100 KB (set `mp3_bitrate: 64` for a longer line). Commit the MP3s in
-// samples/ together with the page change.
+// Rules for a clip: `s3-pro`; no voice, a public Fish Audio library voice, or
+// a voice cloned from a synthetic samples/ file (never a real person); short
+// text; under 100 KB (set `mp3_bitrate: 64` for a longer line). Commit the
+// MP3s in samples/ together with the page change.
 
-import { rename, rm, stat } from "node:fs/promises";
+import { readFile, rename, rm, stat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -28,9 +29,9 @@ const HANNAH = "9a9cf47702da476aa4629e2506d4a857";
 // name -> { page, model, body }: `page` is where the request is shown.
 const clips = {
   "tts-quick-start": {
-    page: "features/text-to-speech.mdx (Quick start)",
+    page: "features/text-to-speech.mdx (Quick start, snippets/first-request)",
     model: "s3-pro",
-    body: { text: "Hello from Fish Audio!", format: "mp3" },
+    body: { text: "Hello! Welcome to Fish Audio.", format: "mp3" },
   },
   "tts-specific-voice": {
     page: "features/text-to-speech.mdx (Use a specific voice)",
@@ -77,7 +78,54 @@ const clips = {
       mp3_bitrate: 64, // keeps the clip under 100 KB
     },
   },
+  "voice-cloning-output": {
+    page: "features/voice-cloning.mdx (Use your cloned voice)",
+    model: "s3-pro",
+    // A private voice is cloned from this file as the page shows
+    // (train_mode fast), used once, and deleted again.
+    clone: "samples/sample-voice.mp3",
+    body: { text: "Now I speak in my cloned voice." },
+  },
 };
+
+// Clones a temporary private voice from a samples/ file, as the voice cloning
+// page does, and returns its id.
+async function cloneVoice(file) {
+  const form = new FormData();
+  form.append("type", "tts");
+  form.append("title", "sample-clips (temporary)");
+  form.append("visibility", "private");
+  form.append("train_mode", "fast");
+  form.append("voices", new Blob([await readFile(path.join(root, file))]), path.basename(file));
+  const res = await fetch("https://api.fish.audio/model", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: form,
+  });
+  if (!res.ok) throw new Error(`cloning failed: HTTP ${res.status} ${await res.text()}`);
+  const voice = await res.json();
+  for (let i = 0; voice.state !== "trained" && i < 30; i++) {
+    if (voice.state === "failed") break;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const check = await fetch(`https://api.fish.audio/model/${voice._id}`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    Object.assign(voice, await check.json());
+  }
+  if (voice.state !== "trained") {
+    await deleteVoice(voice._id);
+    throw new Error(`cloned voice ended in state ${voice.state}`);
+  }
+  return voice._id;
+}
+
+async function deleteVoice(id) {
+  const res = await fetch(`https://api.fish.audio/model/${id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  if (!res.ok) console.warn(`Could not delete the temporary voice ${id}: HTTP ${res.status}; delete it by hand.`);
+}
 
 const apiKey = process.env.FISH_API_KEY;
 if (!apiKey) {
@@ -101,6 +149,17 @@ if (spawnSync("ffmpeg", ["-version"]).status !== 0) {
 let failed = false;
 for (const [name, clip] of Object.entries(clips)) {
   if (wanted.length && !wanted.includes(name)) continue;
+  let clonedId;
+  if (clip.clone) {
+    try {
+      clonedId = await cloneVoice(clip.clone);
+    } catch (error) {
+      console.error(`${name}: ${error.message}`);
+      failed = true;
+      continue;
+    }
+  }
+  const body = clonedId ? { ...clip.body, reference_id: clonedId } : clip.body;
   const res = await fetch("https://api.fish.audio/v1/tts", {
     method: "POST",
     headers: {
@@ -108,8 +167,9 @@ for (const [name, clip] of Object.entries(clips)) {
       "Content-Type": "application/json",
       model: clip.model,
     },
-    body: JSON.stringify(clip.body),
+    body: JSON.stringify(body),
   });
+  if (clonedId) await deleteVoice(clonedId);
   if (!res.ok) {
     console.error(`${name}: HTTP ${res.status} ${await res.text()}`);
     failed = true;
