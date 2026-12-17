@@ -365,7 +365,7 @@ Returns: `DuplexStream`, at once; iterate it for events. A refused connection ar
 - **Gaps are filled with silence.** The API closes a session after 30 seconds without audio, so while your source falls more than 200 ms behind real time, the SDK sends silence. Send the caller's audio as it arrives; for a source that is bursty or runs ahead of real time, such as a file read without pacing, pass `{ silenceFill: false }`.
 - **Senders:** `replyText(replyId, text, { last, for, flush })` streams a reply (a new `replyId` replaces the reply that is speaking), `cancelReply(replyId)`, `setKeyterms(terms)`, `pauseListening()`, `resumeListening()`, and `close()`, which ends the session at once and drops events not read yet.
 - **Keyterms.** `keyterms` in the request, for example `keyterms: ["Fish Audio"]`, helps transcribe names and phrases the caller says. After `session.started`, `await call.setKeyterms(["New York"])` replaces the whole list and `await call.setKeyterms([])` clears it; like `cancelReply()`, it rejects when the session is not open. Limits: [Help Fish recognize names and phrases](/features/duplex-api#help-fish-recognize-names-and-phrases).
-- **Audio-only turns.** `turns: { transcription: false }` detects turns without transcribing: `text` on `turn.eager`, `turn.committed` and `turn.backchannel` is `null`, and `turn.eager`, `turn.committed` and `turn.speech_started` carry `audio_start_ms` (and `audio_end_ms`) into the caller audio you sent, the SDK's added silence included; pass `{ silenceFill: false }` to slice your own audio. `turns.eagerness: "low"` waits longer before ending a turn, and is refused with transcription on. See [Audio-only turns](/features/duplex-api#audio-only-turns-for-audio-in-llms).
+- **Audio-only turns.** `turns: { transcription: false }` detects turns without transcribing: `text` on `turn.eager`, `turn.committed` and `turn.backchannel` is `null`; `turn.eager` and `turn.committed` carry `audio_start_ms` and `audio_end_ms`, and `turn.speech_started` carries `audio_start_ms`, offsets into the caller audio you sent, the SDK's added silence included. `turn.eager`, `turn.backchannel` and `turn.speech_started` still come only when `turns.eager`, `turns.backchannel` and `turns.speech_started` are `true`; pass `{ silenceFill: false }` to slice your own audio. `turns.eagerness: "low"` waits longer before ending a turn, and is refused with transcription on. See [Audio-only turns](/features/duplex-api#audio-only-turns-for-audio-in-llms).
 - **Ending a call.** The session ends normally when your audio source ends. To hang up after a goodbye, wait for that reply's `reply.done` and for your playback to finish, then end the source or call `close()`.
 - **Errors.** A failed session throws [`DuplexError`](#duplexerror). `call.rawResponse` holds the handshake response, for example its `x-fish-trace-id` header.
 
@@ -478,7 +478,7 @@ Returns: `PackageResponse`
 | Test it | `tests`, `tests.batches`, `tests.runs`, `tests.folders`, `tests.settings`, `tests.tools` |
 | Let a user talk to it in the browser | `sessions.create` |
 | Read conversations and recordings, listen in, hang up | `sessions.list`, `sessions.get`, `sessions.getRecording`, `sessions.listen`, `sessions.end` |
-| Delete conversations for good, with their transcripts, recordings and analysis | `sessions.delete({ session_ids })`, 1 to 100 IDs, an outcome for each in `results` |
+| Delete conversations: their transcripts, recordings and post-call analysis, for good | `sessions.delete({ session_ids })`, 1 to 100 IDs; check the outcome for each in `results`. A deleted session stays in `sessions.list()` with `conversation_status` `deleted` |
 | Call a phone number, or be called | `calls.create`, `phoneNumbers`, `whatsappAccounts` |
 | Call a list of contacts | `campaigns` (`create`, `contacts.add`, `start`, `pause`, `resume`, `stop`; `export` returns the contacts as CSV) |
 | Keep numbers from being called | `doNotCall` (`list`, `add`, `remove`, `delete` one entry by ID) |
@@ -1098,9 +1098,9 @@ Fields: `title`, `text`, `task_id`, `audio` (string; from `voices.get()` and `vo
 ### ModelListResponse
 List response for voices.
 
-Fields: `items` (ModelEntity[]), `total` (number), `has_more?`, `total_is_exact?`, `window_limited?`, `max_offset?`, `accessible_upper_bound?`
+Fields: `items` (ModelEntity[]), `total` (number), `has_more?`, `total_is_exact?`, `window_limited?`, `max_offset?`, `accessible_upper_bound?` (each `null` or absent when the API leaves it out)
 
-Request the next page while `has_more` is `true`. Read `total` as a count only when `total_is_exact` is `true`: in the public voice library it stops at about 1,000, where paging stops. `window_limited` is `true` when voices of the result lie past the reach of paging; narrow the query, for example with `title`, to reach them.
+Request the next page while `has_more` is `true`. Read `total` as a count only when `total_is_exact` is `true`: when you browse the public voice library, it is a paging hint that stops at about 1,000, where paging stops. `window_limited` is `true` when voices of the result lie past the window that paging can reach, or when the page starts at or past `max_offset`; narrow the query, for example with `title`, to reach them.
 
 ### APICreditResponse
 API credit information.
@@ -1212,7 +1212,7 @@ Upgrading from 0.16.0 to [0.17.0](https://github.com/fishaudio/fish-audio-typesc
 - **`options.apiKey` stays unset after `new FishAudioClient(options)` when the key comes from `FISH_API_KEY`.** Code that read the key back from its own options object gets `undefined`; read `process.env.FISH_API_KEY` instead. Printing `client.duplex` or a realtime connection no longer shows the key.
 - **`text` on `turn.eager`, `turn.committed` and `turn.backchannel` is now `string | null`.** Check for `null` before calling `event.text.trim()`.
 - **`WebhookSession` now requires `campaign`.** If you build webhook payloads yourself, set it to `null` for sessions no campaign placed.
-- **`DuplexRequest`, `DuplexTurns`, the Duplex turn events, `AgentSession`, `AgentSessionSummary`, `AgentCreatePayload`, `AgentTransferDestination`, `AgentTransferDestinationPatch` and `SessionsListParams` have new optional fields.** A type that extends one of them with one of the new names and an incompatible type no longer compiles, and `Record<keyof …>` or `Required<…>` over them must account for the new fields.
+- **`DuplexRequest`, `DuplexTurns`, `DuplexTurnEagerEvent`, `DuplexTurnCommittedEvent`, `DuplexTurnSpeechStartedEvent`, `AgentSession`, `AgentSessionSummary`, `AgentCreatePayload`, `AgentTransferDestination`, `AgentTransferDestinationPatch` and `SessionsListParams` have new optional fields.** A type that extends one of them with one of the new names and an incompatible type no longer compiles, and `Record<keyof …>` or `Required<…>` over them must account for the new fields.
 
 Upgrading from 0.15.0 to [0.16.0](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.16.0):
 
