@@ -1,9 +1,20 @@
 ---
 title: "Migrate from ElevenLabs to Fish Audio"
 sidebarTitle: "From ElevenLabs"
-description: "Move ElevenLabs API code to Fish Audio by changing the base URL and key: voice and model mapping, text-to-speech, timestamps, realtime streaming, and speech-to-text. Voice agents move to the Fish Audio SDK, call by call."
+description: "Two ways to move ElevenLabs code to Fish Audio: keep the ElevenLabs SDK and change the base URL and key, or move to the Fish Audio SDK. Voice and model mapping, text-to-speech, timestamps, realtime streaming, and speech-to-text. Voice agents move to the Fish Audio SDK, call by call."
 icon: "waveform-lines"
 ---
+
+There are two ways to move. You can take the first today and the second later:
+
+1. **[Keep the ElevenLabs SDK, change the base URL](#keep-the-elevenlabs-sdk-change-the-base-url).**
+   The lowest-cost move: your text-to-speech, speech-to-text and voice library
+   code keeps running against Fish Audio with a new base URL and key.
+2. **[Move to the Fish Audio SDK](#move-to-the-fish-audio-sdk).** It calls the
+   native API, with every Fish Audio option. Voice agents take this path: the
+   ElevenLabs-compatible endpoint covers speech, not agents.
+
+## Keep the ElevenLabs SDK, change the base URL
 
 Configure the client once:
 
@@ -56,7 +67,7 @@ The two changes that matter when migrating:
 | Redaction / webhooks                    | –         |
 | μ-law / A-law output                    | –         |
 
-## Text to speech
+### Text to speech
 
 <CodeGroup>
 
@@ -102,7 +113,7 @@ vendor-specific tuning knobs (`similarity_boost`, `style`,
 field: it picks the text-normalization rules (how numbers, dates and symbols
 are spelled out) and the word-timestamp language, and does not change the voice.
 
-### Output formats
+#### Output formats
 
 `mp3_*`, `pcm_*`, `opus_*`, and `wav_*` (a Fish Audio extension) work at the
 supported sample rates: 32000 or 44100 for `mp3_*`, 48000 for `opus_*`.
@@ -112,7 +123,7 @@ snaps **up** to the nearest Fish tier
 ([details](/developer-guide/compat/capabilities#bitrate-snapping)), while Opus
 bitrate is automatic. `ulaw_*` and `alaw_*` return a 400.
 
-### Timestamps
+#### Timestamps
 
 The `with-timestamps` variants return the official shapes: REST uses snake_case
 keys in **seconds**; the WebSocket uses camelCase keys in **milliseconds**
@@ -130,7 +141,7 @@ timings are interpolated from Fish segment timestamps at millisecond precision.
   a client concatenate every frame's audio and alignment and have the captions
   line up. Don't add your own per-turn offset; you would double-count it.
 
-## Realtime input streaming (WebSocket)
+### Realtime input streaming (WebSocket)
 
 `wss://api.fish.audio/compat/elevenlabs/v1/text-to-speech/{voice_id}/stream-input`
 
@@ -199,7 +210,7 @@ yield text as it becomes available, rather than having it all up front.
   pointed at a plaintext endpoint, including a local test proxy.
 </Note>
 
-## Speech to text
+### Speech to text
 
 <CodeGroup>
 
@@ -294,7 +305,7 @@ markers from `text`.
 Booleans count as requested only when true: `False`, `"False"`, `0`, and `off`
 are treated as unset, so default SDK serialization never trips any of these.
 
-### Realtime STT
+#### Realtime STT
 
 The realtime WebSocket (`/v1/speech-to-text/realtime`) supports
 `commit_strategy=manual` only: stream `input_audio_chunk` messages and set
@@ -324,7 +335,7 @@ other message shapes are ignored by design. Each commit answers with a
 `committed_transcript` message followed by
 `committed_transcript_with_timestamps`.
 
-## Voice library
+### Voice library
 
 Your Fish voice library and the model catalog are available in the ElevenLabs
 shapes:
@@ -378,7 +389,43 @@ at all. Every other status is raised by the compatibility layer itself.
   format audio/mpeg…"}` comes from synthesis itself.
 </Accordion>
 
-## Voice agents
+## Move to the Fish Audio SDK
+
+The Fish Audio SDK calls the native API: `pip install fish-audio-sdk` for
+Python, `npm install fish-audio` for JavaScript. It reads your key from
+`FISH_API_KEY`. The text-to-speech call from above becomes:
+
+<CodeGroup>
+
+```python Python
+from fishaudio import FishAudio
+
+client = FishAudio()  # reads FISH_API_KEY
+
+audio = client.tts.convert(text="Hello from Fish Audio!", model="s3-pro")
+open("hello.mp3", "wb").write(audio)
+```
+
+```javascript Node
+import { FishAudioClient } from "fish-audio";
+import fs from "node:fs";
+
+const client = new FishAudioClient(); // reads FISH_API_KEY
+
+const stream = await client.textToSpeech.convert({ text: "Hello from Fish Audio!" }, "s3-pro");
+const chunks = [];
+for await (const chunk of stream) chunks.push(chunk);
+fs.writeFileSync("hello.mp3", Buffer.concat(chunks));
+```
+
+</CodeGroup>
+
+`voice_id` becomes `reference_id`, a voice ID from your Fish voice library;
+leave it out for the model's default voice. The model is a Fish model name
+without the `fish-audio/` prefix. The [SDK quickstart](/developer-guide/sdk-guide/quickstart)
+and [Text to Speech](/features/text-to-speech) cover the rest.
+
+### Voice agents
 
 The compatibility endpoint covers speech, not agents. To move an ElevenLabs
 voice agent, switch from `client.conversational_ai` in the ElevenLabs SDK to
@@ -495,7 +542,7 @@ are the Python ones, without the `client.conversational_ai.` and
 `client.agents.` prefixes. In JavaScript both SDKs use camelCase
 (`sessions.getRecording`); in Go ours is `client.Agents.Sessions.GetRecording`.
 
-### Agents
+#### Agents
 
 | ElevenLabs | Fish Audio | Note |
 | --- | --- | --- |
@@ -515,7 +562,7 @@ are the Python ones, without the `client.conversational_ai.` and
 | `agents.push` | `create`, `config.update`, `publish` | |
 | `agents.pull` | `config.get` | Returns the draft configuration. |
 
-### Sessions (conversations)
+#### Sessions (conversations)
 
 | ElevenLabs | Fish Audio | Note |
 | --- | --- | --- |
@@ -528,7 +575,7 @@ are the Python ones, without the `client.conversational_ai.` and
 | `conversations.get_summary` | `sessions.get` | The summary is in `analysis.summary`. |
 | `analytics.live_count.get` | `sessions.list(status="active", include_total=True)` | `total` counts the live sessions; filter by one `agent_id`. |
 
-### Phone numbers and calls
+#### Phone numbers and calls
 
 | ElevenLabs | Fish Audio | Note |
 | --- | --- | --- |
@@ -541,7 +588,7 @@ are the Python ones, without the `client.conversational_ai.` and
 | `whatsapp_accounts.delete` | `whatsapp_accounts.delete` | Disconnects every number of the account, not one number. |
 | `whatsapp_accounts.update` | `phone_numbers.update` | On the WhatsApp number: `agent_id` and `whatsapp_settings` (`messaging_enabled`, `audio_reply_enabled`, `typing_indicator_enabled`). |
 
-### Tools
+#### Tools
 
 | ElevenLabs | Fish Audio | Note |
 | --- | --- | --- |
@@ -549,7 +596,7 @@ are the Python ones, without the `client.conversational_ai.` and
 | `tools.delete` | `tools.delete` | Refused (409) while an agent's draft uses the tool; there is no `force`. |
 | `tools.get_dependent_agents` | `tools.list_agents` | Lists agents whose draft uses the tool. |
 
-### Knowledge base
+#### Knowledge base
 
 | ElevenLabs | Fish Audio | Note |
 | --- | --- | --- |
@@ -564,7 +611,7 @@ are the Python ones, without the `client.conversational_ai.` and
 | `knowledge_base.documents.move` | `knowledge.sources.update(folder_id=...)` | One shared source at a time. An agent's own source cannot be in a folder. |
 | `knowledge_base.documents.get_agents` | `knowledge.sources.list_agents` | One source per call. |
 
-### Tests
+#### Tests
 
 | ElevenLabs | Fish Audio | Note |
 | --- | --- | --- |
@@ -576,7 +623,7 @@ are the Python ones, without the `client.conversational_ai.` and
 | `tests.invocations.list`, `get`, `update`, `cancel` | `tests.batches.list`, `get`, `update`, `cancel` | `tests.batches.list` takes one `agent_id`. |
 | `tests.invocations.resubmit` | `tests.batches.create` | Start a new batch. |
 
-### Webhooks and secrets
+#### Webhooks and secrets
 
 | ElevenLabs | Fish Audio | Note |
 | --- | --- | --- |
