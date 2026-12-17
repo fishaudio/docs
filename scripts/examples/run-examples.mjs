@@ -695,7 +695,7 @@ async function pool(items, n, fn) {
 // [examples 1a2b3c4d]"), and deletes exactly the voices with its tag: never a
 // voice someone else made, nor one another run is still using. A tagged voice
 // older than two hours is left from an earlier run (killed, or out of delete
-// quota): every run, and the sweep (--sweep, examples-sweep.yaml), deletes it.
+// quota): the sweep (--sweep, examples-sweep.yaml) deletes it, not the runs.
 //
 // The API lets a team delete 60 voices an hour and answers 429 after that.
 // Running out of that quota is not a fault of the examples: the run's voices
@@ -747,6 +747,7 @@ async function taggedVoices() {
 // over a minute, the quota counts as spent and the cleanup sends no more
 // deletes (`state` carries that). Any other 429 is a failure.
 const QUOTA_WAIT_MAX_S = 60;
+const CLEANUP_CAP_MS = Number(process.env.EXAMPLES_CLEANUP_CAP_MS || 120_000);
 export async function deleteVoice(v, state = {}) {
   if ([DEFAULT_VOICE, process.env.REFERENCE_ID].includes(v._id))
     return { why: "it is a voice the examples share", quota: false };
@@ -780,35 +781,35 @@ export async function deleteVoice(v, state = {}) {
   }
 }
 
-// Deletes this run's voices (none when runTag is null, as in the sweep), then
-// those an earlier run left, at most `max` of these; returns every tagged voice
-// it tried and could not delete, with `mine` and the reason. Past `budgetMs`
-// (a slow API), the rest are not tried and count as failures; the voice in
-// hand may still take its five tries, so cleanup ends within about nine
-// minutes in the worst case.
+// With a run tag: deletes that run's voices, and no other. Without (the
+// sweep): deletes tagged voices older than two hours that earlier runs left,
+// at most `max`. A run never spends its time on other runs' leftovers: that
+// is the sweep's job, with its own budget. Returns every voice it tried and
+// could not delete, with the reason. Past `budgetMs` the rest are not tried
+// and count as failures.
 export async function deleteTaggedVoices(
   runTag = RUN_TAG,
-  { max = Infinity, budgetMs = 5 * 60 * 1000 } = {}
+  { max = Infinity, budgetMs = 90 * 1000 } = {}
 ) {
   const state = {};
   const deadline = Date.now() + budgetMs;
   const left = [];
   const tagged = await taggedVoices();
-  const mine = tagged.filter(v => runTag && v.title.endsWith(runTag));
-  const stale = tagged
-    .filter(v => !mine.includes(v))
-    .filter(v => Date.now() - Date.parse(v.created_at) > STALE_MS) // else another run, still going
-    .slice(0, max);
-  for (const v of [...mine, ...stale]) {
-    const isMine = mine.includes(v);
+  const todo = runTag
+    ? tagged.filter(v => v.title.endsWith(runTag))
+    : tagged
+        // younger: another run may still be using it
+        .filter(v => Date.now() - Date.parse(v.created_at) > STALE_MS)
+        .slice(0, max);
+  for (const v of todo) {
     const res =
       Date.now() > deadline
-        ? { why: "the cleanup ran out of time (five minutes)", quota: false }
+        ? { why: "the cleanup ran out of time", quota: false }
         : await deleteVoice(v, state);
     console.log(
-      `${res ? "Could not delete" : "Deleted"} the voice "${v.title}" (${v._id}) that ${isMine ? "an example" : "an earlier run"} created${res ? `: ${res.why}` : ""}.`
+      `${res ? "Could not delete" : "Deleted"} the voice "${v.title}" (${v._id}) that ${runTag ? "an example" : "an earlier run"} created${res ? `: ${res.why}` : ""}.`
     );
-    if (res) left.push({ ...v, mine: isMine, why: res.why, quota: res.quota });
+    if (res) left.push({ ...v, mine: !!runTag, why: res.why, quota: res.quota });
   }
   return left;
 }
@@ -867,7 +868,7 @@ async function main() {
       console.error("FISH_API_KEY is not set.");
       process.exit(2);
     }
-    const left = await deleteTaggedVoices(null, { max });
+    const left = await deleteTaggedVoices(null, { max, budgetMs: 5 * 60 * 1000 });
     const quota = left.filter(v => v.quota);
     if (quota.length)
       console.log(
@@ -957,7 +958,17 @@ async function main() {
   let quotaLeft = [];
   const cleanUp = async () => {
     try {
-      const left = await deleteTaggedVoices();
+      // At most two minutes, whatever the API does.
+      let timer;
+      const left = await Promise.race([
+        deleteTaggedVoices(),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("the cleanup did not finish in two minutes")),
+            CLEANUP_CAP_MS
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
       const untagged = await untaggedNewVoices(started);
       for (const v of untagged)
         console.log(
@@ -965,17 +976,13 @@ async function main() {
         );
       quotaLeft = left.filter(v => v.quota && v.mine);
       const failed = left.filter(v => !v.quota && v.mine);
-      for (const v of left.filter(v => !v.mine))
-        console.log(
-          `::warning::A voice an earlier run left could not be deleted: "${escData(v.title)}" (${v._id}): ${escData(v.why)}. The next run or the sweep tries again.`
-        );
       if (quotaLeft.length)
         console.log(
-          `::warning::The team's voice delete quota (60 an hour) is used up, so ${quotaLeft.length} voice(s) this run created stay on the test account, tagged: ${escData(quotaLeft.map(v => `"${v.title}" (${v._id})`).join(", "))}. The examples themselves passed or failed as reported. The sweep (examples-sweep.yaml) and later runs delete these voices after two hours.`
+          `::warning::The team's voice delete quota (60 an hour) is used up, so ${quotaLeft.length} voice(s) this run created stay on the test account, tagged: ${escData(quotaLeft.map(v => `"${v.title}" (${v._id})`).join(", "))}. The examples themselves passed or failed as reported. The sweep (examples-sweep.yaml) deletes them after two hours.`
         );
       for (const v of failed)
         console.log(
-          `::error::The voice "${escData(v.title)}" (${v._id}) that an example created could not be deleted (${escData(v.why)}). The next run deletes it after two hours; if it is still there then, delete it by hand.`
+          `::error::The voice "${escData(v.title)}" (${v._id}) that an example created could not be deleted (${escData(v.why)}). The sweep (examples-sweep.yaml) deletes it after two hours; if it is still there then, delete it by hand.`
         );
       return failed.length === 0 && untagged.length === 0;
     } catch (e) {
@@ -1092,7 +1099,7 @@ async function main() {
       ? [
           `### Voices left for the sweep`,
           ``,
-          `The delete quota (60 voices an hour for the team) was used up, so ${quotaLeft.length} voice(s) this run created were not deleted. They keep the run's tag and are deleted by the sweep or a later run after two hours.`,
+          `The delete quota (60 voices an hour for the team) was used up, so ${quotaLeft.length} voice(s) this run created were not deleted. They keep the run's tag and are deleted by the sweep (examples-sweep.yaml) after two hours.`,
           ``,
         ]
       : []),

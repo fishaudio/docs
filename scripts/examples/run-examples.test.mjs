@@ -122,36 +122,20 @@ test("Retry-After sets the wait", async () => {
   }
 });
 
-test("only the run's own voices and stale tagged ones are deleted, the run's first; a spent quota is returned as such", async () => {
+test("a run deletes only its own voices; a spent quota is returned as such", async () => {
   const old = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
   const now = new Date().toISOString();
   const items = [
     { _id: "a".repeat(32), title: "Mine [examples 1a2b3c4d]", created_at: now },
-    {
-      _id: "b".repeat(32),
-      title: "Mine too [examples 1a2b3c4d]",
-      created_at: now,
-    },
-    {
-      _id: "c".repeat(32),
-      title: "Another run [examples 99999999]",
-      created_at: now,
-    },
-    {
-      _id: "d".repeat(32),
-      title: "Left over [examples 88888888]",
-      created_at: old,
-    },
-    {
-      _id: "e".repeat(32),
-      title: "Someone's [examples 1a2b3c4d] copy",
-      created_at: old,
-    },
+    { _id: "b".repeat(32), title: "Mine too [examples 1a2b3c4d]", created_at: now },
+    { _id: "c".repeat(32), title: "Another run [examples 99999999]", created_at: now },
+    { _id: "d".repeat(32), title: "Left over [examples 88888888]", created_at: old },
+    { _id: "e".repeat(32), title: "Someone's [examples 1a2b3c4d] copy", created_at: old },
     { _id: "f".repeat(32), title: "Someone's voice", created_at: old },
   ];
   const calls = fakeApi({
     GET: [{ body: { items } }],
-    // a deleted; b 429, waits, 429 again: quota spent, d is not tried.
+    // a deleted; b 429, waits, 429 again: quota spent.
     DELETE: [
       { status: 200 },
       { status: 429, body: "Model delete rate limit exceeded" },
@@ -165,16 +149,8 @@ test("only the run's own voices and stale tagged ones are deleted, the run's fir
     .filter(c => c.method === "DELETE")
     .map(c => c.url.slice(-32)[0]);
   assert.deepEqual(deleted, ["a", "b", "b"]);
-  assert.deepEqual(
-    left.map(v => [v._id[0], v.mine, v.quota]),
-    [
-      ["b", true, true],
-      ["d", false, true],
-    ]
-  );
-  assert.ok(
-    lines.some(l => l.includes("Could not delete") && l.includes("HTTP 429"))
-  );
+  assert.deepEqual(left.map(v => [v._id[0], v.mine, v.quota]), [["b", true, true]]);
+  assert.ok(lines.some(l => l.includes("Could not delete") && l.includes("HTTP 429")));
 });
 
 test("the sweep deletes only stale tagged voices, at most max", async () => {
