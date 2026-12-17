@@ -40,10 +40,15 @@ example that a change in the API or an SDK breaks turns CI red that day.
   the title of every voice an example creates (`My Voice [examples 1a2b3c4d]`)
   and deletes exactly the voices with that tag; voices someone else made, and
   voices another run is still using, are left alone. Tagged voices that a
-  killed run left behind are deleted by the next run after two hours. A voice
-  an example creates under a title the runner could not tag (not a plain
-  string) is not deleted and fails the run, as does a voice that cannot be
-  deleted.
+  killed run left behind are deleted after two hours by the next run and by
+  the sweep (`examples-sweep.yaml`, every six hours, at most 30 a time; by
+  hand: `node scripts/examples/run-examples.mjs --sweep`). A voice an example
+  creates under a title the runner could not tag (not a plain string) is not
+  deleted and fails the run, as does a voice that cannot be deleted.
+- The API lets a team delete 60 voices an hour. When that quota is used up
+  (several full runs in one hour), the run's voices stay, tagged, for the
+  sweep, and the run passes with a warning that lists them: the quota says
+  nothing about the examples. A failed example still fails the run.
 
 ## What counts as passing
 
@@ -178,10 +183,12 @@ workflow a key of a separate test account.
   the create to finish before it cleans up; a voice whose create finishes
   later, or that a slow cleanup had no time to delete before GitHub killed
   the run, is deleted by a run two or more hours later.
-- A delete the API refuses with 5xx or 429 is tried five times, about a
-  minute, honouring Retry-After. A voice of the run that is still there after
-  that fails the run, with the API's answer in the message; the next run
-  deletes it.
+- A delete the API refuses with 5xx is tried five times. A 429 waits once
+  per run, as long as Retry-After asks (at most a minute); after a second
+  429, or a longer Retry-After, the delete quota counts as spent: no more
+  deletes are sent, and the run's remaining voices are left for the sweep
+  with a warning. A voice that cannot be deleted for another reason fails
+  the run, with the API's answer in the message; the next run deletes it.
 - The tag in a voice's title is what marks it as the runner's. Use a key of
   an account that is only for tests, and do not give a voice there a title
   ending in `[examples ` and eight hex digits.
