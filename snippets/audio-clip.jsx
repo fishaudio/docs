@@ -22,6 +22,7 @@ export const AudioClip = ({ src, title, text }) => {
 
   const loadRef = useRef(null);
   const objectUrlRef = useRef(null);
+  const unmountedRef = useRef(false);
   const name = title && text ? `${title}: ${text}` : title || text || 'sample';
 
   // Nothing loads until the player is near the screen. Then the whole clip is
@@ -34,12 +35,13 @@ export const AudioClip = ({ src, title, text }) => {
     loadRef.current = fetch(src)
       .then((response) => (response.ok ? response.blob() : Promise.reject(response.status)))
       .then((blob) => {
-        if (audio.src) return; // playback already started from the URL
+        // Left the page, or playback already started from the URL.
+        if (unmountedRef.current || audio.src) return;
         objectUrlRef.current = URL.createObjectURL(blob);
         audio.src = objectUrlRef.current;
       })
       .catch(() => {
-        if (!audio.src) audio.src = src;
+        if (!unmountedRef.current && !audio.src) audio.src = src;
       });
     return loadRef.current;
   };
@@ -63,6 +65,7 @@ export const AudioClip = ({ src, title, text }) => {
       observer.observe(audio.parentElement);
     }
     return () => {
+      unmountedRef.current = true;
       if (observer) observer.disconnect();
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     };
