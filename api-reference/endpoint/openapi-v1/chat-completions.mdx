@@ -1,0 +1,275 @@
+---
+title: "Chat Completions (Realtime1-Mini)"
+description: "Call Realtime1-Mini via POST /v1/chat/completions with any OpenAI SDK: text or audio input, text or streamed speech output, function tools, and automatic prefix caching."
+icon: "messages"
+---
+
+Use `POST /v1/chat/completions` to run **Realtime1-Mini** (`realtime-1-mini`) through the standard OpenAI Chat Completions API—without the Realtime WebSocket session around it.
+
+This endpoint is built for voice agent platforms and applications that manage their own turn-taking (such as LiveKit Agents, Pipecat, Vapi, Retell, or any standard OpenAI SDK client) while still getting direct audio understanding, native tool calling, Fish Audio speech output, and stateless per-token pricing with automatic prefix caching.
+
+- **Direct audio and text input**: send `input_audio` WAV clips and text parts in any order within `user` messages—no separate speech-to-text step is required.
+- **Text or streamed speech output**: return text only (`modalities: ["text"]`) or synchronized text transcript and 24 kHz PCM16 / WAV speech (`modalities: ["text", "audio"]`) in any Fish Audio voice.
+- **Function tools and reasoning**: declare standard OpenAI JSON-schema function tools, optionally tune or disable internal thinking (`thinking` / `reasoning_effort`), and optionally stream reasoning (`include_reasoning: true`).
+- **Automatic prefix caching**: repeated system prompts, tool schemas, and prior turns hit `UnifiedRadixCache` at **\$0.15 / 1M tokens** (85% off text input, 98% off audio input).
+
+<Note>
+  If you want built-in full-duplex turn detection, barge-in handling, and
+  holding phrases over a single persistent connection, use the [Fish Realtime
+  WebSocket](/api-reference/endpoint/websocket/realtime)
+  (`wss://api.fish.audio/v1/realtime`).
+</Note>
+
+## Before you start
+
+- A [Fish Audio API key](/developer-guide/getting-started/api-key) and API credit. A Scoped key needs the `realtime:write` scope; a Classic key includes it. See [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes).
+- Point any OpenAI SDK to `base_url="https://api.fish.audio/v1"` with `model="realtime-1-mini"`.
+
+## Endpoint
+
+```text
+POST https://api.fish.audio/v1/chat/completions
+Authorization: Bearer <API key>
+Content-Type: application/json
+```
+
+Each in-flight HTTP request holds one slot of your [concurrency limit](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits) until the response finishes or the stream closes.
+
+## Quickstart
+
+<CodeGroup>
+
+```python Python
+import base64
+import os
+import wave
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["FISH_API_KEY"],
+    base_url="https://api.fish.audio/v1",
+)
+
+# Read a mono or stereo WAV clip (8-192 kHz, PCM/float/G.711)
+with open("question.wav", "rb") as f:
+    audio_b64 = base64.b64encode(f.read()).decode("ascii")
+
+stream = client.chat.completions.create(
+    model="realtime-1-mini",
+    modalities=["text", "audio"],
+    audio={"voice": "alloy", "format": "pcm16"},
+    stream=True,
+    stream_options={"include_usage": True},
+    messages=[
+        {"role": "system", "content": "You are a concise, helpful phone support agent."},
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_audio", "input_audio": {"data": audio_b64, "format": "wav"}}
+            ],
+        },
+    ],
+)
+
+pcm_chunks = []
+for chunk in stream:
+    if chunk.choices:
+        audio = getattr(chunk.choices[0].delta, "audio", None)
+        if audio:
+            if audio.get("transcript"):
+                print(audio["transcript"], end="", flush=True)
+            if audio.get("data"):
+                pcm_chunks.append(base64.b64decode(audio["data"]))
+    if chunk.usage:
+        print("\nUsage:", chunk.usage.model_dump())
+
+with wave.open("reply.wav", "wb") as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(24000)
+    w.writeframes(b"".join(pcm_chunks))
+```
+
+```javascript Node.js
+import fs from "node:fs";
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: process.env.FISH_API_KEY,
+  baseURL: "https://api.fish.audio/v1",
+});
+
+const audioB64 = fs.readFileSync("question.wav").toString("base64");
+
+const completion = await client.chat.completions.create({
+  model: "realtime-1-mini",
+  modalities: ["text", "audio"],
+  audio: { voice: "alloy", format: "wav" },
+  messages: [
+    { role: "system", content: "You are a concise, helpful phone support agent." },
+    {
+      role: "user",
+      content: [
+        { type: "input_audio", input_audio: { data: audioB64, format: "wav" } },
+      ],
+    },
+  ],
+});
+
+const msg = completion.choices[0].message;
+console.log("Transcript:", msg.audio.transcript);
+fs.writeFileSync("reply.wav", Buffer.from(msg.audio.data, "base64"));
+console.log("Usage:", completion.usage);
+```
+
+```bash cURL
+curl -N https://api.fish.audio/v1/chat/completions \
+  -H "Authorization: Bearer $FISH_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "realtime-1-mini",
+    "stream": true,
+    "stream_options": { "include_usage": true },
+    "messages": [
+      { "role": "system", "content": "You are a concise, helpful assistant." },
+      { "role": "user", "content": "What can you help me with today?" }
+    ]
+  }'
+```
+
+</CodeGroup>
+
+## Request parameters
+
+| Field | Support |
+| --- | --- |
+| `model` | Required. Set to `"realtime-1-mini"`. Unknown model names return `404` (`model_not_found`). |
+| `messages` | Required. Supports `system`, `developer` (treated as `system`), `user`, `assistant` (including `tool_calls`), and `tool`. Content may be a string or an array of `text` parts; `user` messages may also mix `input_audio` parts in any order. Tool-call `arguments` must be a valid JSON object (empty string counts as `{}`). |
+| `input_audio` | `format: "wav"` only (`mp3` returns `400` `unsupported_audio_format`). Accepts PCM 8/16/24/32-bit, IEEE float 32/64-bit, or G.711 μ-law / A-law; mono or multi-channel (averaged to mono); 8–192 kHz (resampled to 16 kHz if above 16 kHz). Minimum 0.1 s per clip; maximum 300 s of total audio per request. |
+| `modalities` | `["text"]` (default) or `["text", "audio"]`. When audio is enabled, the reply text is returned in `audio.transcript` and `content` is `null`, matching OpenAI. |
+| `audio` | Required when `modalities` includes `"audio"`. `voice`: any 32-hex Fish Audio voice reference ID, or a standard OpenAI voice name (`alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`, `nova`, `onyx`, `sage`, `shimmer`, `verse`, `marin`, `cedar`) which maps to the default agent voice. `format`: `"pcm16"` (24 kHz mono signed 16-bit LE) or `"wav"` (same samples with a WAV header; non-streaming only). Streaming audio must use `"pcm16"`. |
+| `tools`, `tool_choice` | Standard OpenAI JSON-schema function tools. `tool_choice` supports `"auto"` (default) and `"none"`. Forced tool choices (`"required"` or a specific function) return `400`. |
+| `stream`, `stream_options.include_usage` | When `stream: true`, returns Server-Sent Events (`chat.completion.chunk`) ending in `data: [DONE]`. Audio deltas are streamed sentence-by-sentence in chunks of at most 0.5 s (`24,000` PCM bytes). While the model thinks, `: keep-alive` comment lines are emitted every 15 s. Set `stream_options: {"include_usage": true}` to include the final usage chunk. |
+| `temperature` | Number in `[0, 2]`. |
+| `max_completion_tokens`, `max_tokens` | Maximum completion tokens including internal reasoning (capped at `8,192`). Reply audio tokens (`completion_tokens_details.audio_tokens`) do not count against this limit. |
+| `thinking`, `reasoning_effort` | Reasoning is enabled by default. Pass `thinking: false` or `reasoning_effort: "none"` / `"minimal"` to skip internal thinking for lower latency; `"low"`, `"medium"`, `"high"`, and `"xhigh"` keep thinking enabled. |
+| `include_reasoning` | Boolean (default `false`). Set to `true` to expose internal reasoning as `delta.reasoning_content` (streaming) or `message.reasoning_content` (non-streaming). For display and debugging only; do not send `reasoning_content` back in subsequent turns. |
+| `X-Session-ID`, `prompt_cache_key`, `user` | Optional session-affinity routing keys for prefix caching (see [Prefix caching and session affinity](#prefix-caching-and-session-affinity)). |
+
+Unsupported parameters `n != 1`, `logprobs`, and non-text `response_format` return `400`. Other OpenAI fields (`top_p`, penalties, `seed`, `stop`) are accepted and ignored.
+
+## Response format and usage breakdown
+
+The endpoint is stateless: `audio.id` cannot be referenced in later turns (`expires_at` equals `created`). For multi-turn conversations, send earlier assistant replies back as plain text in `messages` (`{"role": "assistant", "content": "..."}`).
+
+Every non-streaming response—and every streaming response with `stream_options: {"include_usage": true}`—includes a detailed `usage` object that maps directly to your invoice:
+
+```json
+{
+  "id": "chatcmpl-9f2c8d1a4b7e",
+  "object": "chat.completion",
+  "created": 1765980000,
+  "model": "realtime-1-mini",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "refusal": null,
+        "audio": {
+          "id": "audio_a1b2c3d4e5f6a1b2c3d4e5f6",
+          "data": "<base64 WAV or PCM16>",
+          "expires_at": 1765980000,
+          "transcript": "Your order ships tomorrow morning."
+        }
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1200,
+    "completion_tokens": 135,
+    "total_tokens": 1335,
+    "prompt_tokens_details": {
+      "cached_tokens": 850,
+      "audio_tokens": 180,
+      "cached_audio_tokens": 120
+    },
+    "completion_tokens_details": {
+      "audio_tokens": 40,
+      "reasoning_tokens": 70
+    }
+  }
+}
+```
+
+## Prefix caching and session affinity
+
+Realtime1-Mini runs on a stateless worker pool backed by **UnifiedRadixCache**, which caches KV states across both text and audio prompt prefixes. Cached prefix tokens are billed at **\$0.15 / 1M tokens** instead of \$1.00 / 1M (text) or \$8.00 / 1M (audio).
+
+To route consecutive turns of the same conversation to the same worker replica, the router derives a session-affinity key in this precedence order:
+
+1. `X-Session-ID` HTTP request header
+2. `prompt_cache_key` field in the JSON request body
+3. `user` field in the JSON request body
+4. **Automatic prefix hash**: when none of the above are provided, the server hashes `tools` plus all messages through the first `user` turn. Standard multi-turn OpenAI SDK conversations automatically stick to the same worker and get prefix cache hits, while distinct conversations sharing the same system prompt still spread evenly across workers.
+
+**Best practices for maximum cache hits:**
+
+- Keep your `system` prompt, `tools` array, and prior messages byte-identical across turns—do not insert changing timestamps or random IDs into the system prompt.
+- Pass a stable per-conversation `prompt_cache_key` or `X-Session-ID` header when your orchestrator already tracks a call or thread ID.
+- Avoid rewriting earlier `input_audio` turns mid-conversation; append new turns at the end of `messages`.
+
+## Pricing
+
+`POST /v1/chat/completions` (`realtime-1-mini`) is billed per token across five transparent buckets, calibrated so a typical multi-turn voice conversation costs roughly **\$1.20 / call-hour**—aligned with the [Fish Realtime WebSocket](/api-reference/endpoint/websocket/realtime):
+
+| Usage bucket | Billing key | Price (USD / 1M tokens) | Notes |
+| --- | --- | ---: | --- |
+| Text input (uncached) | `chat:realtime-1-mini-text-in` | \$1.00 | Uncached prompt text, system prompt, and tool definitions |
+| Cached input (text + audio) | `chat:realtime-1-mini-cache-in` | \$0.15 | Unified prefix cache hits across both text and audio |
+| Audio input (uncached) | `chat:realtime-1-mini-audio-in` | \$8.00 | Uncached caller audio at ~13 tokens/s (~\$0.37 / audio-hr) |
+| Text output (incl. reasoning) | `chat:realtime-1-mini-text-out` | \$3.00 | Assistant text tokens plus internal `<think>` reasoning |
+| Audio output | `chat:realtime-1-mini-audio-out` | \$20.00 | Streamed reply speech at 20 tokens/s (1,200 tok/min, \$1.44 / audio-hr); no separate TTS charge |
+
+**Reconciling `usage` to your bill:**
+
+```text
+uncached_text_in  = prompt_tokens - prompt_tokens_details.cached_tokens
+                    - (prompt_tokens_details.audio_tokens - prompt_tokens_details.cached_audio_tokens)
+cache_in          = prompt_tokens_details.cached_tokens
+uncached_audio_in = prompt_tokens_details.audio_tokens - prompt_tokens_details.cached_audio_tokens
+text_out          = completion_tokens - completion_tokens_details.audio_tokens
+audio_out         = completion_tokens_details.audio_tokens
+```
+
+**Additional billing rules:**
+
+- **No separate TTS charge**: when `modalities` includes `"audio"`, reply speech is billed solely through `audio_out` (`ceil(audio_seconds * 20)` tokens, rounded up once per request).
+- **Streaming disconnect billing**: for `stream: true`, prompt tokens, generated text/reasoning tokens, and delivered audio chunks are metered incrementally as they are produced. If a client disconnects mid-stream, only the prompt and output delivered up to disconnect are billed.
+- **Errors before generation are free**: `4xx` validation, authentication, balance, concurrency, and pre-generation `5xx` errors are not billed.
+
+## Errors and limits
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Invalid request body, unsupported audio format, `audio_too_long`, `text_too_long`, `invalid_text` (control tokens or lone surrogates), or `context_length_exceeded` (past the ~65,000-token context window). |
+| `401` | Missing or invalid API key. |
+| `402` | Insufficient API credit or API key spend limit reached. |
+| `403` | Scoped API key lacks the `realtime:write` scope (`insufficient_scope`). |
+| `404` | Unknown `model` (`model_not_found`). |
+| `408` | Request body upload exceeded 60 seconds. |
+| `413` | Request body exceeded 32 MiB (`request_too_large`). |
+| `429` | Team concurrency limit reached (`x-fish-error-code: concurrency_exceeded`). |
+| `502` | Upstream model or speech synthesis failure (`upstream_error` or `tts_failed`). |
+| `503` | Service temporarily unavailable or restarting (`server_shutting_down`). |
+| `504` | Request exceeded the 300-second timeout. |
+
+**Request limits:**
+
+- Maximum request body size: **32 MiB**
+- Maximum total input audio per request: **300 seconds** (minimum **0.1 seconds** per clip)
+- Maximum total text per request (messages, tools, tool arguments): **1 MiB** (JSON nesting depth up to 64)
+- Maximum completion tokens per step: **8,192** (context window: **~65,000 tokens**)
+- Non-streaming responses send no bytes until the full reply and audio finish; for long audio replies behind proxies with idle timeouts, set `stream: true`.
