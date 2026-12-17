@@ -732,7 +732,9 @@ async function taggedVoices() {
     );
     if (!res.ok)
       throw new Error(`could not list your voices: HTTP ${res.status}`);
-    const items = (await res.json()).items ?? [];
+    const items = (await res.json()).items;
+    if (!Array.isArray(items))
+      throw new Error("could not list your voices: the answer had no items");
     voices.push(...items.filter(v => TAG_RE.test(v.title ?? "")));
     if (items.length < 100) break;
   }
@@ -803,7 +805,7 @@ export async function deleteTaggedVoices(
         .slice(0, max);
   for (const v of todo) {
     const res =
-      Date.now() > deadline
+      Date.now() > deadline && !state.spent
         ? { why: "the cleanup ran out of time", quota: false }
         : await deleteVoice(v, state);
     console.log(
@@ -823,7 +825,10 @@ async function untaggedNewVoices(startedAt) {
   );
   if (!res.ok)
     throw new Error(`could not list your voices: HTTP ${res.status}`);
-  return ((await res.json()).items ?? []).filter(
+  const items = (await res.json()).items;
+  if (!Array.isArray(items))
+    throw new Error("could not list your voices: the answer had no items");
+  return items.filter(
     v => !TAG_RE.test(v.title ?? "") && Date.parse(v.created_at) >= startedAt
   );
 }
@@ -858,9 +863,9 @@ async function main() {
   // runs keep most of the hour's delete quota. Out of quota is a warning.
   if (argv.includes("--sweep")) {
     const max = Number(process.env.EXAMPLES_SWEEP_MAX || 30);
-    if (argv.length > 1 || !Number.isInteger(max) || max < 1 || max > 60) {
+    if (argv.length > 1 || !Number.isInteger(max) || max < 1 || max > 30) {
       console.error(
-        "usage: run-examples.mjs --sweep (alone; EXAMPLES_SWEEP_MAX a whole number from 1 to 60)"
+        "usage: run-examples.mjs --sweep (alone; EXAMPLES_SWEEP_MAX a whole number from 1 to 30)"
       );
       process.exit(2);
     }
@@ -960,8 +965,11 @@ async function main() {
     try {
       // At most two minutes, whatever the API does.
       let timer;
-      const left = await Promise.race([
-        deleteTaggedVoices(),
+      const [left, untagged] = await Promise.race([
+        (async () => [
+          await deleteTaggedVoices(),
+          await untaggedNewVoices(started),
+        ])(),
         new Promise((_, reject) => {
           timer = setTimeout(
             () => reject(new Error("the cleanup did not finish in two minutes")),
@@ -969,7 +977,6 @@ async function main() {
           );
         }),
       ]).finally(() => clearTimeout(timer));
-      const untagged = await untaggedNewVoices(started);
       for (const v of untagged)
         console.log(
           `::error::A voice was created during the run without the runner's tag, so it was not deleted: "${escData(v.title)}" (${v._id}). If an example made it, give that example a plain title string; delete the voice by hand.`
