@@ -11,7 +11,7 @@ Retrieve daily billing usage and cost breakdowns for your entire team across all
 
 ## Before you start
 
-Create an API key with the `billing:read` scope (a team **owner** or **admin** can create one from [API Keys](https://fish.audio/app/api-keys/)):
+Create a dedicated API key with **only** the `billing:read` scope (a team **owner** or **admin** can create one from [API Keys](https://fish.audio/app/api-keys/)):
 
 - Send the key in the `Authorization: Bearer` header of every request.
 - Classic API keys held by an active team `owner`, `admin`, or `billing` member are also accepted.
@@ -19,13 +19,20 @@ Create an API key with the `billing:read` scope (a team **owner** or **admin** c
 - Results cover the entire team across all API keys, not only the calling key.
 
 <Note>
-  A `billing:read` key cannot call inference endpoints or spend credit, so it is
-  safe to store in a scheduled FinOps job's secret manager.
+  An API key granted **only** `billing:read` cannot call inference endpoints or
+  spend credit, so it is safe to store in a scheduled FinOps job's secret
+  manager. Keys that combine `billing:read` with inference scopes can still call
+  those inference endpoints; grant only `billing:read` on keys created for
+  scheduled billing jobs.
 </Note>
 
 ## Pricing, credits, and invoices
 
-All monetary fields are exact decimal strings denominated in **USD dollars** (`currency: "USD"`, `amount_unit: "dollars"`). Totals satisfy `sum(items) == day == summary` to the last decimal digit with no intermediate rounding.
+When non-null, all monetary fields are exact decimal strings denominated in **USD dollars** (`currency: "USD"`, `amount_unit: "dollars"`):
+
+- `summary.cost_usd` is `null` when no requested day has available data (`available: true`).
+- Summary funding-split totals (`covered_by_credits_usd`, `paid_from_balance_usd`, `overage_usd`, `net_of_credits_usd`) are `null` when no requested day is available **or** when any available day in the range lacks a ledger funding breakdown (for example, `source: "legacy_stats"`).
+- Across available non-null numeric fields, totals satisfy `sum(items) == day == summary` to the last decimal digit with no intermediate rounding. Check for `null` before parsing or summing monetary fields.
 
 | Field                    | Meaning                                                                                                                                        |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -83,6 +90,14 @@ Each item in `days[].items[]` carries a `pricing` mode:
 | `422`  | Invalid `from`/`to` format, `from > to`, future date, range > 90 days, or lookback > 730 days  | Fix the date parameters.                                                    |
 | `429`  | `rate_limit_exceeded`: over 60 requests/min                                                    | Wait `Retry-After` seconds before retrying.                                 |
 | `503`  | `rate_limit_unavailable`, `usage_rollup_pending`, `usage_query_busy`, or `usage_query_timeout` | Retry with backoff after `Retry-After` seconds.                             |
+
+Error bodies come in three shapes:
+
+| Body                   | Returned for                                                                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `code` and `message`   | Structured errors with a `code` in the table above (such as `api_key_scope_forbidden`, `team_mismatch`, `rate_limit_exceeded`); no `status` field is included |
+| Plain text             | A `401` for a missing or malformed `Authorization` header                                                                                                     |
+| `status` and `message` | All other errors (such as `403 Permission denied`, `404`, and `422`). Parameter-validation `422`s also include `errors`                                       |
 
 ## Request and response
 
