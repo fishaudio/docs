@@ -96,7 +96,7 @@ curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
 | `headers`                      | `sip` destinations: custom SIP headers sent with the transferred call, as an object of header names and values. See [Custom SIP headers](#custom-sip-headers).                                                                                                                                                                                          |
 | `auth_username`, `auth_password` | Warm `sip` destinations: the username and password your SIP server asks for. See [Authentication](#authentication).                                                                                                                                                                                                                                     |
 | `mode`                         | `cold` (default) or `warm`; see the comparison above.                                                                                                                                                                                                                                                                                                   |
-| `warm_connect`                 | Warm only: `confirm` (default) briefs the human and waits for their go-ahead before connecting, `briefing` connects right after the briefing without asking, `direct` connects as soon as the human answers, with no briefing (with an [extension](#extensions), once a person is recognized and then pauses for 1.5 seconds). |
+| `warm_connect`                 | Warm only: `confirm` (default) briefs the human and waits for their go-ahead before connecting, `briefing` connects right after the briefing without asking, `direct` connects as soon as the human answers, with no briefing (with an [extension](#extensions), only once a person is recognized, see [With an extension](#with-an-extension)). |
 | `announcement_mode`            | The sentence the agent says right before transferring, cold or warm: `generated` (default) words it itself, `fixed` says `announcement_message`, `off` adds none. See [The transfer announcement](#the-transfer-announcement).                                                                                                                          |
 | `announcement_message`         | The line `fixed` says, at most 500 characters. [Dynamic variables](/agents/build/dynamic-variables) are filled in per call. It is kept when you switch modes, and an empty message falls back to `generated`.                                                                                                                                           |
 | `warm_briefing_instructions`   | Warm only: what the agent says to your team member before asking them to take the call, replacing the default introduction. Notes from the conversation are always added after it, and [dynamic variables](/agents/build/dynamic-variables) are filled in per call. At most 1000 characters. See [Customizing the briefing](#customizing-the-briefing). |
@@ -331,7 +331,7 @@ The caller and your team member have the same experience as with a phone number,
 | **Custom headers**          | On the INVITE your endpoint receives.                                      | Handed to the carrier, which decides whether to pass them on. See [Custom SIP headers](#custom-sip-headers).       |
 | **Caller ID**               | The agent's number. See [Caller ID on transfers](#caller-id-on-transfers). | Set by the carrier, as for a cold transfer to a phone number.                                                      |
 
-Use a warm transfer when your endpoint asks for a password or must receive the headers. A warm destination with `warm_connect: "direct"` connects the caller as soon as your endpoint answers, with no briefing. With an [extension](#extensions), it connects the caller only once a person is recognized and has then said nothing new for 1.5 seconds, see [With an extension](#with-an-extension).
+Use a warm transfer when your endpoint asks for a password or must receive the headers. A warm destination with `warm_connect: "direct"` connects the caller as soon as your endpoint answers, with no briefing. With an [extension](#extensions), it connects the caller only once a person is recognized: after they have said nothing new for 1.5 seconds or, if they keep talking, about 3 seconds after they were recognized, once what they said so far has been checked. See [With an extension](#with-an-extension).
 
 ### Custom SIP headers
 
@@ -461,7 +461,9 @@ If the handoff is refused (the destination is unreachable, or the number doesn't
     `briefing` it happens right after the briefing, and with `direct` the human
     is connected as soon as they answer, without a briefing. A `direct`
     destination with an [extension](#extensions) connects once a person is
-    recognized and has then said nothing new for 1.5 seconds. The hold music
+    recognized and has then said nothing new for 1.5 seconds or, if they keep
+    talking, about 3 seconds after they were recognized, once what they said so
+    far has been checked. The hold music
     stops, the human joins the caller, and the agent leaves without another
     word.
   </Step>
@@ -524,7 +526,7 @@ These settings apply to each warm destination. In the console, they appear on th
 
 #### Ringing longer than 75 seconds
 
-The phone network rings the destination for about 75 seconds at most. With an [extension](#extensions), the time the keys take comes off that limit: half a second for each key or `w`, one second for each `W`, counting the one-second pause the platform adds in front. For example, `204` is pressed as a one-second pause and three keys, so the line rings for at most 72.5 seconds.
+The phone network rings the destination for about 75 seconds at most. With an [extension](#extensions), the time the keys take comes off that limit: half a second for each key or `w`, one second for each `W`, counting the one-second pause the platform adds in front. For example, `204` is pressed as a one-second pause and three keys, which leaves 72.5 seconds; the platform rounds the ringing down to whole seconds, so the line rings for at most 72 seconds.
 
 - **Without an extension, or with an extension and Wait for a person to answer off**: a ring timeout above the limit rings only up to it. When the line has not answered by then, the transfer fails as `dial_failed` with `dial_status` `no_answer`, as when the ring timeout runs out.
 - **With an extension and Wait for a person to answer on, or `direct` with an extension**: the platform keeps counting after the number answers, until a person is recognized, so the ring timeout you set applies in full. A main number has to answer within the limit, though; one that rings longer than that fails as `no_answer`.
@@ -547,7 +549,7 @@ With **Wait for a person to answer** on, the agent says nothing after the human'
 - Without an extension, the agent does not wait forever for its turn: if the line stays silent for 3 seconds after the answer, or the agent still has not spoken 8 seconds after the answer and the line is not playing a hold message, it starts the briefing anyway.
 - Leave it off for lines where people can only be reached through a phone menu, because the menu stops the transfer. To have the agent get through the menu, see [Pressing keys on a transfer](#pressing-keys-on-a-transfer).
 - The agent goes by what is said, not by the voicemail beep. A greeting that opens like a live person ("Hi, this is Amy.") and then pauses can still get the briefing. With `confirm`, the confirm timeout still brings the caller back. With `briefing`, the caller is connected once the briefing ends.
-- Pair it with a short confirm timeout, such as 20 seconds, so a pickup where nobody speaks comes back quickly.
+- Without an extension, pair it with a short confirm timeout, such as 20 seconds, so a pickup where nobody speaks comes back quickly. With an [extension](#with-an-extension), the ring timeout bounds the wait until a person speaks and the confirm timeout starts only then, so shortening the confirm timeout doesn't bring back a pickup where nobody speaks.
 
 ```bash Request
 curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
