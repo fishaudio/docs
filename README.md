@@ -32,6 +32,8 @@ fa --version
 node scripts/cli-reference.mjs
 node scripts/cli-reference.mjs --check
 node scripts/sdk-reference/check.mjs cli/*.mdx
+node scripts/cli-examples-check.mjs
+node --test scripts/cli-examples-check.test.mjs
 ```
 
 ### OpenAPI schema

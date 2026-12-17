@@ -12,8 +12,8 @@ Two modes decide what the handoff feels like:
 |                                | Cold                                                                                                       | Warm                                                                                                                                                                |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Handoff**                    | The agent announces the transfer and drops out; the carrier connects the caller to the destination.        | The caller waits on hold while the agent briefs the human on a private call, then the two are connected.                                                            |
-| **What the human hears first** | The caller, directly.                                                                                      | The agent's briefing: who is calling and what they need, or, with a [Fixed message](#customizing-the-briefing), the text you wrote.                                 |
-| **Recording & analysis**       | Stop at the handoff: nothing after it appears in [post-call analysis](/agents/monitor/post-call-analysis). | Recording continues after the human joins, capturing the full call audio; the transcript (and therefore analysis) covers only the agent's segment, up to the merge. |
+| **What the human hears first** | The caller, directly.                                                                                      | The agent's briefing: who is calling and what they need.                                                                                                            |
+| **Recording & analysis**       | Stop at the handoff: nothing after it appears in [post-call analysis](/agents/monitor/post-call-analysis). | Recording continues after the human joins, capturing the full call audio; the transcript (and therefore analysis) covers only the agent's segment, up to the merge, plus any [connected announcement](#after-transfer-connects). |
 
 ## Prerequisites
 
@@ -98,8 +98,11 @@ curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
 | `warm_connect`                 | Warm only: `confirm` (default) briefs the human and waits for their go-ahead before connecting, `briefing` connects right after the briefing without asking, `direct` connects as soon as the human answers, with no briefing.                                                                                                                          |
 | `announcement_mode`            | The sentence the agent says right before transferring, cold or warm: `generated` (default) words it itself, `fixed` says `announcement_message`, `off` adds none. See [The transfer announcement](#the-transfer-announcement).                                                                                                                          |
 | `announcement_message`         | The line `fixed` says, at most 500 characters. [Dynamic variables](/agents/build/dynamic-variables) are filled in per call. It is kept when you switch modes, and an empty message falls back to `generated`.                                                                                                                                           |
-| `warm_briefing_type`             | Warm `confirm` and `briefing` only: how `warm_briefing_instructions` is used. `prompt` (default, **Generated** in the console) treats the text as instructions the agent turns into its own briefing; `fixed` (**Fixed message**) has the agent say the text word for word. See [Customizing the briefing](#customizing-the-briefing).                                                                                       |
-| `warm_briefing_instructions`     | Warm only: what the agent says to your team member. With `prompt`, it replaces the default introduction, and notes from the conversation are always added after it. With `fixed`, it is the briefing itself, said exactly as written, and nothing is added. [Dynamic variables](/agents/build/dynamic-variables) are filled in per call. At most 1000 characters. See [Customizing the briefing](#customizing-the-briefing). |
+| `warm_connected_tone` | Warm only: `true` plays a short tone for the caller and the human the moment they are connected. Default `false`. See [After transfer connects](#after-transfer-connects). |
+| `warm_connected_announcement_mode` | Warm only: a line both hear once connected, after the tone if it is on. `off` (default), `generated` (the agent words it), or `fixed` (says `warm_connected_announcement_message`). |
+| `warm_connected_announcement_instructions` | Optional, for `generated`: what the sentence should say, at most 500 characters (UTF-16 code units, so most emoji count as two). [Dynamic variables](/agents/build/dynamic-variables) are filled in per call. |
+| `warm_connected_announcement_message` | The line `fixed` says, with the same limit and variables. A message that is empty once filled in says nothing. |
+| `warm_briefing_instructions`   | Warm only: what the agent says to your team member before asking them to take the call, replacing the default introduction. Notes from the conversation are always added after it, and [dynamic variables](/agents/build/dynamic-variables) are filled in per call. At most 1000 characters. See [Customizing the briefing](#customizing-the-briefing). |
 | `warm_ring_timeout_seconds`    | Warm only: how long the human's phone rings before the transfer counts as unanswered, in whole seconds from 5 to 120. Default 30. See [Timeouts](#timeouts).                                                                                                                                                                                            |
 | `warm_confirm_timeout_seconds` | Warm `confirm` and `briefing` only: how long the agent waits after the human answers before giving up, in whole seconds from 10 to 300. Default 60. See [Timeouts](#timeouts).                                                                                                                                                                          |
 | `warm_human_detection`         | Warm `confirm` and `briefing` only: `true` makes the agent wait for the other side to speak and stop the transfer when voicemail or a phone menu answers. Default `false`. See [Waiting for a person to answer](#waiting-for-a-person-to-answer).                                                                                                       |
@@ -139,6 +142,7 @@ These apply to every option:
 
 - The sentence is said only once. If the agent already spoke in the same reply as the transfer, nothing is added. For example, if your system prompt has the agent say "Thanks, connecting you now." itself, the caller hears that line and the fixed message is skipped. With **Fixed message** or **Off**, remove any instruction in your system prompt about what to say when transferring.
 - The caller cannot interrupt the sentence.
+- Only the caller hears it. For a tone or line the caller and the human both hear once connected, see [After transfer connects](#after-transfer-connects).
 - Once the transfer starts, the caller can no longer answer, so the agent asks its questions before transferring (see [Questions before transferring](#questions-before-transferring)). Don't put a question in a fixed message either.
 
 <Tabs className="console-api">
@@ -449,9 +453,7 @@ If the handoff is refused (the destination is unreachable, or the number doesn't
     with a pause between groups when the caller ID is known, and relays short
     third-person notes on who is calling and what they need, generated from the
     conversation so far. The caller hears none of this.
-    `warm_briefing_instructions` scripts the introduction, or with a **Fixed
-    message** replaces the whole briefing with your text, said word for word and
-    without the notes; see [Customizing the
+    `warm_briefing_instructions` scripts the introduction; see [Customizing the
     briefing](#customizing-the-briefing). With [Wait for a person to
     answer](#waiting-for-a-person-to-answer) on, the agent first waits for the
     other side to speak.
@@ -459,11 +461,10 @@ If the handoff is refused (the destination is unreachable, or the number doesn't
   <Step title="The calls merge">
     With `warm_connect: "confirm"` the merge waits for the human to agree, with
     `briefing` it happens right after the briefing, and with `direct` the human
-    is connected as soon as they answer, without a briefing. With a Fixed
-    message, `confirm` still waits for the human's answer after your text, and
-    `briefing` connects as soon as your text has been said. The hold music
-    stops, the human joins the caller, and the agent leaves without another
-    word.
+    is connected as soon as they answer, without a briefing. The hold music
+    stops, the human joins the caller, any [connected tone or
+    announcement](#after-transfer-connects) plays, and the agent leaves without
+    another word.
   </Step>
 </Steps>
 
@@ -471,38 +472,21 @@ If the human cannot be reached, declines, or the consult call hits voicemail, th
 
 ### Customizing the briefing
 
-By default the agent introduces itself, reads out the caller's number, relays the notes, and asks whether the person can take the call. A warm destination's briefing instructions change that, in one of two ways:
+By default the agent introduces itself, reads out the caller's number, relays the notes, and asks whether the person can take the call. A warm destination's briefing instructions replace that introduction. The notes generated from the conversation and the handoff itself stay as they are: the agent still waits for a yes (or connects right away with `direct`), so the text only has to say what you want relayed and how.
 
-| Option                            | What your text is                                                                                                                                         | What your team member hears                                                                                     |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| **Generated** (`prompt`, default) | Instructions. They replace the default introduction, and the agent turns them into its own briefing. The notes generated from the conversation are added. | A briefing in the agent's words, which can differ from call to call.                                            |
-| **Fixed message** (`fixed`)       | The briefing itself. Nothing is added to it, not even the notes.                                                                                          | Your text, word for word, with the variables filled in. Apart from the variables, the same words on every call. |
+The text is rendered with [dynamic variables](/agents/build/dynamic-variables) when the session starts, so it can carry facts the conversation may not mention. A custom text is spoken as written, so if it should include the caller's number, put it in yourself with `{{system.caller_number_spoken}}`, which arrives pre-grouped for speech (`+1; 4 1 5; 5 5 5; 0 1 2 3`) so the voice reads it digit by digit in any language; see [Reading a number out loud](/agents/build/dynamic-variables#reading-a-number-out-loud).
 
-For example, with **Fixed message** and the text `Hi, patient {{patient_name}} is on hold for a refill.`, a call where `patient_name` is `Jane Doe` has your team member hear "Hi, patient Jane Doe is on hold for a refill." Written as **Generated**, the same text is only a hint, and the agent may word it differently and add what it learned in the conversation.
-
-With **Generated**, the handoff stays as it is: the agent still waits for a yes with `confirm` or connects right after the briefing with `briefing`, so the text only has to say what you want relayed and how. With **Fixed message**:
-
-- **`confirm`**: the agent says your text, then waits for your team member's answer and connects the caller or brings them back as usual. Anything your team member says while your text is playing doesn't count as an answer: they need to reply after it ends, and if nobody speaks then, the call ends at the [confirm timeout](#timeouts) and the caller comes back. So end your text with a question, such as "Can you take the call?" If your team member asks what the call is about, the agent answers from the notes.
-- **`briefing`**: the agent says your text and connects the caller right after it, with nothing else said.
-- **`direct`**: there is no briefing, so the text and the option are ignored.
-
-Your team member can't interrupt the fixed message. In most cases the agent starts speaking at the same moment with both options: right after your team member answers, it gives them a moment to speak first, then starts, or with [Wait for a person to answer](#waiting-for-a-person-to-answer) on, it starts when that check lets it through. With [Press keys](#pressing-keys-on-a-transfer) on and Wait for a person to answer off, a Fixed message starts a moment later. Wait for a person to answer still stops the transfer on voicemail or a phone menu, and the [timeouts](#timeouts) count the same way. Press keys works with both options too, as long as Wait for a person to answer is off (while it is on, a phone menu still ends the transfer): with Press keys on, the agent first gets through the phone menu in silence, as with **Generated**, and says your text word for word once a person picks up.
-
-A **Fixed message** falls back to **Generated** on calls, with the default introduction, when its text is empty or becomes empty once the variables are filled in. For example, a text that is only `{{system.caller_number_spoken}}` is empty on a call with a withheld caller ID. The console asks you to fill in the text before you can save.
-
-The text is rendered with [dynamic variables](/agents/build/dynamic-variables) when the session starts, so it can carry facts the conversation may not mention. With either option, your text replaces the default introduction, which is what reads out the caller's number. If your team member should hear the number, put it in yourself with `{{system.caller_number_spoken}}`, which arrives pre-grouped for speech (`+1; 4 1 5; 5 5 5; 0 1 2 3`) so the voice reads it digit by digit in any language; see [Reading a number out loud](/agents/build/dynamic-variables#reading-a-number-out-loud).
-
-Two things to keep in mind. The variables are filled in once, when the session is created, so an order number the caller mentions later can't be in your text. With **Generated**, it reaches your team member through the notes added to the briefing. With **Fixed message** and `confirm`, they hear it only if they ask what the call is about and the agent answers from the notes; with `briefing`, they don't hear it at all. And a withheld caller ID (the carrier sent `anonymous`, no digits, or one of Twilio's placeholder numbers) renders as an empty string, so write the text to read well without it; `{{system.caller_id_withheld}}` is `"true"` then.
+Two things to keep in mind. The variables are filled in once, when the session is created, so an order number the caller mentions later reaches the colleague only through the notes. And a withheld caller ID (the carrier sent `anonymous`, no digits, or one of Twilio's placeholder numbers) renders as an empty string, so write the text to read well without it; `{{system.caller_id_withheld}}` is `"true"` then.
 
 <Tabs className="console-api">
 <Tab title="Console" icon="browser">
 
-On the destination card, choosing **Warm** shows a **Briefing** field beneath the handoff choice. Under its label, choose **Generated** or **Fixed message**. Your text is kept when you switch between them. With **Generated**, leave the field empty to keep the default introduction. With **Fixed message**, the field is required. The choice and the field are hidden when the handoff connects without an introduction (`direct`).
+On the destination card, choosing **Warm** shows a **Briefing instructions** field beneath the handoff choice. Leave it empty to keep the default introduction.
 
 </Tab>
 <Tab title="API" icon="code">
 
-Set `warm_briefing_instructions` on the destination, and `warm_briefing_type` to `fixed` for a Fixed message. Both are ignored on cold destinations. To return to Generated, set `warm_briefing_type` to `prompt` or leave it out; a destination read back without `warm_briefing_type` uses `prompt`. Unlike the console, the API saves `fixed` with an empty `warm_briefing_instructions` without an error; on calls, that destination falls back to Generated with the default introduction.
+Set `warm_briefing_instructions` on the destination; it is ignored on cold destinations.
 
 <CodeGroup>
 ```bash Custom briefing
@@ -523,8 +507,34 @@ curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
     }
   }'
 ```
+</CodeGroup>
 
-```bash Fixed message
+</Tab>
+</Tabs>
+
+## After transfer connects
+
+Two settings on a warm destination decide what the caller and your colleague both hear the moment they are connected, so they know they can start talking. Both are off by default and work with every handoff choice, including `direct`.
+
+| Setting | What plays |
+|---|---|
+| **Connected tone** | A built-in tone of about one second. |
+| **Connected announcement**, **Generated** | One short sentence in the agent's own words and the caller's language, saying who they are now connected with and what about, for example "You're now connected with our billing team about your refund." Optional instructions replace what it says; it stays one short sentence. |
+| **Connected announcement**, **Fixed message** | Your text, word for word. |
+
+With both on, the tone plays first. Neither can be interrupted, and the agent leaves once they finish. If the sentence isn't ready in time, nothing takes its place: only the tone plays, or nothing if the tone is off. Unlike the [transfer announcement](#the-transfer-announcement), which only the caller hears before the transfer, these play after the merge for both people.
+
+<Tabs className="console-api">
+<Tab title="Console" icon="browser">
+
+On a warm destination card, **After transfer connects** has a switch for **Connected tone** and one for **Connected announcement**. Turning on the announcement shows **Generated** (with an optional instructions field) and **Fixed message** (with a field for the line). Each mode keeps its own text when you switch.
+
+</Tab>
+<Tab title="API" icon="code">
+
+Set the four `warm_connected_*` fields on the destination (see the [field table](#configure-destinations)). Cold destinations ignore them.
+
+```bash Request
 curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
   --header "Authorization: Bearer $FISH_API_KEY" \
   --header "Content-Type: application/json" \
@@ -532,19 +542,20 @@ curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
     "conversation": {
       "transfer_destinations": [
         {
-          "label": "Pharmacy",
-          "phone_number": "+14155550123",
+          "label": "Billing",
+          "phone_number": "+14155550100",
           "mode": "warm",
-          "warm_connect": "briefing",
-          "warm_briefing_type": "fixed",
-          "warm_briefing_instructions": "Hi, patient {{patient_name}} is on hold for a refill."
+          "warm_connect": "confirm",
+          "warm_connected_tone": true,
+          "warm_connected_announcement_mode": "generated",
+          "warm_connected_announcement_instructions": "Say that they are now connected with our billing team."
         }
       ]
     }
   }'
 ```
 
-</CodeGroup>
+For a fixed line, set `warm_connected_announcement_mode` to `fixed` and put the text in `warm_connected_announcement_message`.
 
 </Tab>
 </Tabs>
@@ -609,7 +620,7 @@ Since the destination list is replaced as a whole on every write, send every des
 
 Some destinations are answered by an automated phone menu before a person picks up, such as a company's main line. With **Press keys** on for a destination, the agent can get through that menu on the consult call, then brief the person it reaches. It presses keys with the `_press_keys` tool and stays silent with `_skip_turn` while the menu or a hold message plays, the same two tools as [Press keys](/agents/build/system-tools#press-keys) on outbound calls. The caller is on hold meanwhile and hears none of it.
 
-The setting belongs to the destination and does not depend on the agent's own **Press keys** switch. It works the same on inbound and outbound calls. It is available for `confirm` and `briefing`. A `direct` or cold transfer has no agent on the call to the destination, so no keys are pressed. With a [Fixed message](#customizing-the-briefing), the agent gets through the menu the same way, and the person it reaches hears your text word for word. Your text starts a moment later than a Generated briefing would: the agent first finishes its reply, so it never starts speaking on a turn where it presses a key. Whether a person or the menu answered is still up to the agent, as with Generated: if it takes the menu for a person, the menu hears your text.
+The setting belongs to the destination and does not depend on the agent's own **Press keys** switch. It works the same on inbound and outbound calls. It is available for `confirm` and `briefing`. A `direct` or cold transfer has no agent on the call to the destination, so no keys are pressed.
 
 Turn it on only for a destination that a phone menu answers. On a line where a person picks up directly it adds nothing.
 

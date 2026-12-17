@@ -17,7 +17,7 @@ Connect the API to your application's tools to support spoken workflows such as 
 | Continuous audio         | Send microphone or call audio and receive generated speech on the same WebSocket.    |
 | Eager turns              | Start preparing a response during a caller's pause, before their turn is committed.  |
 | Interruptions            | Stop playback when the caller interrupts and continue from what they actually heard. |
-| Your own model and tools | Stream text from your chosen LLM and keep tool execution in your backend.            |
+| Your own model and tools | Stream text from your chosen text or audio-native LLM (`turns.transcription: false`) and keep tool execution in your backend. |
 | Voice selection          | Configure a supported voice reference for the session.                               |
 
 The API is a voice protocol. Browser, WebRTC, or telephony connections to your application require the corresponding client or channel integration.
@@ -342,13 +342,14 @@ For example, encode this object as MessagePack rather than sending it as a JSON 
   },
   "turns": {
     "eager": true
-  }
+  },
+  "keyterms": ["Katsu Sando", "Yuzu Kosho"]
 }
 ```
 
 See [Choose a voice](#choose-a-voice) for Clara and the other preset reference IDs. Omitting `voice` selects the service's default. A voice may need preparation, so use `session.started` as the readiness signal.
 
-The agent speaks English by default. See [Choose a language](#choose-a-language) to change it.
+The agent speaks English by default. See [Choose a language](#choose-a-language) to change it. The optional [keyterms](#help-fish-recognize-names-and-phrases) help Fish recognize menu items in the caller's speech.
 
 Send audio continuously in real time in 20–100 ms chunks, including silence. The caller audio stream drives the session clock. Each WebSocket frame must contain one MessagePack map; `audio.data` is raw MessagePack binary, not base64 or an array of integers. For `pcm_s16le`, silence is zero-valued samples.
 
@@ -394,6 +395,65 @@ A committed turn marked `kind: "aside"` should not cancel an already committed r
 ### 5. Finish after the farewell
 
 When your application decides to end the call, wait for the farewell's `reply.done` and allow the playback buffer to drain before closing the connection. Closing immediately can cut off the final words.
+
+## Help Fish recognize names and phrases
+
+Use `keyterms` when you expect callers to mention names, products, or specialized vocabulary. The [first frame](#1-start-the-session-and-audio-clock) above lists two menu items. Fish passes the list to the `transcribe-stream-2` speech recognizer as `context.terms`. Keyterms do not change reply text or pronunciation.
+
+If the caller asks about ingredients, you can change the glossary without restarting the call. After `session.started`, send this MessagePack frame to keep "Yuzu Kosho", drop "Katsu Sando", and add "Shiso".
+
+```json
+{
+  "type": "session.keyterms",
+  "keyterms": ["Yuzu Kosho", "Shiso"]
+}
+```
+
+Each update **replaces the whole list**. Send `{"type": "session.keyterms", "keyterms": []}` to clear it. Fish sends no acknowledgement and restores the latest accepted list if its speech recognizer reconnects during the call. If you open a new Duplex WebSocket, include the terms you still need in the new `session.start`.
+
+Both frames accept up to **100 strings before deduplication**. Fish rejects `<` and control characters (including tabs, line breaks, and `\0`) anywhere in a term. It then trims whitespace and collapses each remaining run of whitespace to a single space. Each term must be **1–32 Unicode code points** after this step. Fish keeps the first occurrence of each identical normalized term in order, preserving case.
+
+Send at most **10 updates in any 2 seconds**, excluding the initial list. Invalid keyterms in `session.start` cause `invalid_session_start` and close the connection with code `4400`. An invalid or too frequent update returns a recoverable `invalid_message` and leaves the active list unchanged. See [keyterm errors](/api-reference/endpoint/websocket/duplex-api-converse#keyterm-errors).
+
+On `/v1/duplex/converse` with [audio-only turns](#audio-only-turns-for-audio-in-llms) (`turns.transcription: false`), Fish validates both frames and rate-limits updates, but ignores the terms. Where `/v1/duplex/speak` is enabled, it ignores `turns.*` and uses keyterms for internal interruption detection. It sends no transcripts or turn events.
+
+Keyterms require a newer SDK than the [basic Duplex example](#connect-with-an-sdk). If you use `fish-audio-sdk` through 1.17.0, `fish-audio` through 0.16.0, or `fish-audio-go` through 1.11.0, use the WebSocket frames above or upgrade to a release that includes the method below.
+
+Pass the initial list when you open the call. To update it, pass the full list as `terms`.
+
+| SDK        | Initial list                      | Replace during the call          |
+| ---------- | --------------------------------- | -------------------------------- |
+| Python     | `keyterms` on `duplex.converse()` | `call.set_keyterms(terms)`       |
+| JavaScript | `keyterms` on `duplex.converse()` | `await call.setKeyterms(terms)`  |
+| Go         | `DuplexParams.Keyterms`           | `stream.SetKeyterms(ctx, terms)` |
+
+## Audio-only turns (for audio-in LLMs)
+
+If you use an audio-native LLM that reads caller audio directly, set `turns.transcription: false` in `session.start`. Fish skips speech-to-text transcription and runs server-side audio turn detection while continuing to stream caller audio directly to the voice model — preserving autonomous backchannels, prosody, and barge-in interruption handling.
+
+```json
+{
+  "type": "session.start",
+  "audio": {
+    "encoding": "pcm_s16le",
+    "sample_rate": 16000,
+    "output_sample_rate": 24000
+  },
+  "turns": {
+    "transcription": false,
+    "eagerness": "default",
+    "eager": true,
+    "backchannel": true,
+    "speech_started": true
+  }
+}
+```
+
+- **`turns.transcription`** (default `true`): When `false`, Fish emits the same turn lifecycle (`turn.speech_started`, `turn.speech_ended`, `turn.eager`, `turn.resumed`, `turn.committed`, `turn.dropped`, `turn.backchannel`). `turn.eager` and `turn.committed` carry `text: null` and `language: null`, and `turn.backchannel` carries `text: null`. `turn.interim` is not emitted (even if `turns.interim: true`), `turn.committed.kind` is always `"turn"`, and `turn.dropped` only fires on `asr_lost`.
+- **`turns.eagerness`** (`"default"` or `"low"`, optional): Accepted only when `turns.transcription` is `false` (sending `eagerness` with `transcription: true` fails with `invalid_session_start`). `"default"` favors lower turn-end latency; `"low"` waits longer before ending a turn.
+- **`audio_start_ms` and `audio_end_ms`**: Integer offsets on `turn.eager` and `turn.committed` (and `audio_start_ms` on `turn.speech_started`), measured in milliseconds from sample 0 of the `audio` frames sent to the server — including frames sent before `session.started`, audio sent during `listen.pause`, and any silence frames inserted by an SDK, while excluding server-generated keepalives. (When `turns.transcription` is `true`, these fields are `null`.)
+
+Keep your local audio buffer aligned with every `audio` frame actually sent on the WebSocket (including silence frames — for example, pace your own stream and disable automatic silence fill where an SDK supports it, such as `silenceFill: false` in the JavaScript SDK, or send frames directly over the WebSocket). Slice `[audio_start_ms, audio_end_ms]` when `turn.eager` or `turn.committed` arrives, pass that audio slice to your audio-native LLM, and stream the reply text back over `reply.text` (with `for: eager_id` during speculative eager turns). Cancel in-flight speculative generation on `turn.resumed`, and reconcile interrupted replies using `reply.done.heard_text` as in transcribed mode.
 
 ## Choose a voice
 

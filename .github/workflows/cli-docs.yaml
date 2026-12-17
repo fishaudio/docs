@@ -9,6 +9,7 @@ on:
       - docs.json
       - llms.txt
       - scripts/cli-reference.mjs
+      - scripts/cli-examples-check*.mjs
       - scripts/sdk-reference/**
       - .github/workflows/cli-docs.yaml
 
@@ -67,9 +68,9 @@ jobs:
           '
 
       - name: Check Prettier formatting on CLI docs
-        run: npx prettier --check "cli/**/*.mdx" ".mintlify/skills/fish-audio-cli/**/*.md" scripts/cli-reference.mjs
+        run: npx prettier --check "cli/**/*.mdx" ".mintlify/skills/fish-audio-cli/**/*.md" scripts/cli-reference.mjs scripts/cli-examples-check*.mjs
 
-      - name: Check whether this PR modifies the CLI command reference
+      - name: Identify changes that require the CLI
         id: changed
         run: |
           if git diff --quiet HEAD^1 HEAD -- cli/reference.mdx scripts/cli-reference.mjs; then
@@ -78,13 +79,22 @@ jobs:
             echo "reference=true" >> "$GITHUB_OUTPUT"
           fi
 
+          if ! git diff --quiet HEAD^1 HEAD -- cli/ .mintlify/skills/fish-audio-cli/ scripts/cli-*.mjs .github/workflows/cli-docs.yaml; then
+            echo "requires_cli=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install latest Fish Audio CLI
         id: install_cli
-        continue-on-error: ${{ steps.changed.outputs.reference != 'true' }}
+        shell: bash
+        continue-on-error: ${{ steps.changed.outputs.requires_cli != 'true' }}
         run: |
           curl -fsSL https://fish.audio/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/fa" --version
+
+      - name: Report skipped checks
+        if: steps.install_cli.outcome == 'failure'
+        run: echo "::warning::CLI installation failed. Skipped reference and example checks."
 
       - name: Verify cli/reference.mdx matches fa --help
         if: steps.install_cli.outcome == 'success'
@@ -100,3 +110,9 @@ jobs:
             exit 1
           fi
           echo "::warning::cli/reference.mdx differs from the latest fa release; run node scripts/cli-reference.mjs in a follow-up PR."
+
+      - name: Validate CLI command examples offline against fa --help
+        if: steps.install_cli.outcome == 'success'
+        run: |
+          node --test scripts/cli-examples-check.test.mjs
+          node scripts/cli-examples-check.mjs
