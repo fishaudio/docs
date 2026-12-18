@@ -204,13 +204,13 @@ Synchronous: one audio file per request, and the JSON response arrives when the 
 
 Use `transcribe-2-pro`, the recommended model, and select it with the `model` header on every request. This section describes the Pro models, `transcribe-2-pro` and `transcribe-1-pro`, which take the same fields and return the same response format; `transcribe-2-pro` adds `text_format`, `verbatim`, and `keyterms` and passes the `language` hint to the model; see "If you use `transcribe-2-pro`". For the differences on `transcribe-1`, see "If you use `transcribe-1`" at the end of this section.
 
-Guide: `https://docs.fish.audio/features/speech-to-text`. The `/v1/asr` entry in `openapi.json` currently does not list the Pro model fields, `request_id`, `speaker_turns`, or the error `code`; where it is less complete or disagrees, follow this section.
+Guide: `https://docs.fish.audio/features/speech-to-text`.
 
 Headers:
 
 - `Authorization: Bearer <FISH_API_KEY>` (required).
-- `model: transcribe-2-pro` (recommended): the same kinds of recordings and the same response format as `transcribe-1-pro`, plus `text_format`, `verbatim`, and `keyterms`, and the `language` hint is passed to the model. Write it exactly, in lowercase: a misspelled value such as `transcribe-2` or `transcribe-2pro` is served and billed as `transcribe-1`, and `text_format`, `verbatim`, and `keyterms` are then ignored.
-- `model: transcribe-1-pro`: the previous Pro model. Recordings up to 60 minutes, including multi-speaker conversations, with speaker markers, `speaker_turns`, and emotion and vocal-event cues. Write the value exactly, in lowercase. The header is optional, but a missing or unrecognized value (for example `Transcribe-1-Pro` or `transcribe-1pro`) is served and billed as `transcribe-1`, and no error is returned; if you expected Pro but `text` has no speaker markers and you did not send `diarize=false`, check the header. `model` is a header only; a `model` form field is ignored.
+- `model: transcribe-2-pro` (recommended): the same kinds of recordings and the same response format as `transcribe-1-pro`, plus `text_format`, `verbatim`, and `keyterms`, and the `language` hint is passed to the model. Write it exactly, in lowercase: a misspelled value such as `transcribe-2` or `transcribe-2pro` is served and billed as `transcribe-1` through December 31, 2026, which ignores `text_format`, `verbatim`, and `keyterms`; from January 1, 2027, it is served and billed as `transcribe-2-pro`.
+- `model: transcribe-1-pro`: the previous Pro model. Recordings up to 60 minutes, including multi-speaker conversations, with speaker markers, `speaker_turns`, and emotion and vocal-event cues. Write the value exactly, in lowercase. The header is optional, but a missing or unrecognized value (for example `Transcribe-1-Pro` or `transcribe-1pro`) is served and billed as `transcribe-1` through December 31, 2026, and as `transcribe-2-pro` from January 1, 2027; no error is returned. If you expected Pro but `text` has no speaker markers and you did not send `diarize=false`, check the header. `model` is a header only; a `model` form field is ignored.
 - Body encoding: `multipart/form-data` (let the HTTP client set `Content-Type` and the boundary) or `Content-Type: application/msgpack`. Base64-encoded audio in a JSON body is not supported: such a request returns 400 `invalid_audio`.
 
 Request fields (the same names in multipart and MessagePack):
@@ -370,7 +370,7 @@ Send `model: transcribe-2-pro`. Everything above applies, including the response
 
 ### If you use `transcribe-1`
 
-`transcribe-1` is for general transcription of short recordings, and it serves every request whose `model` header is missing or not an exact match. It differs from `transcribe-1-pro` as follows:
+`transcribe-1` is for general transcription of short recordings, and through December 31, 2026 it serves every request whose `model` header is missing or not an exact match; from January 1, 2027, `transcribe-2-pro` serves those requests. It differs from `transcribe-1-pro` as follows:
 
 - Fields: send only `audio`, `language`, and `ignore_timestamps`. The other fields apply to the Pro models; send them only with `model: transcribe-1-pro` or `model: transcribe-2-pro`.
 - Response: `text`, `duration`, `segments`, and, when the language is known, `language` and `language_code`. Speaker markers, `speaker_turns`, and `request_id` are Pro model features.
@@ -654,4 +654,5 @@ S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags i
 - User wants dialogue between multiple speakers → `POST /v1/tts` on `s3-pro` with `reference_id` array and `<|speaker:N|>` tags.
 - User is streaming tokens from an LLM and wants speech to play as it arrives → WebSocket `/v1/tts/live`.
 - User wants a persistent custom voice they can reuse → `POST /model` first, then reuse the returned `_id` as `reference_id`.
-- User wants a transcript → `POST /v1/asr` with the `model: transcribe-2-pro` header (send it on every request; without it, the request runs on `transcribe-1`).
+- User wants a transcript of a recording → `POST /v1/asr` with the `model: transcribe-2-pro` header (send it on every request; without it, the request runs on `transcribe-1` through December 31, 2026, and on `transcribe-2-pro` after that).
+- User wants live transcription (microphone, call, voice agent) → a different model on a different endpoint: `wss://api.fish.audio/v1/asr/realtime` with the `model: transcribe-stream-2` header from a server, or `?model=transcribe-stream-2` in the URL from a browser (with no model selected, the session runs on `transcribe-stream-1`). Protocol: `https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime`.

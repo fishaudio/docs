@@ -119,7 +119,7 @@ The two SDKs do **not** use the same names. Use this map when porting code betwe
 - **Persistent custom voice to reuse** → create a voice model, then use its `id` as `reference_id`.
 - **Stream tokens from an LLM and play speech as it arrives** → `tts.stream_websocket` (Python) / `textToSpeech.convertRealtime` (JS). See [websocket](references/websocket.md).
 - **Transcribe audio** → `asr.transcribe` (Python) / `speechToText.convert` (JS) with `transcribe-2-pro` selected (recommended; without it, the request runs on `transcribe-1`). In Python, `model` is a keyword argument from `fish-audio-sdk` 1.5.0 and the Pro request fields from 1.9.0, and `speaker_turns`, `request_id`, and the language fields are on the result from 1.4.0. See [speech-to-text](references/speech-to-text.md).
-- **Transcribe live audio turn by turn** → `asr.stream_websocket` (Python) / `speechToText.convertRealtime` (JS, Node.js only); see the realtime sections of the speech-to-text reference.
+- **Transcribe live audio turn by turn** → `asr.stream_websocket` (Python) / `speechToText.convertRealtime` (JS, Node.js only) with `transcribe-stream-2` selected, a separate model from `transcribe-2-pro` (`model="transcribe-stream-2"` / `model: "transcribe-stream-2"`; without it, SDKs before Python 1.12.0 and JS 0.9.0 use `transcribe-stream-1`); see the realtime sections of the speech-to-text reference.
 
 ## Gotchas (verified against the SDK source)
 
