@@ -204,7 +204,7 @@ Synchronous: one audio file per request, and the JSON response arrives when the 
 
 Use `transcribe-2-pro`, the recommended model, and select it with the `model` header on every request. This section describes the Pro models, `transcribe-2-pro` and `transcribe-1-pro`, which take the same fields and return the same response format; `transcribe-2-pro` adds `text_format`, `verbatim`, and `keyterms` and passes the `language` hint to the model; see "If you use `transcribe-2-pro`". For the differences on `transcribe-1`, see "If you use `transcribe-1`" at the end of this section.
 
-Guide: `https://docs.fish.audio/features/speech-to-text`. The `/v1/asr` entry in `openapi.json` currently does not list the Pro model fields, `request_id`, `speaker_turns`, or the error `code`; where it is less complete or disagrees, follow this section.
+Guide: `https://docs.fish.audio/features/speech-to-text`.
 
 Headers:
 
@@ -654,4 +654,5 @@ S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags i
 - User wants dialogue between multiple speakers → `POST /v1/tts` on `s3-pro` with `reference_id` array and `<|speaker:N|>` tags.
 - User is streaming tokens from an LLM and wants speech to play as it arrives → WebSocket `/v1/tts/live`.
 - User wants a persistent custom voice they can reuse → `POST /model` first, then reuse the returned `_id` as `reference_id`.
-- User wants a transcript → `POST /v1/asr` with the `model: transcribe-2-pro` header (send it on every request; without it, the request runs on `transcribe-1`).
+- User wants a transcript of a recording → `POST /v1/asr` with the `model: transcribe-2-pro` header (send it on every request; without it, the request runs on `transcribe-1`).
+- User wants live transcription (microphone, call, voice agent) → a different model on a different endpoint: `wss://api.fish.audio/v1/asr/realtime` with the `model: transcribe-stream-2` header (without it, the session runs on `transcribe-stream-1`). Protocol: `https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime`.

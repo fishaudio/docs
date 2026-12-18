@@ -176,7 +176,11 @@ client = FishAudio()
 transcript, complete = [], False
 # diarize=False leaves out the speaker labels; by default text starts with "<|speaker:0|>"
 for event in client.asr.stream_websocket(
-    audio_chunks(), sample_rate=16000, drafts=True, diarize=False
+    audio_chunks(),
+    model="transcribe-stream-2",
+    sample_rate=16000,
+    drafts=True,
+    diarize=False,
 ):
     if event.type == "draft":  # live text of the open turn, not final
         print("...", event.text)
@@ -207,7 +211,10 @@ async def main():
     transcript, complete = [], False
     async with AsyncFishAudio() as client:
         async with client.asr.stream_websocket(
-            audio_chunks(), sample_rate=16000, diarize=False
+            audio_chunks(),
+            model="transcribe-stream-2",
+            sample_rate=16000,
+            diarize=False,
         ) as stream:
             async for event in stream:  # the connection opens on the first read
                 if event.type == "session_started":
@@ -243,7 +250,7 @@ async function* audioChunks() {
 }
 
 const stream = client.speechToText.convertRealtime(
-  { sample_rate: 16000, drafts: true, diarize: false },
+  { model: "transcribe-stream-2", sample_rate: 16000, drafts: true, diarize: false },
   audioChunks()
 );
 for await (const event of stream) {
