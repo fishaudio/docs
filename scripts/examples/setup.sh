@@ -11,23 +11,30 @@ mkdir -p "$W/go"
 
 uv venv --quiet --clear --python "${EXAMPLES_PYTHON_VERSION:-3.12}" "$W/.venv"
 # The SDK, and the few general packages the examples import next to it.
-# openai: the Chat Completions reference calls Fish Audio with the OpenAI SDK.
-VIRTUAL_ENV="$W/.venv" uv pip install --quiet "${PY_SDK:-fish-audio-sdk}" requests python-dotenv msgpack aiohttp websockets openai
+# The other providers' SDKs are for the pages that point them at Fish Audio's
+# compatible API (developer-guide/compat, the migration guide, the Realtime
+# reference): their latest releases, what a reader who follows those pages
+# installs.
+VIRTUAL_ENV="$W/.venv" uv pip install --quiet "${PY_SDK:-fish-audio-sdk}" requests python-dotenv msgpack aiohttp websockets \
+  openai elevenlabs groq openrouter langchain-openai
 
 if [ -n "${JS_SDK:-}" ]; then
   (cd "$JS_SDK" && npm ci --silent && npm run build --silent)
 fi
-(cd "$W" && echo '{"private":true}' > package.json && npm install --silent --no-audit --no-fund "${JS_SDK:-fish-audio}" undici typescript@5 @types/node@24 openai)
+(cd "$W" && echo '{"private":true}' > package.json && npm install --silent --no-audit --no-fund "${JS_SDK:-fish-audio}" undici typescript@5 @types/node@24 \
+  openai @elevenlabs/elevenlabs-js groq-sdk @openrouter/sdk ws ai @ai-sdk/openai)
 
 cd "$W/go"
 [ -f go.mod ] || go mod init examples >/dev/null
-printf 'package examples\n\nimport _ "github.com/fishaudio/fish-audio-go"\n' > keep.go
+# The Realtime reference's Go example uses OpenAI's Go SDK.
+printf 'package examples\n\nimport (\n\t_ "github.com/fishaudio/fish-audio-go"\n\t_ "github.com/openai/openai-go/v3"\n)\n' > keep.go
 if [ -n "${GO_SDK:-}" ]; then
   go mod edit -replace=github.com/fishaudio/fish-audio-go="$GO_SDK"
 else
   go mod edit -dropreplace=github.com/fishaudio/fish-audio-go
   go get github.com/fishaudio/fish-audio-go@latest
 fi
+go get github.com/openai/openai-go/v3@latest
 go mod tidy
 # Playback is the reader's device: a silent ffplay that takes the audio and
 # exits, so that examples which play audio run without a sound card.
