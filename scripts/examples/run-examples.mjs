@@ -15,6 +15,9 @@
 //
 // or, for a block that uses what the block before it in the same language
 // made, `example: continues`: it then runs with that block in front. A block
+// marked `example: setup` (a page's client set up for another provider's SDK)
+// runs as an example, and every later fragment in its language on the page
+// runs after it instead of after the prelude. A block
 // that shows how to handle an API error says `example: expects-api-error 400`
 // with the HTTP status it expects; any other error status still fails it.
 //
@@ -80,6 +83,8 @@ const LANG = {
 export function extractExamples(file, text) {
   const lines = text.split("\n");
   const out = [];
+  // The latest `example: setup` block in each language.
+  const setups = {};
   for (let i = 0; i < lines.length; i++) {
     // A CommonMark fence: three or more backticks or tildes, then the
     // language. It closes at a line of the same character, at least as long.
@@ -121,6 +126,7 @@ export function extractExamples(file, text) {
     let markerError = null;
     let continues = null;
     let expectsApiError = null;
+    let isSetup = false;
     if (marker) {
       const m = /^skip\b\s*(.*)$/.exec(marker[1]);
       const e = /^expects-api-error\b\s*(.*)$/.exec(marker[1]);
@@ -129,6 +135,11 @@ export function extractExamples(file, text) {
         else
           markerError =
             "example: expects-api-error needs the HTTP status it expects, such as 400";
+      } else if (/^setup$/.test(marker[1])) {
+        if (!["python", "js", "ts"].includes(lang))
+          markerError =
+            "example: setup works for Python, JavaScript and TypeScript blocks";
+        else isSetup = true;
       } else if (/^continues$/.test(marker[1])) {
         continues = [...out].reverse().find(e => e.lang === lang);
         if (!continues)
@@ -146,7 +157,7 @@ export function extractExamples(file, text) {
     // A block that continues the one before it runs with that block's code
     // in front, as a reader who followed the page would have it.
     const code = continues ? `${continues.code}\n${body}` : body;
-    out.push({
+    const ex = {
       file,
       line: startLine,
       lang,
@@ -155,7 +166,13 @@ export function extractExamples(file, text) {
       markerError,
       continues: !!continues,
       expectsApiError,
-    });
+      // Run in front of this block, if it is a fragment, instead of the
+      // prelude.
+      setup: setups[lang]?.code ?? null,
+      setupLine: setups[lang]?.line ?? null,
+    };
+    out.push(ex);
+    if (isSetup) setups[lang] = ex;
   }
   return out;
 }
@@ -209,13 +226,43 @@ function uses(code, name) {
     .some(l => new RegExp(`(?<![\\w.$])${n}\\b(?!\\s*:(?!:))`).test(l));
 }
 
+// The top-level names a setup block defines (its client, its imports).
+function setupNames(code, lang) {
+  const names = new Set();
+  const add = list =>
+    list
+      .split(",")
+      .map(n => n.trim().split(/\s+as\s+/).pop().trim())
+      .filter(n => /^[A-Za-z_$][\w$]*$/.test(n))
+      .forEach(n => names.add(n));
+  for (const line of code.split("\n")) {
+    let m;
+    if (lang === "python") {
+      if ((m = /^([A-Za-z_]\w*)\s*(?::[^=]*)?=(?!=)/.exec(line))) add(m[1]);
+      else if ((m = /^(?:async\s+def|def|class)\s+(\w+)/.exec(line))) add(m[1]);
+      else if ((m = /^from\s+\S+\s+import\s+\(?([^)#]*)/.exec(line))) add(m[1]);
+      else if ((m = /^import\s+([^#]*)/.exec(line)))
+        add(m[1].replace(/\.\w+/g, ""));
+    } else {
+      if ((m = /^(?:export\s+)?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/.exec(line)))
+        add(m[1]);
+      else if ((m = /^import\s+(?:type\s+)?([^"']*?)\s+from\b/.exec(line)))
+        add(m[1].replace(/[{}*]/g, ",").replace(/\btype\s+/g, ""));
+    }
+  }
+  return [...names];
+}
+
 export function isFragment(ex) {
   if (ex.lang === "go") return !/^package\s+main\b/m.test(ex.code);
   const names = PAGE_NAMES[ex.lang];
   if (!names) return false;
-  return names
-    .split(" ")
-    .some(n => uses(ex.code, n) && !defines(ex.code, n, ex.lang));
+  // On a page with a setup block, the names it defines are page names too.
+  const all = [
+    ...names.split(" "),
+    ...(ex.setup ? setupNames(ex.setup, ex.lang) : []),
+  ];
+  return all.some(n => uses(ex.code, n) && !defines(ex.code, n, ex.lang));
 }
 
 // Placeholders a reader replaces with their own values. The runner puts in a
@@ -615,14 +662,17 @@ async function runOne(ex, workRoot, fixtures, idx) {
 async function runIn(ex, dir, env, workRoot, fixtures) {
   const frag = isFragment(ex);
   const code = fillPlaceholders(ex);
+  // A fragment on a page with a setup block runs after that block.
+  const setup =
+    frag && ex.setup ? fillPlaceholders({ ...ex, code: ex.setup }) + "\n" : null;
   await placeFixtures(fixtures, dir, code);
   // An example that reads the audio path from its command line gets a sample.
   const argv = ["audio.wav"];
   switch (ex.lang) {
     case "python": {
-      const pre = frag
-        ? await readFile(path.join(PRELUDE, "prelude.py"), "utf8")
-        : "";
+      const pre =
+        setup ??
+        (frag ? await readFile(path.join(PRELUDE, "prelude.py"), "utf8") : "");
       await writeFile(path.join(dir, "example.py"), pre + code + "\n");
       return run(
         process.env.EXAMPLES_PYTHON || "python3",
@@ -632,14 +682,15 @@ async function runIn(ex, dir, env, workRoot, fixtures) {
     }
     case "js":
     case "ts": {
-      const pre = frag
-        ? await readFile(path.join(PRELUDE, "prelude.mjs"), "utf8")
-        : "";
+      const pre =
+        setup ??
+        (frag ? await readFile(path.join(PRELUDE, "prelude.mjs"), "utf8") : "");
       const name = ex.lang === "ts" ? "example.mts" : "example.mjs";
       await writeFile(path.join(dir, name), pre + code + "\n");
       // Node runs TypeScript by stripping the types, so a complete TypeScript
-      // example is type-checked first: a wrong field type fails it.
-      if (ex.lang === "ts" && !frag) {
+      // example, or a fragment with its page's setup in front, is
+      // type-checked first: a wrong field type fails it.
+      if (ex.lang === "ts" && (!frag || setup)) {
         const tc = await run(
           path.join(workRoot, "node_modules", ".bin", "tsc"),
           [
@@ -940,7 +991,7 @@ async function main() {
   if (list) {
     for (const e of examples)
       console.log(
-        `${e.file}:${e.line}\t${e.lang}\t${e.markerError ? "BAD MARKER" : e.skip ? `skip: ${e.skip}` : isFragment(e) ? "run (fragment)" : "run"}`
+        `${e.file}:${e.line}\t${e.lang}\t${e.markerError ? "BAD MARKER" : e.skip ? `skip: ${e.skip}` : isFragment(e) ? (e.setup ? `run (fragment, after the setup at line ${e.setupLine})` : "run (fragment)") : "run"}`
       );
     console.log(
       `\n${examples.length} examples: ${toRun.length} run, ${skipped.length} skipped, ${badMarkers.length} bad markers`

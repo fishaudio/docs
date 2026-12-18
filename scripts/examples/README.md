@@ -21,6 +21,14 @@ example that a change in the API or an SDK breaks turns CI red that day.
   reader's own functions (`send_to_player`, `text_chunks`, ...). A Go fragment
   runs inside a function that may `return err`; a value it declares but does
   not use is marked used, since the reader would go on to use it.
+- A page that sets up another provider's client (the OpenAI or ElevenLabs
+  SDK pointed at Fish Audio's compatible API) marks that block
+  `example: setup` (below). Its later fragments in that language run after
+  that block instead of the prelude. The runner installs those SDKs too:
+  `openai`, `elevenlabs`, `groq`, `openrouter` and `langchain-openai` in
+  Python, `openai`, `@elevenlabs/elevenlabs-js`, `groq-sdk`, `@openrouter/sdk`
+  and `ai` with `@ai-sdk/openai` in JavaScript, `openai-go` in Go; each at
+  its latest release, what a reader installs.
 - Placeholders a reader replaces get a working value: `your_api_key` becomes
   the key, `YOUR_VOICE_ID` / `your_model_id` / `model-id` a public library
   voice, `path/to/your/audio/file.mp3` a sample file.
@@ -110,6 +118,19 @@ A block that uses what the block above it (same language) made, such as a
 It then runs with the block above it in front. If the block above is skipped,
 skip this one too: a `continues` marker on it is an error.
 
+A block that sets up a client every later block on the page uses, when that
+client is not the Fish Audio SDK's (the prelude makes that one), says:
+
+```mdx
+{/* example: setup */}
+```
+
+It runs as an example itself, and every later fragment in its language on the
+page runs with it in front instead of the prelude; a block that uses a name the
+setup block defines counts as a fragment. A TypeScript fragment is type-checked
+together with its setup block. JavaScript and TypeScript blocks each need a
+setup block of their own language; Go and shell blocks cannot be one.
+
 ## Trying a README change
 
 A README runs daily from its SDK's `main`. To run it from another branch,
@@ -138,6 +159,8 @@ scripts/examples/compare-dev-docs.sh ../fish-audio-python ../fish-audio-typescri
 ## Cost
 
 A full run (every docs page and the three READMEs) cost $0.13 on 2026-12-05,
+before the compatibility pages were added (2026-12-17: about 55 more short
+speech, transcription and Realtime requests a run),
 measured as the change in the test account's balance: about 5 KB of text to
 text to speech, about 65 short transcriptions of a 6-second clip, and the
 sample clips on the free `s3-pro-free` model. Daily, that is about $4 a
