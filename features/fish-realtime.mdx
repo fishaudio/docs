@@ -10,8 +10,8 @@ import VoiceAgentChooser from "/snippets/voice-agent-chooser.mdx";
 
 There are two ways to call it. Both use the official OpenAI SDKs with the base URL `https://api.fish.audio/v1`:
 
-- **Realtime API**: one WebSocket per conversation, on the OpenAI Realtime API protocol. The model also decides when to speak and yields when the caller interrupts. \$1.20 per session hour.
-- **Chat Completions**: one HTTP request per turn (`POST /v1/chat/completions`), in the OpenAI Chat Completions format. Your app or voice platform decides when the caller has finished and sends the conversation each turn. Billed per token, about \$1.20 per call-hour.
+- **Realtime API**: one full-duplex WebSocket per conversation, on the OpenAI Realtime API protocol. The model also decides when to speak and yields when the caller interrupts. \$1.20 per session hour.
+- **Chat Completions**: one HTTP request per turn (`POST /v1/chat/completions`), in the OpenAI Chat Completions format. Your app or voice platform decides when the caller has finished and sends the conversation each turn. Billed per token, about \$1.20 per call-hour on typical multi-turn voice calls.
 
 To see benchmark results and try live demo calls, visit the [Fish Audio Realtime1-Mini page](https://fish.audio/realtime1-mini/), or read the [launch announcement](https://fish.audio/blog/fish-audio-realtime1-mini/).
 
@@ -19,10 +19,9 @@ To see benchmark results and try live demo calls, visit the [Fish Audio Realtime
 
 | Your situation | Use |
 | --- | --- |
-| You want the model to take turns: it decides when the caller has finished and stops talking when they interrupt. | [Realtime API](/api-reference/endpoint/websocket/realtime) |
-| A browser, phone, or mobile client streams the call audio continuously. | [Realtime API](/api-reference/endpoint/websocket/realtime) |
-| Your voice platform already takes turns and accepts an OpenAI-compatible `base_url`, such as LiveKit Agents, Pipecat, Vapi, or Retell. | [Chat Completions](/api-reference/endpoint/openapi-v1/chat-completions) |
-| You send one clip or one text message at a time and want text, or text and speech, back. | [Chat Completions](/api-reference/endpoint/openapi-v1/chat-completions) |
+| You stream the call audio to Fish Audio and want the model to decide when the caller has finished and to stop talking when they interrupt. | [Realtime API](/api-reference/endpoint/websocket/realtime) |
+| Your voice platform already cuts the call into turns and calls an OpenAI-compatible LLM by `base_url`, such as LiveKit Agents, Pipecat, Vapi, or Retell. | [Chat Completions](/api-reference/endpoint/openapi-v1/chat-completions) |
+| You send recorded WAV clips (up to 300 s of audio per request) or text, one turn at a time, and want text, or text and speech, back. | [Chat Completions](/api-reference/endpoint/openapi-v1/chat-completions) |
 
 ## How the two compare
 
@@ -32,13 +31,13 @@ The model, the Fish Audio voices, the function tools, and the [`realtime:write` 
 | --- | --- | --- |
 | Connection | `wss://api.fish.audio/v1/realtime?model=realtime-1-mini`, one per conversation | `POST https://api.fish.audio/v1/chat/completions`, one per turn |
 | Turn-taking | The model decides when the caller has finished, when they interrupt, and which short acknowledgements (such as "mm-hm") are not interruptions. You can also switch to manual turn commits (`turn_detection: null`). | Yours: send a request when the caller has finished. |
-| Conversation history | Kept by the server for the life of the connection. | Stateless: send the earlier turns in `messages` each time. Repeated prefixes are cached. |
+| Conversation history | Kept by the server for the life of the connection. | Stateless: send the earlier turns in `messages` each time, earlier replies as plain text. Repeated prefixes are cached. |
 | Caller audio | Streamed continuously: PCM16 (8–48 kHz) or G.711 μ-law / A-law (8 kHz). | WAV clips in `user` messages, 8–192 kHz, up to 300 s per request. |
-| Reply | Speech streamed at playback pace with its transcript, or text only (`output_modalities: ["text"]`). Optional asynchronous caller transcription (`audio.input.transcription`). | Text (`modalities: ["text"]`), or text and 24 kHz PCM16 / WAV speech (`modalities: ["text", "audio"]`), streamed or whole. |
+| Reply | Speech streamed at playback pace with its transcript, or text only (`output_modalities: ["text"]`). Optional asynchronous caller transcription (`audio.input.transcription`). | Text (`modalities: ["text"]`, the default), or text and 24 kHz speech (`modalities: ["text", "audio"]`): PCM16 streamed, or PCM16 / WAV whole. |
 | Voice | A 32-hex Fish Audio voice reference ID in `session.update`, including cloned and designed voices. | A 32-hex Fish Audio voice reference ID in `audio.voice`. |
-| Function tools | Declared in `session.update`. Fish Realtime emits tool call events; your backend executes the tools and returns `function_call_output`, and the agent continues by itself. | Standard OpenAI `tools`. Your code runs the call and sends the result as a `tool` message in the next request. |
-| Protocol | OpenAI Realtime GA event names (`session.update`, `input_audio_buffer.append`, `response.output_audio.delta`, and so on), so existing Realtime clients require minimal changes. | OpenAI Chat Completions, so any OpenAI SDK client works by changing its `base_url`. |
-| Price | \$1.20 per session hour | Per token, about \$1.20 per call-hour |
+| Function tools | JSON-schema function tools declared in `session.update`. Fish Realtime emits tool call events; your backend executes the tools and returns `function_call_output`, and the agent continues by itself. `tool_choice`: `"auto"` or `"none"` (a forced choice is treated as `"auto"`). | Standard OpenAI JSON-schema function tools. Your code runs the call and sends the result as a `tool` message in a new request. `tool_choice`: `"auto"` or `"none"` (a forced choice returns `400`). |
+| Protocol | OpenAI Realtime GA event names (`session.update`, `input_audio_buffer.append`, `response.output_audio.delta`, and so on), so existing Realtime clients require minimal changes. | OpenAI Chat Completions: an OpenAI SDK client works with `base_url` and `model` changed. A few OpenAI parameters are refused or ignored; see the [reference](/api-reference/endpoint/openapi-v1/chat-completions#request-parameters). |
+| Price | \$1.20 per session hour | Per token, about \$1.20 per call-hour on typical multi-turn voice calls |
 
 ## Your first call
 
@@ -52,7 +51,7 @@ export FISH_API_KEY="your_api_key"
 <Tabs>
   <Tab title="Realtime API">
 
-The agent speaks first and its speech is saved to `reply.pcm` (16-bit PCM, mono, 24 kHz). The [Realtime API reference](/api-reference/endpoint/websocket/realtime#quickstart) streams a caller's audio and answers a tool call, in Python, Node.js, and Go.
+The agent speaks first and its speech is saved to `reply.pcm` (16-bit PCM, mono, 24 kHz). The [Realtime API reference](/api-reference/endpoint/websocket/realtime#quickstart) streams a caller's audio and answers a tool call (Python, Node.js), and has this example in Node.js and Go.
 
 ```python
 import asyncio
@@ -81,8 +80,12 @@ async def main():
                 elif event.type == "error":
                     raise SystemExit(event.error.message)
                 elif event.type == "response.done":
-                    print()
+                    print(f"\n[response {event.response.status}]")
+                    if event.response.status != "completed":
+                        raise SystemExit(1)
                     break
+            else:
+                raise SystemExit("closed before the response completed")
 
 
 asyncio.run(main())
@@ -91,7 +94,7 @@ asyncio.run(main())
   </Tab>
   <Tab title="Chat Completions">
 
-The reply comes back as text and a WAV file, `reply.wav`. The [Chat Completions reference](/api-reference/endpoint/openapi-v1/chat-completions#quickstart) sends the caller's audio and streams the reply, in Python, Node.js, and cURL.
+The reply comes back as text and a WAV file, `reply.wav`. The [Chat Completions reference](/api-reference/endpoint/openapi-v1/chat-completions#quickstart) sends the caller's audio (Python, Node.js) and streams the reply (Python, cURL).
 
 ```python
 import base64
