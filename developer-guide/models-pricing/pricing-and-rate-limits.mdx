@@ -144,17 +144,39 @@ See [Duplex API](/features/duplex-api) and the [Converse WebSocket reference](/a
 
 ### Fish Realtime
 
+#### WebSocket (`wss://api.fish.audio/v1/realtime`)
+
 | Model Name                                                | Price (USD)          |
 | --------------------------------------------------------- | -------------------- |
 | `realtime-1-mini` (`wss://api.fish.audio/v1/realtime`)    | $1.20 / session hour |
 
-**How Fish Realtime billing works:**
+**How Fish Realtime WebSocket billing works:**
 
 - Charges are based on session duration from `session.created` until close (including silence), billed per second at \$1.20 / session hour, once per session (rounded up to the nearest second)
 - Connections that end before `session.created` are not billed
 - Each open Realtime WebSocket session holds one concurrency slot from the moment it opens until it closes, shared with your other API requests; see [Concurrent Request Limits](#concurrent-request-limits)
 
 See the [Fish Realtime WebSocket reference](/api-reference/endpoint/websocket/realtime).
+
+#### Chat Completions (`POST /v1/chat/completions`)
+
+| Model & Token Bucket (`realtime-1-mini`)          | Price (USD / 1M tokens) | Notes                                                              |
+| ------------------------------------------------- | ----------------------: | ------------------------------------------------------------------ |
+| Text input (uncached)                             |                  \$1.00 | Uncached prompt text, system prompt, and tool definitions          |
+| Cached input (text + audio)                       |                  \$0.15 | Automatic unified prefix cache hits across text and audio          |
+| Audio input (uncached)                            |                  \$8.00 | Uncached input audio at ~13 tokens/s (~\$0.37 / audio hour)        |
+| Text output (including reasoning)                 |                  \$3.00 | Completion text plus internal `<think>` reasoning                  |
+| Audio output                                      |                 \$20.00 | Reply speech at 20 tokens/s (1,200 tok/min, \$1.44 / audio hour)   |
+
+**How Fish Realtime Chat Completions billing works:**
+
+- Calibrated so a typical multi-turn voice conversation with prefix caching costs roughly \$1.20 / call-hour, matching the WebSocket endpoint
+- Reply audio is billed solely via the audio output token bucket (`ceil(audio_seconds * 20)` tokens, rounded up once per request)—there is no separate TTS charge
+- For streaming requests (`stream: true`), prompt tokens, generated text/reasoning, and delivered audio chunks are metered incrementally; disconnecting mid-stream bills only the prompt and output delivered so far
+- Errors before generation are not billed
+- Each in-flight request holds one concurrency slot until the response or stream completes; see [Concurrent Request Limits](#concurrent-request-limits)
+
+See the [Chat Completions (Realtime1-Mini) API reference](/api-reference/endpoint/openapi-v1/chat-completions).
 
 ### Voice Design
 
