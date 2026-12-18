@@ -131,8 +131,28 @@ Each header has a kind that identifies what it carries:
 Header values are sent exactly as you store them. The Builder's Bearer and Basic presets create the `Authorization` header with the `Bearer ` or `Basic ` prefix pre-filled. Complete the value with your credential.
 
 <Warning>
-Bearer and Basic authorization values are write-only. The API accepts them on create and update but never echoes them when you read the tool back: credential headers return `value: null`, with `has_secret: true` confirming a secret is stored. To rotate a secret, submit a new value.
+Credential header values are write-only over the API. That covers Bearer and Basic headers, and custom headers whose name looks like a credential (it contains `auth`, `token`, `secret`, `password`, `cookie`, `signature`, `credential`, `bearer`, `jwt`, `api-key`, or a standalone `key`). Reading the tool back returns `value: null` for them, with `has_secret: true` confirming a value is stored.
 </Warning>
+
+### Change one header without resending credentials
+
+`headers` replaces the whole list on update, and `value: null` on a credential header means "keep the stored value". Read the tool, change one entry, and send the whole list back:
+
+```json Add X-Trace: the Authorization header keeps its stored value
+{
+  "headers": [
+    { "name": "Authorization", "kind": "authorization_bearer", "value": null, "has_secret": true },
+    { "name": "X-Tenant", "kind": "custom", "value": "acme", "has_secret": false },
+    { "name": "X-Trace", "kind": "custom", "value": "on" }
+  ]
+}
+```
+
+- A string sets a new value, so send one to rotate a credential. An empty string clears it.
+- `null` keeps the value stored under the same name (case-insensitive) and kind. It is only accepted for credential headers, and a `null` header's name can't appear twice in the request.
+- A header that isn't in the list is deleted.
+- If you rename a credential header or change its kind, send its value: there is nothing stored under the new name and kind to keep, and the request fails with a `422`.
+- A tool that already stores two credential headers with the same name returns a `422` when you send them back unchanged. Remove the duplicate or send values for both.
 
 ## Execution modes
 
