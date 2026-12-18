@@ -1,7 +1,8 @@
 # On PYTHONPATH while a Python example runs. It writes each error answer (4xx and
 # 5xx) from the Fish Audio API to $EXAMPLES_HTTP_LOG, so that an
 # example which catches and prints an API error, or reads an error body as
-# data, does not count as passing. Covers httpx (the SDK) and requests.
+# data, does not count as passing. Covers httpx (the SDK), httpx2 (the openai
+# package) and requests.
 import os
 
 _log = os.environ.get("EXAMPLES_HTTP_LOG")
@@ -31,29 +32,33 @@ def _guard(method, url):
         )
 
 
+def _wrap_httpx(mod):
+    _send = mod.Client.send
+    _asend = mod.AsyncClient.send
+
+    def send(self, request, *a, **k):
+        _guard(request.method, request.url)
+        r = _send(self, request, *a, **k)
+        _note(r.status_code, request.method, request.url)
+        return r
+
+    async def asend(self, request, *a, **k):
+        _guard(request.method, request.url)
+        r = await _asend(self, request, *a, **k)
+        _note(r.status_code, request.method, request.url)
+        return r
+
+    mod.Client.send = send
+    mod.AsyncClient.send = asend
+
+
 if _log:
-    try:
-        import httpx
-
-        _send = httpx.Client.send
-        _asend = httpx.AsyncClient.send
-
-        def send(self, request, *a, **k):
-            _guard(request.method, request.url)
-            r = _send(self, request, *a, **k)
-            _note(r.status_code, request.method, request.url)
-            return r
-
-        async def asend(self, request, *a, **k):
-            _guard(request.method, request.url)
-            r = await _asend(self, request, *a, **k)
-            _note(r.status_code, request.method, request.url)
-            return r
-
-        httpx.Client.send = send
-        httpx.AsyncClient.send = asend
-    except ImportError:
-        pass
+    # httpx2: the client of the openai package (3.x).
+    for _name in ("httpx", "httpx2"):
+        try:
+            _wrap_httpx(__import__(_name))
+        except ImportError:
+            pass
     try:
         import requests
 
