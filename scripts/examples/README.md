@@ -62,7 +62,8 @@ example that a change in the API or an SDK breaks turns CI red that day.
   handled says so with `example: expects-api-error 400` above its fence,
   naming the status it expects; it still has to exit 0, and any other error
   status (a 429, say) still fails it. This is watched for JavaScript and TypeScript
-  (`fetch`) and Python (`httpx`, which the SDK uses, and `requests`); curl
+  (`fetch`) and Python (`httpx`, which the SDK uses, `httpx2`, which the
+  `openai` package uses, and `requests`); curl
   examples fail on an HTTP error by themselves. Go is watched through
   `http.DefaultTransport`, which the SDK's default client uses; in a Go
   fragment, an `err` that the block never checks is also returned.
