@@ -433,6 +433,8 @@ async def main():
                     if event.response.status != "completed":
                         raise SystemExit(1)
                     break
+            else:
+                raise SystemExit("\n[closed before the response completed]")
 
 
 asyncio.run(main())
@@ -449,6 +451,7 @@ if (!apiKey) throw new Error("Set FISH_API_KEY to your Fish Audio API key.");
 const client = new OpenAI({ apiKey, baseURL: "https://api.fish.audio/v1" });
 const rt = await OpenAIRealtimeWS.create(client, { model: "realtime-1-mini" });
 const audio = [];
+let done = false;
 
 rt.socket.on("open", () => {
   rt.send({
@@ -473,10 +476,16 @@ rt.on("error", err => {
   rt.close();
 });
 rt.on("response.done", event => {
+  done = true;
   console.log(`\n[response ${event.response.status}]`);
   if (event.response.status !== "completed") process.exitCode = 1;
   writeFileSync("reply.pcm", Buffer.concat(audio)); // 16-bit PCM, mono, 24 kHz
   rt.close();
+});
+rt.socket.on("close", () => {
+  if (done) return;
+  console.error("\n[closed before the response completed]");
+  process.exitCode = 1;
 });
 ```
 
