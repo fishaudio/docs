@@ -11,12 +11,13 @@ mkdir -p "$W/go"
 
 uv venv --quiet --clear --python "${EXAMPLES_PYTHON_VERSION:-3.12}" "$W/.venv"
 # The SDK, and the few general packages the examples import next to it.
-VIRTUAL_ENV="$W/.venv" uv pip install --quiet "${PY_SDK:-fish-audio-sdk}" requests python-dotenv msgpack aiohttp websockets
+# openai: the Chat Completions reference calls Fish Audio with the OpenAI SDK.
+VIRTUAL_ENV="$W/.venv" uv pip install --quiet "${PY_SDK:-fish-audio-sdk}" requests python-dotenv msgpack aiohttp websockets openai
 
 if [ -n "${JS_SDK:-}" ]; then
   (cd "$JS_SDK" && npm ci --silent && npm run build --silent)
 fi
-(cd "$W" && echo '{"private":true}' > package.json && npm install --silent --no-audit --no-fund "${JS_SDK:-fish-audio}" undici typescript@5 @types/node@24)
+(cd "$W" && echo '{"private":true}' > package.json && npm install --silent --no-audit --no-fund "${JS_SDK:-fish-audio}" undici typescript@5 @types/node@24 openai)
 
 cd "$W/go"
 [ -f go.mod ] || go mod init examples >/dev/null
