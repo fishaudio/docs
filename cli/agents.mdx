@@ -118,7 +118,7 @@ Edit `config.prompt.first_message` in `receptionist/agent.json`. The file also i
 - Keep existing object keys intact; clear fields with `null`, `""`, `{}`, or `[]` instead of deleting keys, and add no unknown top-level properties.
 - Declare a new inline tool or test under `tools` or `tests` with a `"new:ALIAS"` key and reference `"new:ALIAS"` in `config.tools.tool_ids` or `test_ids`.
 - Pass `--force` to `fa agent pull` to overwrite local edits you have not pushed, and `--exit-code` to `fa agent diff` in scripts (`0` when clean, `1` when different).
-- To delete an agent non-interactively, pass `--confirm-name "EXACT_NAME"` to `fa agent delete`.
+- `fa agent delete` asks you to type the agent's exact current name. In a script, pass `--confirm-name "EXACT_NAME"`. A mismatch cancels deletion. `--yes` cannot replace the name.
 
 ```bash
 fa agent diff --dir receptionist
@@ -141,7 +141,7 @@ report_dir=$(mktemp -d) &&
   fa agent check "$agent_id" --json > "$report_dir/report.json"
 ```
 
-Inspect `batch.runs` in `$report_dir/report.json`. **Publishing changes the live agent.** After a successful check, run this in the same shell to publish the tested configuration.
+Inspect `batch.runs` in `$report_dir/report.json`. **Publishing changes the live agent.** After a successful check, run this in the same shell. Verify the agent ID and draft hash at the prompt. Press Enter to cancel.
 
 ```bash
 jq -e --arg id "$agent_id" '
@@ -155,7 +155,9 @@ jq -e --arg id "$agent_id" '
 
 `--summary` returns `version_number`, `is_live`, `config_hash` and `created`. A value of `false` for `created` means the draft already matched the live version. Omit `--summary` for the full JSON receipt.
 
-If the server returns HTTP 409, review the new draft and test it again. For automated checks, see [CI](/cli/ci).
+If you supply `config` in the publish body, publication also changes the draft. The example above sends only the tested hash. If the server returns HTTP 409, review the new draft and test it again.
+
+**Upgrading scripts to v0.2.2.** Unattended `fa agent publish` and `fa agent create-phone-call` now require `--yes`, including with `--body -`. Check the target and obtain approval before adding the flag. See [publishing in CI](/cli/ci#publish-only-the-tested-draft).
 
 ## Roll back a live agent
 
@@ -202,7 +204,11 @@ fa agent attach-integration-connection-to-agent "${connection_id:?Select a conne
 
 ## Calls and recordings
 
-Use `fa agent phone search --country-code US` to check inventory and `fa agent phone list` to see your numbers. Buying a number starts a recurring rental. To call a consenting recipient, use a published agent and an owned number. Check `fa agent call start --help` before dialing. Without a terminal, pass `--yes` to `phone buy`, `phone release`, `call start`, or `call end`.
+Use `fa agent phone search --country-code US` to check inventory and `fa agent phone list` to see your numbers. Buying a number starts a recurring rental. Without a terminal, `phone buy`, `phone release` and `call end` require `--yes`.
+
+Use `fa agent call start --help` for a single call or `fa agent create-phone-call --help` for JSON overrides. Both place a real, billable call. Check the published agent ID, owned number ID and consenting recipient's number at the prompt. Press Enter to cancel. Both commands require `--yes` without a terminal.
+
+For automation, save a unique `--idempotency-key` with the request before dialing. If the outcome is unknown, check sessions first. To recover within 24 hours, use the same key and identical request. A new key can place another call.
 
 ```bash
 fa agent call list --agent-id "$agent_id"

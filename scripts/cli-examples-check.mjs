@@ -340,7 +340,7 @@ function collectFiles() {
   return files;
 }
 
-function validateFaCommand(argv, tree, location, errors) {
+function validateFaCommand(argv, tree, location, errors, unattended) {
   const args = argv.slice(1);
   if (args.length === 0) return;
 
@@ -432,6 +432,35 @@ function validateFaCommand(argv, tree, location, errors) {
     );
   }
 
+  // Help lists optional flags, but unattended writes cannot prompt.
+  if (!args.includes("--help") && !args.includes("-h")) {
+    const stdinBody = args.some(
+      (arg, i) =>
+        arg === "--body=-" || (arg === "--body" && args[i + 1] === "-")
+    );
+    const guarded = [
+      "fa agent publish",
+      "fa agent call start",
+      "fa agent create-phone-call",
+    ];
+    if (
+      (unattended || stdinBody) &&
+      guarded.includes(resolvedName) &&
+      !args.includes("--yes")
+    ) {
+      errors.push(
+        `${location}: unattended ${resolvedName} requires --yes after approval`
+      );
+    }
+    if (
+      unattended &&
+      resolvedName === "fa agent delete" &&
+      !args.some(a => a === "--confirm-name" || a.startsWith("--confirm-name="))
+    ) {
+      errors.push(`${location}: unattended deletion requires --confirm-name`);
+    }
+  }
+
   // Offline verify `fa api show <METHOD> <PATH> ...` directly against the CLI catalog
   if (
     node.path.length === 2 &&
@@ -487,7 +516,7 @@ const errors = [];
 let faCommandCount = 0;
 let shellBlockCount = 0;
 
-function checkShell(code, location) {
+function checkShell(code, location, unattended) {
   const syntax = spawnSync("bash", ["-n"], { input: code, encoding: "utf8" });
   if (syntax.status !== 0) {
     errors.push(
@@ -500,12 +529,15 @@ function checkShell(code, location) {
   checkSafetyPatterns(code, commands, location, errors);
   for (const argv of commands) {
     faCommandCount++;
-    validateFaCommand(argv, tree, location, errors);
+    validateFaCommand(argv, tree, location, errors, unattended);
   }
 }
 
 for (const file of files) {
   const rel = relative(root, file);
+  const unattended =
+    rel === join("cli", "ci.mdx") ||
+    rel.startsWith(join(".mintlify", "skills", "fish-audio-cli"));
   const text = readFileSync(file, "utf8");
   let match;
   let blockIdx = 0;
@@ -521,12 +553,12 @@ for (const file of files) {
 
     if (lang === "sh" || lang === "bash") {
       shellBlockCount++;
-      checkShell(body, loc);
+      checkShell(body, loc, unattended);
     } else if (lang === "yaml" || lang === "yml") {
       for (const runScript of extractYamlRunBlocks(body)) {
         const cleaned = runScript.replace(/\$\{\{[^}]+\}\}/g, "GHA_EXPR");
         shellBlockCount++;
-        checkShell(cleaned, `${loc} [yaml run]`);
+        checkShell(cleaned, `${loc} [yaml run]`, true);
       }
     }
   }
