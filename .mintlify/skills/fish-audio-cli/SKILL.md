@@ -30,7 +30,8 @@ If `fa` is not installed:
 - **Homebrew:** `brew install fishaudio/tap/fishaudio`
 - **Debian / Ubuntu APT:** see `https://docs.fish.audio/cli/installation.md`
 - **Windows PowerShell (x64):** `& ([scriptblock]::Create((irm https://fish.audio/install.ps1)))`
-- **Updates:** `fa update --check` inspects release availability; `fa update` upgrades standalone installs in place without prompting. Package-managed installs (Homebrew, APT) refuse `fa update` with exit code `2`—upgrade those through `brew` or `apt`.
+- Run `fa update policy --json` to inspect the channel, effective notices, and upgrade command offline. Set `FISHAUDIO_UPDATE_CHECK=0` for automation. Avoid changing the user's saved policy.
+- Run `fa update --check --json` to check availability. Only run `fa update` when asked to upgrade. It replaces a standalone install without prompting. Homebrew and APT installs return exit code `2` and require their package manager.
 
 ## 2. Authentication and credential precedence
 
