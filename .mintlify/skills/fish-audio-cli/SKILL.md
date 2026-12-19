@@ -1,6 +1,6 @@
 ---
 name: fish-audio-cli
-description: Run Fish Audio from a terminal, shell script, coding agent, or CI runner with the official CLI (`fa` / `fishaudio`). Use when the user wants to synthesize speech, edit recordings with audio infill, stream full-duplex speech, transcribe audio or live streams, search/design/clone voices, manage pronunciation dictionaries, pull/diff/push/test/publish Voice Agents, manage outbound campaigns and do-not-call lists, mint ephemeral tokens, or inspect billing and audit logs from the command line. For Python or JavaScript application code, use `fish-audio-sdk`; for raw HTTP/WebSocket requests, use `fish-audio-api`.
+description: Run Fish Audio from a terminal, shell script, coding agent, or CI runner with the official CLI (`fa` / `fishaudio`). Use it to synthesize speech, compare recordings offline, diagnose playback, edit audio with infill, stream full-duplex speech, transcribe audio or live streams, search/design/clone voices, manage pronunciation dictionaries, pull/diff/push/test/publish Voice Agents, manage outbound campaigns and do-not-call lists, mint ephemeral tokens, or inspect billing and audit logs. Use `fish-audio-sdk` for Python or JavaScript application code and `fish-audio-api` for raw HTTP/WebSocket requests.
 ---
 
 # Fish Audio CLI Skill
@@ -91,7 +91,7 @@ If `fa` is not installed:
 
 **Paid and mutating recovery (never auto-retry blindly on `retryable: true`):**
 
-- **TTS / ASR / Voice Design / Infill:** Check saved output and team usage first; repeating bills again.
+- **TTS / ASR / Voice Design / Infill:** Check saved output and team usage before repeating a paid request. For `synthesis_unconfirmed` (exit `1`), stop even if `error.retry_after` is present. This delay or date cannot confirm the billing outcome.
 - **Voice Agent test batches:** Resume polling the existing batch with `fa agent check <agent_id> --batch <batch_id> --use-api-key --json`.
 - **Outbound phone calls:** Save a unique `--idempotency-key` before dialing. If the outcome is unknown, check sessions first. To recover within 24 hours, reuse the same key and identical request. Never redial automatically.
 - **Top-up orders:** Use the browser session and set `REFERENCE` from the checkout receipt’s `reference`. Poll `fa billing top-up status "$REFERENCE" --wait --json` without creating another order.
@@ -121,6 +121,10 @@ fa api call GET /model --query page_size=5 --json
 
 ## 6. Core workflows
 
+### Local playback and diagnostics
+
+Use `fa doctor audio --json` for a silent offline check or `fa doctor audio take.wav --json` to test a specific file. Inspect `decoded`, `player` and `played`. Linux checks the device only with `--play`. For listening, offer the user `fa play take.wav` or `fa play a.wav --compare b.wav`. Comparison needs an interactive terminal. In CI, with redirected streams or with `--json`, it exits with code `2` (`interactive_required`).
+
 ### Text to speech, subtitles, dictionaries, infill, and duplex
 
 ```bash
@@ -137,6 +141,8 @@ Save an MP3, subtitles and a JSON receipt with `timing.segments` in seconds.
 fa tts --file script.txt --model s3-pro --voice VOICE_ID \
   -o narration.mp3 --srt narration.srt --use-api-key --json
 ```
+
+Read `voice_source` (`service_default`, `voice_id` or `inline`), `voice_id` and `speed` to check the requested settings. A null value means the option was omitted.
 
 Stream newline-delimited phrases over WebSocket with word timings.
 
