@@ -8546,6 +8546,456 @@
         "operationId": "agents.deployments.list"
       }
     },
+    "/v1/agent/agents/{agent_id}/data-retention": {
+      "get": {
+        "summary": "Get Agent Data Retention",
+        "description": "Read how long this agent's session content (transcripts, recordings,\nanalysis and caller details) is kept, along with the team policy that\nbounds it.\n\n`hours` is the agent's own setting (`null` follows the team default, `0`\ndeletes content right after each call). `effective_hours` is the duration\napplied to new sessions after clamping against the team policy (`null`\nmeans content is kept indefinitely). Call duration and billing records are\nalways kept.\n\nRequires an API key with the `agents:read` scope (or a classic key).",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "An agent's data retention setting together with the team policy that bounds it.",
+                  "properties": {
+                    "agent_id": {
+                      "description": "The agent ID.",
+                      "title": "Agent Id",
+                      "type": "string"
+                    },
+                    "hours": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The agent's configured retention in hours. Null follows the team default. 0 deletes session content right after each call.",
+                      "title": "Hours"
+                    },
+                    "effective_hours": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The retention in hours applied to new sessions after enforcing the team policy. Null means content is kept indefinitely.",
+                      "title": "Effective Hours"
+                    },
+                    "policy": {
+                      "$ref": "#/components/schemas/PublicAgentDataRetentionPolicy",
+                      "description": "The team policy that determines defaults and allowed bounds."
+                    }
+                  },
+                  "required": [
+                    "agent_id",
+                    "hours",
+                    "effective_hours",
+                    "policy"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request forbidden -- authorization will not help",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agents"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "Get Agent Data Retention",
+            "source": "curl --request GET \\\n  --url https://api.fish.audio/v1/agent/agents/<agent-id>/data-retention \\\n  --header 'Authorization: Bearer <token>'"
+          }
+        ]
+      },
+      "put": {
+        "summary": "Update Agent Data Retention",
+        "description": "Set how long this agent's session content is kept, in integer hours. Pass\n`0` to delete content right after each call (once post-call processing\nfinishes), or `null` to reset the agent to the team default. Values outside\n`[policy.min_hours, policy.max_hours]` are rejected with 422.\n\nData retention is an agent-level compliance setting and is not versioned:\nchanges apply to new sessions immediately and do not move on publish or\nrollback. Shortening the period also shortens the agent's existing unpurged\nsessions (reported in `rescheduled_sessions`) and cannot be undone.\nLengthening the period or resetting to indefinite only applies to new\nsessions.\n\nRequires an API key with the `agents:write` scope (or a classic key)\ncreated by an active team owner or admin. Calls made with a key whose\ncreator is not currently an active owner or admin of the team return 403.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicAgentDataRetentionUpdatePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "agent_id": {
+                      "description": "The agent ID.",
+                      "title": "Agent Id",
+                      "type": "string"
+                    },
+                    "hours": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The agent's configured retention in hours. Null follows the team default. 0 deletes session content right after each call.",
+                      "title": "Hours"
+                    },
+                    "effective_hours": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The retention in hours applied to new sessions after enforcing the team policy. Null means content is kept indefinitely.",
+                      "title": "Effective Hours"
+                    },
+                    "policy": {
+                      "$ref": "#/components/schemas/PublicAgentDataRetentionPolicy",
+                      "description": "The team policy that determines defaults and allowed bounds."
+                    },
+                    "rescheduled_sessions": {
+                      "default": 0,
+                      "description": "Number of existing unpurged sessions whose retention this change shortened. Their content is deleted once the new period has passed since each call ended.",
+                      "title": "Rescheduled Sessions",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "agent_id",
+                    "hours",
+                    "effective_hours",
+                    "policy"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request forbidden -- authorization will not help",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agents"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "bash",
+            "label": "Update Agent Data Retention",
+            "source": "curl --request PUT \\\n  --url https://api.fish.audio/v1/agent/agents/<agent-id>/data-retention \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"hours\": 720\n  }'"
+          }
+        ]
+      }
+    },
     "/v1/agent/agents/{agent_id}/tests/{test_id}": {
       "put": {
         "summary": "Attach Test",
@@ -11360,7 +11810,7 @@
       },
       "post": {
         "summary": "Create Knowledge Source",
-        "description": "Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge\nsource. Send `multipart/form-data` with the file in `source`; `name`\ndefaults to the file name.\n\nWithout `agent_id` it creates a shared knowledge source: send `folder_id`\nto put it in a knowledge folder (otherwise it is created outside any\nfolder; `folder_id=root` says so explicitly), and attach it to agents via\nthe agent config's `knowledge_base.knowledge_source_ids`.\n\nWith `agent_id` it creates a private knowledge source of that agent and\nmounts it on the agent's draft, so there is nothing to attach afterwards;\npublish the agent to put it live. Private sources cannot go in a folder.\nOmit `folder_id`, pass `root`, or pass an empty string.",
+        "description": "Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge\nsource. Send `multipart/form-data` with the file in `source`; `name`\ndefaults to the file name.\n\nOr import a public web page: send its address in `url` instead of a file.\nThe page is fetched during the request and its text becomes the source's\ncontent; `name` defaults to the page's title, and `source_url` keeps the\naddress. Send `refresh_frequency` (`daily` or `weekly`) to have the page\nread again by itself; without it the source changes only when Refresh\nKnowledge Source is called. Page imports and refreshes together are\nlimited to 120 a minute per team (429).\n\nTo import a whole website, call this once per page, a second or so apart.\n\nWithout `agent_id` it creates a shared knowledge source: send `folder_id`\nto put it in a knowledge folder (otherwise it is created outside any\nfolder; `folder_id=root` says so explicitly), and attach it to agents via\nthe agent config's `knowledge_base.knowledge_source_ids`.\n\nWith `agent_id` it creates a private knowledge source of that agent and\nmounts it on the agent's draft, so there is nothing to attach afterwards;\npublish the agent to put it live. Private sources cannot go in a folder.\nOmit `folder_id`, pass `root`, or pass an empty string.",
         "security": [
           {
             "BearerAuth": []
@@ -11373,9 +11823,44 @@
               "schema": {
                 "properties": {
                   "source": {
-                    "format": "binary",
-                    "title": "Source",
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "format": "binary",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "The file to import: plain text or Markdown, UTF-8, up to 1 MB. Send this or `url`, not both (422).",
+                    "title": "Source"
+                  },
+                  "url": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "The address of a public web page to import instead of a file. The page is fetched once, now, and its text is stored as the source's content: headings, lists and tables are kept, scripts are not run. An address without a scheme is read as https. Send this or `source`, not both (422). 400 with the reason when the page cannot be imported: it cannot be reached, needs a sign-in, is not a web page, its robots.txt does not allow `FishAudioBot`, it has almost no text without JavaScript, or its text is over 1 MB.",
+                    "title": "Url"
+                  },
+                  "refresh_frequency": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "How often the web page is read again by itself: `off` (the default), `daily` or `weekly`. Only for a source imported with `url`; any value but `off` with a file returns 400. While it is `daily` or `weekly`, sessions use the source's newest text without the agent being published again.",
+                    "title": "Refresh Frequency"
                   },
                   "name": {
                     "anyOf": [
@@ -11421,9 +11906,6 @@
                     "title": "Agent Id"
                   }
                 },
-                "required": [
-                  "source"
-                ],
                 "type": "object"
               }
             }
@@ -11483,6 +11965,71 @@
                       "description": "Increments every time the content is replaced. Drafts always use the newest revision; published versions pin the revision current at publish time.",
                       "title": "Revision Number",
                       "type": "integer"
+                    },
+                    "source_url": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "The web page this source was imported from; null for a source made from an uploaded file. Its text is what the page held when it was last read, and Refresh Knowledge Source reads it again.",
+                      "title": "Source Url"
+                    },
+                    "last_fetched_at": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "When the web page at `source_url` was last read, whether or not its text had changed. Null for a source made from a file.",
+                      "title": "Last Fetched At"
+                    },
+                    "refresh_frequency": {
+                      "default": "off",
+                      "description": "How often the web page at `source_url` is read again by itself. `off` (the default) reads it only when Refresh Knowledge Source is called. While it is `daily` or `weekly`, sessions use the source's newest text without the agent being published again: see `knowledge_base.knowledge_sources[].follows_latest` on the agent config. Always `off` for a source made from a file.",
+                      "enum": [
+                        "off",
+                        "daily",
+                        "weekly"
+                      ],
+                      "title": "Refresh Frequency",
+                      "type": "string"
+                    },
+                    "next_refresh_at": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "When the page is read next by the automatic refresh. Null while `refresh_frequency` is `off`, and while the refresh is paused after five failed reads in a row (`refresh_error` then says why). Refreshing by hand, or setting `refresh_frequency` again, resumes it.",
+                      "title": "Next Refresh At"
+                    },
+                    "refresh_error": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Why the last automatic read of the page did not replace the source's text, which stays what it was. Null after a read that worked.",
+                      "title": "Refresh Error"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -11701,6 +12248,43 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "The user has sent too many requests in a given amount of time (\"rate limiting\")",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -11785,6 +12369,71 @@
                       "description": "Increments every time the content is replaced. Drafts always use the newest revision; published versions pin the revision current at publish time.",
                       "title": "Revision Number",
                       "type": "integer"
+                    },
+                    "source_url": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "The web page this source was imported from; null for a source made from an uploaded file. Its text is what the page held when it was last read, and Refresh Knowledge Source reads it again.",
+                      "title": "Source Url"
+                    },
+                    "last_fetched_at": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "When the web page at `source_url` was last read, whether or not its text had changed. Null for a source made from a file.",
+                      "title": "Last Fetched At"
+                    },
+                    "refresh_frequency": {
+                      "default": "off",
+                      "description": "How often the web page at `source_url` is read again by itself. `off` (the default) reads it only when Refresh Knowledge Source is called. While it is `daily` or `weekly`, sessions use the source's newest text without the agent being published again: see `knowledge_base.knowledge_sources[].follows_latest` on the agent config. Always `off` for a source made from a file.",
+                      "enum": [
+                        "off",
+                        "daily",
+                        "weekly"
+                      ],
+                      "title": "Refresh Frequency",
+                      "type": "string"
+                    },
+                    "next_refresh_at": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "When the page is read next by the automatic refresh. Null while `refresh_frequency` is `off`, and while the refresh is paused after five failed reads in a row (`refresh_error` then says why). Refreshing by hand, or setting `refresh_frequency` again, resumes it.",
+                      "title": "Next Refresh At"
+                    },
+                    "refresh_error": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Why the last automatic read of the page did not replace the source's text, which stays what it was. Null after a read that worked.",
+                      "title": "Refresh Error"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -11938,7 +12587,7 @@
       },
       "patch": {
         "summary": "Update Knowledge Source",
-        "description": "Rename the source and/or replace its content by uploading a new file in\n`source` (multipart). Replacing content increments `revision_number` while\nthe id stays stable, and every attached agent's draft picks it up\nimmediately; published versions pin the revision they were published with,\nso republish each affected agent to put the new content live — that\ntwo-step (sync content, republish) is the nightly content-sync recipe.\nSend `folder_id` to move the source into a knowledge folder, or\n`folder_id=root` to take it out of its folder; a move alone does not create\na revision. Works the same for a private knowledge source, except that it\ncannot be put in a folder. Uploading the bytes the current revision already\nholds does not create a new revision.",
+        "description": "Rename the source and/or replace its content by uploading a new file in\n`source` (multipart). Replacing content increments `revision_number` while\nthe id stays stable, and every attached agent's draft picks it up\nimmediately; published versions pin the revision they were published with,\nso republish each affected agent to put the new content live — that\ntwo-step (sync content, republish) is the nightly content-sync recipe.\nSend `folder_id` to move the source into a knowledge folder, or\n`folder_id=root` to take it out of its folder; a move alone does not create\na revision. Works the same for a private knowledge source, except that it\ncannot be put in a folder. Uploading the bytes the current revision already\nholds does not create a new revision.\n\nA source imported from a web page (`source_url` is set) can be renamed and\nmoved, but not given a file: sending `source` returns 400. Its content\nchanges through Refresh Knowledge Source, or by itself when\n`refresh_frequency` is `daily` or `weekly`.",
         "security": [
           {
             "BearerAuth": []
@@ -11999,6 +12648,19 @@
                     ],
                     "default": null,
                     "title": "Description"
+                  },
+                  "refresh_frequency": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Change how often the web page is read again by itself: `off`, `daily` or `weekly`. The next read is counted from now, and a refresh that was paused after failed reads starts again. Omit to leave it as it is. Any value but `off` for a source made from a file returns 400.",
+                    "title": "Refresh Frequency"
                   },
                   "folder_id": {
                     "anyOf": [
@@ -12073,6 +12735,71 @@
                       "description": "Increments every time the content is replaced. Drafts always use the newest revision; published versions pin the revision current at publish time.",
                       "title": "Revision Number",
                       "type": "integer"
+                    },
+                    "source_url": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "The web page this source was imported from; null for a source made from an uploaded file. Its text is what the page held when it was last read, and Refresh Knowledge Source reads it again.",
+                      "title": "Source Url"
+                    },
+                    "last_fetched_at": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "When the web page at `source_url` was last read, whether or not its text had changed. Null for a source made from a file.",
+                      "title": "Last Fetched At"
+                    },
+                    "refresh_frequency": {
+                      "default": "off",
+                      "description": "How often the web page at `source_url` is read again by itself. `off` (the default) reads it only when Refresh Knowledge Source is called. While it is `daily` or `weekly`, sessions use the source's newest text without the agent being published again: see `knowledge_base.knowledge_sources[].follows_latest` on the agent config. Always `off` for a source made from a file.",
+                      "enum": [
+                        "off",
+                        "daily",
+                        "weekly"
+                      ],
+                      "title": "Refresh Frequency",
+                      "type": "string"
+                    },
+                    "next_refresh_at": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "When the page is read next by the automatic refresh. Null while `refresh_frequency` is `off`, and while the refresh is paused after five failed reads in a row (`refresh_error` then says why). Refreshing by hand, or setting `refresh_frequency` again, resumes it.",
+                      "title": "Next Refresh At"
+                    },
+                    "refresh_error": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Why the last automatic read of the page did not replace the source's text, which stays what it was. Null after a read that worked.",
+                      "title": "Refresh Error"
                     },
                     "created_at": {
                       "format": "date-time",
@@ -12440,6 +13167,372 @@
           "Knowledge Sources"
         ],
         "operationId": "agents.knowledge.sources.delete"
+      }
+    },
+    "/v1/agent/knowledge-sources/{source_id}/refresh": {
+      "post": {
+        "summary": "Refresh Knowledge Source",
+        "description": "Read the web page of a source imported with `url` again and store its\ntext. `last_fetched_at` moves every time. `revision_number` goes up only\nwhen the page's text changed: then every attached agent's draft picks the\nnew revision up, and published versions keep the revision they pinned\nuntil the agent is published again, exactly as after replacing a file.\nWhen the text is the same, nothing else changes.\n\n400 for a source made from a file (it has no page to read), and 400 with\nthe reason when the page cannot be read now, in which case the source\nkeeps the content it had. A refresh that works also clears\n`refresh_error` and restarts a paused automatic refresh. Page imports and\nrefreshes together are limited to 120 a minute per team (429).",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "description": "",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "knowledge_source_id": {
+                      "title": "Knowledge Source Id",
+                      "type": "string"
+                    },
+                    "workspace_id": {
+                      "title": "Workspace Id",
+                      "type": "string"
+                    },
+                    "name": {
+                      "title": "Name",
+                      "type": "string"
+                    },
+                    "description": {
+                      "default": "",
+                      "title": "Description",
+                      "type": "string"
+                    },
+                    "folder_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "The knowledge folder this source is in; null at the root. Folders are managed with `/v1/agent/knowledge-folders`.",
+                      "title": "Folder Id"
+                    },
+                    "file_name": {
+                      "title": "File Name",
+                      "type": "string"
+                    },
+                    "size_bytes": {
+                      "title": "Size Bytes",
+                      "type": "integer"
+                    },
+                    "chunk_count": {
+                      "title": "Chunk Count",
+                      "type": "integer"
+                    },
+                    "revision_number": {
+                      "description": "Increments every time the content is replaced. Drafts always use the newest revision; published versions pin the revision current at publish time.",
+                      "title": "Revision Number",
+                      "type": "integer"
+                    },
+                    "source_url": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "The web page this source was imported from; null for a source made from an uploaded file. Its text is what the page held when it was last read, and Refresh Knowledge Source reads it again.",
+                      "title": "Source Url"
+                    },
+                    "last_fetched_at": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "When the web page at `source_url` was last read, whether or not its text had changed. Null for a source made from a file.",
+                      "title": "Last Fetched At"
+                    },
+                    "refresh_frequency": {
+                      "default": "off",
+                      "description": "How often the web page at `source_url` is read again by itself. `off` (the default) reads it only when Refresh Knowledge Source is called. While it is `daily` or `weekly`, sessions use the source's newest text without the agent being published again: see `knowledge_base.knowledge_sources[].follows_latest` on the agent config. Always `off` for a source made from a file.",
+                      "enum": [
+                        "off",
+                        "daily",
+                        "weekly"
+                      ],
+                      "title": "Refresh Frequency",
+                      "type": "string"
+                    },
+                    "next_refresh_at": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "When the page is read next by the automatic refresh. Null while `refresh_frequency` is `off`, and while the refresh is paused after five failed reads in a row (`refresh_error` then says why). Refreshing by hand, or setting `refresh_frequency` again, resumes it.",
+                      "title": "Next Refresh At"
+                    },
+                    "refresh_error": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "Why the last automatic read of the page did not replace the source's text, which stays what it was. Null after a read that worked.",
+                      "title": "Refresh Error"
+                    },
+                    "created_at": {
+                      "format": "date-time",
+                      "title": "Created At",
+                      "type": "string"
+                    },
+                    "updated_at": {
+                      "format": "date-time",
+                      "title": "Updated At",
+                      "type": "string"
+                    },
+                    "content": {
+                      "description": "The full current text content.",
+                      "title": "Content",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "knowledge_source_id",
+                    "workspace_id",
+                    "name",
+                    "file_name",
+                    "size_bytes",
+                    "chunk_count",
+                    "revision_number",
+                    "created_at",
+                    "updated_at",
+                    "content"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request forbidden -- authorization will not help",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The user has sent too many requests in a given amount of time (\"rate limiting\")",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Knowledge Sources"
+        ]
       }
     },
     "/v1/agent/knowledge-sources/{source_id}/agents": {
@@ -26075,7 +27168,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Running with no call under way: the call the campaign waits for, the earliest one of the contacts still to call. Null when a contact is due now. Only the list and the read of one campaign work it out."
+                      "description": "Running with no call under way (or draft with contacts on read and update): the earliest call the campaign waits for. Null when a contact is due now."
                     },
                     "started_at": {
                       "anyOf": [
@@ -26468,7 +27561,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Running with no call under way: the call the campaign waits for, the earliest one of the contacts still to call. Null when a contact is due now. Only the list and the read of one campaign work it out."
+                      "description": "Running with no call under way (or draft with contacts on read and update): the earliest call the campaign waits for. Null when a contact is due now."
                     },
                     "started_at": {
                       "anyOf": [
@@ -26644,7 +27737,7 @@
       },
       "patch": {
         "summary": "Update Campaign",
-        "description": "Change the fields sent. A draft takes any of them. A scheduled,\nrunning or completed campaign takes `name`, `max_concurrency` and\n`voicemail_message_on`. A paused one also takes `agent_id`,\n`phone_number_ids` and `default_dynamic_variables`.",
+        "description": "Change the fields sent. A draft takes any of them. A scheduled,\nrunning or completed campaign takes `name`, `max_concurrency`,\n`voicemail_message_on` and `calling_hours.excluded_dates`. A paused\none also takes `agent_id`, `phone_number_ids`, `calling_hours` and\n`default_dynamic_variables`.",
         "security": [
           {
             "BearerAuth": []
@@ -26832,7 +27925,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Running with no call under way: the call the campaign waits for, the earliest one of the contacts still to call. Null when a contact is due now. Only the list and the read of one campaign work it out."
+                      "description": "Running with no call under way (or draft with contacts on read and update): the earliest call the campaign waits for. Null when a contact is due now."
                     },
                     "started_at": {
                       "anyOf": [
@@ -27441,7 +28534,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Running with no call under way: the call the campaign waits for, the earliest one of the contacts still to call. Null when a contact is due now. Only the list and the read of one campaign work it out."
+                      "description": "Running with no call under way (or draft with contacts on read and update): the earliest call the campaign waits for. Null when a contact is due now."
                     },
                     "started_at": {
                       "anyOf": [
@@ -27834,7 +28927,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Running with no call under way: the call the campaign waits for, the earliest one of the contacts still to call. Null when a contact is due now. Only the list and the read of one campaign work it out."
+                      "description": "Running with no call under way (or draft with contacts on read and update): the earliest call the campaign waits for. Null when a contact is due now."
                     },
                     "started_at": {
                       "anyOf": [
@@ -28227,7 +29320,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Running with no call under way: the call the campaign waits for, the earliest one of the contacts still to call. Null when a contact is due now. Only the list and the read of one campaign work it out."
+                      "description": "Running with no call under way (or draft with contacts on read and update): the earliest call the campaign waits for. Null when a contact is due now."
                     },
                     "started_at": {
                       "anyOf": [
@@ -28620,7 +29713,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "Running with no call under way: the call the campaign waits for, the earliest one of the contacts still to call. Null when a contact is due now. Only the list and the read of one campaign work it out."
+                      "description": "Running with no call under way (or draft with contacts on read and update): the earliest call the campaign waits for. Null when a contact is due now."
                     },
                     "started_at": {
                       "anyOf": [
@@ -29649,6 +30742,19 @@
                         }
                       ],
                       "title": "Timezone"
+                    },
+                    "resolved_timezone": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "The IANA time zone(s) this contact's calling hours are read on.",
+                      "title": "Resolved Timezone"
                     },
                     "start_at": {
                       "anyOf": [
@@ -50754,6 +51860,12 @@
             "default": 0,
             "title": "Size Bytes",
             "type": "integer"
+          },
+          "follows_latest": {
+            "default": false,
+            "description": "True for a source imported from a web page whose `refresh_frequency` was `daily` or `weekly` when this config was saved. Sessions of this config then use the source's newest revision, not `revision_number`: a page that was refreshed needs no publish. A session keeps the revision it started with. Turning the automatic refresh on or off is a change to the draft like any other, and reaches live sessions with the next publish.",
+            "title": "Follows Latest",
+            "type": "boolean"
           }
         },
         "required": [
@@ -51269,6 +52381,69 @@
           "created_at"
         ],
         "title": "PublicAgentDeployment",
+        "type": "object"
+      },
+      "PublicAgentDataRetentionPolicy": {
+        "description": "The team policy bounding how long an agent may keep session content.",
+        "properties": {
+          "zero_data_retention": {
+            "description": "Whether the team has Zero Data Retention enabled.",
+            "title": "Zero Data Retention",
+            "type": "boolean"
+          },
+          "default_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The team's default retention in hours when an agent leaves `hours` as null. Null means content is kept indefinitely.",
+            "title": "Default Hours"
+          },
+          "min_hours": {
+            "description": "Shortest retention in hours an agent may choose. 0 deletes session content right after each call.",
+            "title": "Min Hours",
+            "type": "integer"
+          },
+          "max_hours": {
+            "description": "Longest retention in hours an agent may choose under the team's current policy.",
+            "title": "Max Hours",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "zero_data_retention",
+          "default_hours",
+          "min_hours",
+          "max_hours"
+        ],
+        "title": "PublicAgentDataRetentionPolicy",
+        "type": "object"
+      },
+      "PublicAgentDataRetentionUpdatePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "hours": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Data retention duration in integer hours, bounded by `policy.min_hours` and `policy.max_hours`. Pass `0` to delete session content right after each call, or `null` to reset the agent to the team default.",
+            "title": "Hours"
+          }
+        },
+        "required": [
+          "hours"
+        ],
+        "title": "PublicAgentDataRetentionUpdatePayload",
         "type": "object"
       },
       "AgentTestAssertionResult": {
@@ -52414,6 +53589,71 @@
             "description": "Increments every time the content is replaced. Drafts always use the newest revision; published versions pin the revision current at publish time.",
             "title": "Revision Number",
             "type": "integer"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The web page this source was imported from; null for a source made from an uploaded file. Its text is what the page held when it was last read, and Refresh Knowledge Source reads it again.",
+            "title": "Source Url"
+          },
+          "last_fetched_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the web page at `source_url` was last read, whether or not its text had changed. Null for a source made from a file.",
+            "title": "Last Fetched At"
+          },
+          "refresh_frequency": {
+            "default": "off",
+            "description": "How often the web page at `source_url` is read again by itself. `off` (the default) reads it only when Refresh Knowledge Source is called. While it is `daily` or `weekly`, sessions use the source's newest text without the agent being published again: see `knowledge_base.knowledge_sources[].follows_latest` on the agent config. Always `off` for a source made from a file.",
+            "enum": [
+              "off",
+              "daily",
+              "weekly"
+            ],
+            "title": "Refresh Frequency",
+            "type": "string"
+          },
+          "next_refresh_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the page is read next by the automatic refresh. Null while `refresh_frequency` is `off`, and while the refresh is paused after five failed reads in a row (`refresh_error` then says why). Refreshing by hand, or setting `refresh_frequency` again, resumes it.",
+            "title": "Next Refresh At"
+          },
+          "refresh_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why the last automatic read of the page did not replace the source's text, which stays what it was. Null after a read that worked.",
+            "title": "Refresh Error"
           },
           "created_at": {
             "format": "date-time",
@@ -56656,7 +57896,7 @@
               }
             ],
             "default": null,
-            "description": "Running with no call under way: the call the campaign waits for, the earliest one of the contacts still to call. Null when a contact is due now. Only the list and the read of one campaign work it out."
+            "description": "Running with no call under way (or draft with contacts on read and update): the earliest call the campaign waits for. Null when a contact is due now."
           },
           "started_at": {
             "anyOf": [
@@ -56723,6 +57963,38 @@
             "description": "The contact asked to be called back.",
             "title": "Callback",
             "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "calling_hours",
+                  "redial",
+                  "callback",
+                  "scheduled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Why the next call waits: `calling_hours`, `redial`, `callback` or `scheduled`.",
+            "title": "Reason"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The IANA time zone(s) that govern the next call's calling hours.",
+            "title": "Timezone"
           }
         },
         "required": [
@@ -57209,6 +58481,19 @@
               }
             ],
             "title": "Timezone"
+          },
+          "resolved_timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The IANA time zone(s) this contact's calling hours are read on.",
+            "title": "Resolved Timezone"
           },
           "start_at": {
             "anyOf": [
