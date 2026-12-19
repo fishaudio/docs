@@ -99,3 +99,29 @@ test("checks commands nested in double-quoted substitutions", () => {
   assert.equal(safe.status, 0, safe.stderr);
   assert.match(safe.stdout, /Verified 2 CLI commands/);
 });
+
+test("keeps confirmations in unattended Agent examples and allows terminal prompts", () => {
+  const result = check(
+    [
+      "```yaml",
+      "- run: |",
+      "    fa --json agent publish demo --summary",
+      "    fa agent call start --agent demo --from-number-id line --to +12025550123",
+      "    fishaudio agent delete demo",
+      "    fa agent create-phone-call --help",
+      "    fa agent publish demo --yes",
+      "```",
+      "```sh",
+      "fa agent create-phone-call --body -",
+      "fa agent publish demo --body=draft.json",
+      "```",
+    ].join("\n")
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(
+    result.stderr.match(/requires --yes/g)?.length,
+    3,
+    result.stderr
+  );
+  assert.match(result.stderr, /requires --confirm-name/);
+});

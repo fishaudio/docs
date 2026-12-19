@@ -71,8 +71,10 @@ If `fa` is not installed:
    - On HTTP 400 or 422, inspect `error.errors[]` when present. Correct all reported fields before retrying.
 3. **No silent file overwrites:** Commands writing `-o`, `--srt`, `--vtt`, or `fa agent pull` (without `--force`) refuse to overwrite existing files and exit with `2`. Always target a fresh filename.
 4. **Headless confirmations (missing confirmation without a TTY exits `2`):**
-   - Verify the target, user intent and any charges before bypassing a prompt. Pass `--yes` to `fa agent phone buy`, `fa agent phone release`, `fa agent call start`, `fa agent call end`, `fa voice delete`, `fa model delete`, `fa dictionary archive`, `fa dictionary version archive`, `fa auth revoke-exposed`, and `fa api call` for `DELETE`/revocation endpoints.
-   - Pass `--confirm-name "<EXACT_AGENT_NAME>"` to `fa agent delete <agent_id>`.
+   - For `fa agent publish`, `fa agent call start` and `fa agent create-phone-call`, confirm the team, agent and intended action with the user before passing `--yes`. For calls, also verify the caller number ID, destination, consent and cost. The flag can be supplied by software. Never treat it as evidence of human approval.
+   - If `error.code` is `confirmation_required`, stop and verify authorization. Reading `--body -` reserves stdin for JSON.
+   - Verify the target, user intent and any charges before passing `--yes` to `fa agent phone buy`, `fa agent phone release`, `fa agent call end`, `fa voice delete`, `fa model delete`, `fa dictionary archive`, `fa dictionary version archive`, `fa auth revoke-exposed`, and `fa api call` for `DELETE`/revocation endpoints.
+   - Pass `--confirm-name "<EXACT_AGENT_NAME>"` to `fa agent delete <agent_id>` only after verifying the current name. A mismatch stops deletion. Never substitute `--yes`.
 
 ## 4. Exit codes and safe retries
 
@@ -90,7 +92,7 @@ If `fa` is not installed:
 
 - **TTS / ASR / Voice Design / Infill:** Check saved output and team usage first; repeating bills again.
 - **Voice Agent test batches:** Resume polling the existing batch with `fa agent check <agent_id> --batch <batch_id> --use-api-key --json`.
-- **Outbound phone calls:** Pass `--idempotency-key <KEY>` on `fa agent call start` or `fa agent create-phone-call` and reuse the same key when retrying.
+- **Outbound phone calls:** Save a unique `--idempotency-key` before dialing. If the outcome is unknown, check sessions first. To recover within 24 hours, reuse the same key and identical request. Never redial automatically.
 - **Top-up orders:** Use the browser session and set `REFERENCE` from the checkout receipt’s `reference`. Poll `fa billing top-up status "$REFERENCE" --wait --json` without creating another order.
 
 ## 5. Inspect commands offline
@@ -226,7 +228,7 @@ For realtime calls, set `config.mode` to `realtime` on creation or `mode` in the
       | select(.expected_config_hash | strings | length > 0)
     ' \
       "$report_dir/report.json" > "$report_dir/publish.json"
-    fa agent publish "$agent_id" --body "$report_dir/publish.json" --use-api-key --json --summary
+    fa agent publish "$agent_id" --body "$report_dir/publish.json" --use-api-key --yes --json --summary
   )
   ```
 
