@@ -169,7 +169,7 @@ The server prints each call's `session_id`. For production, keep the same shape 
 
 ### Phone number
 
-A purchased number is a US or Canada local number that rents for $1.20 a month, charged daily until it is released. Tell the user this and wait for a clear yes before buying.
+A purchased number is a US or Canada local number that rents for $1.20 a month, paid a month in advance and not refunded. Tell the user this and wait for a clear yes before buying.
 
 1. Find a number:
 
