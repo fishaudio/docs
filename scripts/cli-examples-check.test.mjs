@@ -110,9 +110,15 @@ test("keeps confirmations in unattended Agent examples and allows terminal promp
       "    fishaudio agent delete demo",
       "    fa agent create-phone-call --help",
       "    fa agent publish demo --yes",
+      "    fa agent sessions delete demo --dry-run --json",
+      "    fa agent sessions delete demo",
+      "    fa agent delete-agent-sessions --body ids.json --yes",
+      "    fa agent sessions delete demo --dry-run --yes",
       "```",
       "```sh",
       "fa agent create-phone-call --body -",
+      "fa agent delete-agent-sessions --body -",
+      "fa agent sessions delete demo",
       "fa agent publish demo --body=draft.json",
       "```",
     ].join("\n")
@@ -120,8 +126,9 @@ test("keeps confirmations in unattended Agent examples and allows terminal promp
   assert.equal(result.status, 1, result.stderr);
   assert.equal(
     result.stderr.match(/requires --yes/g)?.length,
-    3,
+    5,
     result.stderr
   );
   assert.match(result.stderr, /requires --confirm-name/);
+  assert.match(result.stderr, /mutually exclusive/);
 });
