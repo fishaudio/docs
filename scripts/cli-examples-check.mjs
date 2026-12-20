@@ -438,6 +438,15 @@ function validateFaCommand(argv, tree, location, errors, unattended) {
       (arg, i) =>
         arg === "--body=-" || (arg === "--body" && args[i + 1] === "-")
     );
+    const sessionDelete = [
+      "fa agent sessions delete",
+      "fa agent delete-agent-sessions",
+    ].includes(resolvedName);
+    if (sessionDelete && args.includes("--dry-run") && args.includes("--yes")) {
+      errors.push(
+        `${location}: preview and confirmed deletion are mutually exclusive`
+      );
+    }
     const guarded = [
       "fa agent publish",
       "fa agent call start",
@@ -445,7 +454,8 @@ function validateFaCommand(argv, tree, location, errors, unattended) {
     ];
     if (
       (unattended || stdinBody) &&
-      guarded.includes(resolvedName) &&
+      (guarded.includes(resolvedName) ||
+        (sessionDelete && !args.includes("--dry-run"))) &&
       !args.includes("--yes")
     ) {
       errors.push(

@@ -53,13 +53,14 @@ If `fa` is not installed:
 | Workspace voices and models                              | `models:read` / `models:write`                                    |
 | Pronunciation dictionaries                               | Read with `models:read` or `tts:write`, write with `models:write` |
 | Read Agent drafts and live versions                      | `agents:read`                                                     |
+| Delete session data                                      | `agents:write`                                                    |
 | Create, edit or publish agents                           | `agents:write`                                                    |
 | Read campaigns, contacts or the do-not-call list         | `agents:read`                                                     |
 | Change campaigns, contacts or the do-not-call list       | `agents:write`                                                    |
 | Start a session (`create-agent-session`)                 | `agents:session`                                                  |
 | End a session or place an outbound call                  | `agents:session` or `agents:write`                                |
 | Run and poll Voice Agent tests                           | `agents:write` and `agents:read`                                  |
-| Credit balance and subscription plan (`fa billing ...`)  | `billing:read`                                                    |
+| Balance, plan and daily usage (`fa billing ...`)         | `billing:read`                                                    |
 | Mint single-use `ek-fish-` tokens (`fa auth token mint`) | `tokens:mint` + requested scopes                                  |
 | Team audit logs (`fa audit list`)                        | `audit_log:read` (owner/admin key, audit logs enabled)            |
 
@@ -75,6 +76,7 @@ If `fa` is not installed:
    - For `fa agent publish`, `fa agent call start` and `fa agent create-phone-call`, confirm the team, agent and intended action with the user before passing `--yes`. For calls, also verify the caller number ID, destination, consent and cost. The flag can be supplied by software. Never treat it as evidence of human approval.
    - If `error.code` is `confirmation_required`, stop and verify authorization. Reading `--body -` reserves stdin for JSON.
    - Verify the target, user intent and any charges before passing `--yes` to `fa agent phone buy`, `fa agent phone release`, `fa agent call end`, `fa voice delete`, `fa model delete`, `fa dictionary archive`, `fa dictionary version archive`, `fa auth revoke-exposed`, and `fa api call` for `DELETE`/revocation endpoints.
+   - For session data, run `fa agent sessions delete SESSION_ID --dry-run --use-api-key --json` first. The preview checks the team, not session existence. Confirm the exact team and IDs with the user. Only then replace `--dry-run` with `--team-id TEAM_ID --yes`. This permanently removes transcripts, recordings and analysis across the selected sessions in any workspace of that team. On exit `1`, inspect `results[]` and check uncertain IDs with `fa agent sessions get ID` using the same credentials. Never replay the full batch automatically.
    - Pass `--confirm-name "<EXACT_AGENT_NAME>"` to `fa agent delete <agent_id>` only after verifying the current name. A mismatch stops deletion. Never substitute `--yes`.
 
 ## 4. Exit codes and safe retries
@@ -131,6 +133,7 @@ Use `fa doctor audio --json` for a silent offline check or `fa doctor audio take
 # Discover live engine IDs (recommended default: s3-pro) and public voices
 fa tts models --json
 fa voice list --language en --page-size 5 --json
+fa voice list --source pvc --source licensed --page-size 5 --json
 ```
 
 Choose one paid workflow at a time. Replace `VOICE_ID` with a public speaker ID. Use a fresh directory for output files.
@@ -248,8 +251,11 @@ Read-only billing and audit queries:
 ```bash
 fa billing balance --use-api-key --json
 fa billing plan --use-api-key --json
-fa audit list --since 2026-01-01T00:00:00Z --limit 25 --use-api-key --json
+fa billing usage --group-by product --include-empty-days false --use-api-key --json
+fa audit list --product fish_audio --limit 25 --use-api-key --json
 ```
+
+In daily usage reports, `summary.cost_usd` is before credits. Preserve decimal strings and nulls. Check `days[].is_partial` and `days[].last_changed_at` before comparing days.
 
 Mint a single-use `ek-fish-` client token (writes the new secret to stdout; pass directly to the intended client):
 
