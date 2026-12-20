@@ -251,11 +251,11 @@ Read-only billing and audit queries:
 ```bash
 fa billing balance --use-api-key --json
 fa billing plan --use-api-key --json
-fa billing usage --group-by product --include-empty-days false --use-api-key --json
+fa billing usage --group-by product --use-api-key --json
 fa audit list --product fish_audio --limit 25 --use-api-key --json
 ```
 
-In daily usage reports, `summary.cost_usd` is before credits. Preserve decimal strings and nulls. Check `days[].is_partial` and `days[].last_changed_at` before comparing days.
+In daily usage reports, `summary.cost_usd` totals available days before credits. Keep empty days and check `days[].available` before reporting a full period. Preserve decimal strings and nulls. Check `days[].is_partial` and `days[].last_changed_at` before comparing days.
 
 Mint a single-use `ek-fish-` client token (writes the new secret to stdout; pass directly to the intended client):
 
