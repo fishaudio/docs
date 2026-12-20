@@ -24,16 +24,48 @@ The tables show the first sentence of each description for the standard connecti
 | `design_voice`        | Design a new voice from a text description and get 2 samples to listen to.                                                                                                                                                                  |           |                 |
 | `save_designed_voice` | Save a sample from `design_voice` as a voice usable with `text_to_speech`.                                                                                                                                                                  |           |                 |
 
+To narrow a public search, pass `source` to `search_voices`. Use one of `pvc`, `licensed`, `voice_design` or `normal`, or a list such as `["licensed", "voice_design"]` to match either source. Filtering happens before pagination. Your own library (`self: true`) ignores this filter. Omit it for recent voices.
+
 ## Speech and transcription
 
 Long text may come back as several clips. How much text one call can take depends on your plan, and `get_credit_balance` shows the limit. A long text can take minutes: after about 45 seconds `text_to_speech` returns a task id, and `get_speech` returns the audio when it is ready. If a call's response is lost, `list_speech_history` finds it, so the agent does not pay for it twice.
 
-| Tool                  | What it does                                                                                                                                      | Read-only | Charges credits |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | --------------- |
-| `text_to_speech`      | Generate speech audio from text with one Fish Audio voice, or a multi-speaker dialogue with several, and return a permanent audio URL.            |           | Yes             |
-| `get_speech`          | Check a `text_to_speech` generation by its task_id.                                                                                               | Yes       |                 |
-| `list_speech_history` | List your recent speech generations in this workspace, newest first, with each one's status, the start of its text and, once done, its audio_url. | Yes       |                 |
-| `speech_to_text`      | Transcribe speech audio to text.                                                                                                                  |           | Yes             |
+| Tool                     | What it does                                                                                                                                      | Read-only | Charges credits |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | --------------- |
+| `text_to_speech`         | Generate speech audio from text with one Fish Audio voice, or a multi-speaker dialogue with several, and return a permanent audio URL.            |           | Yes             |
+| `get_speech`             | Check a `text_to_speech` generation by its task_id.                                                                                               | Yes       |                 |
+| `list_speech_history`    | List your recent speech generations in this workspace, newest first, with each one's status, the start of its text and, once done, its audio_url. | Yes       |                 |
+| `speech_to_text`         | Transcribe speech audio to text.                                                                                                                  |           | Yes             |
+| `realtime_transcription` | Start a live microphone transcription.                                                                                                            |           | Yes             |
+| `get_transcription`      | Read a paged file transcript or the latest shared live transcript on this connection, without running inference again.                            | Yes       |                 |
+
+### Transcribe a file with multiple speakers
+
+Ask your assistant to transcribe an interview and identify the speakers. For example, pass these options to `speech_to_text` with the uploaded file's `audio_url`.
+
+```json
+{
+  "model": "transcribe-2-pro",
+  "diarize": true,
+  "num_speakers": 2,
+  "timestamps": true,
+  "keyterms": ["Fish Audio"],
+  "paginate": true
+}
+```
+
+Use `min_speakers` and `max_speakers` instead of an exact hint when you are unsure. Omit all counts if you turn diarization off. With timestamps on, check `segments` for words and `speaker_turns` for speaker labels and times in seconds when available. Use `tag_audio_events` to control sound cues. Setting `verbatim`, `text_format` or nonempty `keyterms` selects Transcribe 2 Pro. Flash does not accept advanced options.
+
+With pagination on, read each part using `get_transcription` with the returned `result_id` and `page` set to `next_page`. Stop at `null`. Join each field across pages separately. Large results are available for 15 minutes on the same connection. Reading a page does not charge you again.
+
+### Share live speech with your assistant
+
+1. Ask for live transcription. The assistant calls `realtime_transcription` with `action` set to `start`. Open the returned link yourself within five minutes.
+2. Check the requesting app and team. Allow microphone access only if everyone agrees to sharing. Text, including provisional words, is shared as you speak. Only the browser receives the single-use connection credential.
+3. The assistant reads the latest text with `get_transcription` and the same `result_id`. Poll every few seconds and replace the previous text. Drafts can change.
+4. Stop in the browser or ask the assistant to call `realtime_transcription` with `action` set to `stop` and the same `result_id`. Wait for `completed`. If interrupted, the text may be incomplete. Close the microphone page if disconnected. Never restart automatically.
+
+Opening the link is free. While the microphone session is connected, it uses the team's [API credit](/developer-guide/models-pricing/pricing-and-rate-limits) by session duration, including silence, for up to five minutes. Shared results expire 15 minutes after the last update.
 
 ### Word timestamps for generated speech
 
