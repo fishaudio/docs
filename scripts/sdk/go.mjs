@@ -631,7 +631,14 @@ function method(o, e) {
     statements = `return list[${item}](ctx, s.client, ${literal}, ${JSON.stringify(response.items)}, opts)`;
   }
   const description =
-    (o.description || o.summary).replace(/\{\{(\w+)\}\}/g, (_, m) => goName(m)) +
+    siblingNames(o, goName) +
     (o.deprecated ? "\n\nDeprecated: the API no longer offers it." : "");
   return `${comment(`${name} sends ${o.method} ${o.path}.\n\n${description}`)}func (s *${serviceName(o.name.split(".").slice(0, -1).join("."))}) ${name}(${args.join(", ")}) ${result} {\n\t${statements}\n}\n`;
+}
+
+// Only the descriptions sdk.yaml gives the methods of one operation name a
+// sibling as {{name}}; every other description keeps its braces.
+function siblingNames(op, spell) {
+  const text = op.description || op.summary;
+  return op.siblings ? text.replace(/\{\{(\w+)\}\}/g, (_, m) => spell(m)) : text;
 }

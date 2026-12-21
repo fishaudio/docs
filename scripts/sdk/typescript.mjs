@@ -251,10 +251,10 @@ function method(operation) {
     query.length &&
       (split
         ? `query: { ${query.map(f => f.name).join(", ")} },`
-        : // Only the operation's own query fields go into the URL, in the
-          // caller's order; any other property of the object stays out
-          // (requestOptions.queryParams adds more).
-          `query: Object.fromEntries(Object.entries(request ?? {}).filter(([name]) => [${query.map(f => JSON.stringify(f.name)).join(", ")}].includes(name))),`),
+        : // The request object as on main; the client sends only these names
+          // (in the caller's order) and filters inside its asynchronous
+          // request, so a throwing getter still rejects the promise.
+          `query: request,\nqueryFields: [${query.map(f => JSON.stringify(f.name)).join(", ")}],`),
     body &&
       `${body.encoding === "json" ? "body" : "form"}${split ? "," : ": request,"}`,
     // A method beside the operation's own: the SDK refuses, before sending,
@@ -278,6 +278,13 @@ function method(operation) {
       `const { ${query.map(f => f.name).join(", ")}, ...${body.encoding === "json" ? "body" : "form"} } = request;`,
     `return this._client.${response.kind === "page" ? "list" : "request"}(\n${indent(inner.join("\n"))}\n);`,
   ].filter(Boolean);
-  const text = (operation.description || operation.summary).replace(/\{\{(\w+)\}\}/g, (_, m) => camel(m));
+  const text = siblingNames(operation, camel);
   return `${doc(text, operation.deprecated)}${head}\n${indent(statements.join("\n"))}\n}\n`;
+}
+
+// Only the descriptions sdk.yaml gives the methods of one operation name a
+// sibling as {{name}}; every other description keeps its braces.
+function siblingNames(op, spell) {
+  const text = op.description || op.summary;
+  return op.siblings ? text.replace(/\{\{(\w+)\}\}/g, (_, m) => spell(m)) : text;
 }

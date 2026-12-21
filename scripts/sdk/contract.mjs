@@ -367,7 +367,7 @@ function split(operation, methods, problems) {
     fail("name two methods or more");
     return [operation];
   }
-  if (!body || body.variants || body.type || operation.query.length) {
+  if (!body || body.variants || body.type || body.encoding !== "multipart" || operation.query.length) {
     fail("only for a body of one unnamed object (a form), without a query");
     return [operation];
   }
@@ -376,13 +376,14 @@ function split(operation, methods, problems) {
   const entries = Object.entries(methods);
   const used = new Set();
   for (const [method, row] of entries) {
-    const { fields, required, description, ...unknown } = row ?? {};
-    if (typeof description !== "string" || !description.trim()) {
+    const { fields, required, description: given, ...unknown } = row ?? {};
+    const description = typeof given === "string" ? given : "";
+    if (!description.trim()) {
       fail(`${method}: a description of its own, naming the other methods`);
     }
     // {{name}} is another method of the operation, written in each SDK's own
     // spelling (createFromUrl, create_from_url, CreateFromURL).
-    for (const [, other] of (description ?? "").matchAll(/\{\{(\w+)\}\}/g)) {
+    for (const [, other] of description.matchAll(/\{\{(\w+)\}\}/g)) {
       if (!entries.some(([m]) => m === `${namespace}.${other}` && m !== method)) {
         fail(`${method}: {{${other}}} is not another of its methods`);
       }
@@ -423,7 +424,10 @@ function split(operation, methods, problems) {
   return entries.map(([method, { fields, required, description }]) => ({
     ...operation,
     name: method,
-    description: (description ?? "").trim(),
+    description: typeof description === "string" ? description.trim() : "",
+    // Only these descriptions name a sibling as {{name}}; any other
+    // description keeps its braces as written.
+    siblings: true,
     body: {
       ...body,
       // In the body's order; required as the method states it.

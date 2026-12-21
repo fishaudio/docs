@@ -358,7 +358,7 @@ function method(op, mode, types) {
       : []),
     "request_options: Request-level overrides",
   ];
-  const described = (op.description || op.summary).replace(/\{\{(\w+)\}\}/g, "$1");
+  const described = siblingNames(op, m => m);
   const doc = `${wrap(described, 80)}\n\nArgs:\n${indent(describedArgs.join("\n"), 4)}`;
 
   const table = list =>
@@ -506,4 +506,11 @@ export function python(model) {
       `\n${all(clients.flatMap(([, names]) => names))}`
   );
   return files;
+}
+
+// Only the descriptions sdk.yaml gives the methods of one operation name a
+// sibling as {{name}}; every other description keeps its braces.
+function siblingNames(op, spell) {
+  const text = op.description || op.summary;
+  return op.siblings ? text.replace(/\{\{(\w+)\}\}/g, (_, m) => spell(m)) : text;
 }

@@ -13,6 +13,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { applyOverlay, buildModel, loadContract, sha256 } from "./contract.mjs";
+import { go as goFiles } from "./go.mjs";
 import { python } from "./python.mjs";
 import { typescript } from "./typescript.mjs";
 
@@ -308,6 +309,20 @@ const CASES = {
       rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create"].description = "Or use {{upload}}.";
     },
     /create: \{\{upload\}\} is not another of its methods/,
+  ],
+  "methods on an unnamed JSON body": [
+    ({ spec }) => {
+      const post = spec.paths["/v1/agent/knowledge-sources"].post;
+      const { schema } = post.requestBody.content["multipart/form-data"];
+      post.requestBody.content = { "application/json": { schema } };
+    },
+    /agents.knowledge.sources.create: methods: only for a body of one unnamed object \(a form\), without a query/,
+  ],
+  "a description that is not text": [
+    ({ rows }) => {
+      rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create_from_url"].description = 123;
+    },
+    /create_from_url: a description of its own, naming the other methods/,
   ],
   "a method without a description of its own": [
     ({ rows }) => {
@@ -759,14 +774,42 @@ test("Python: create as released, create_from_url sync and async with its rule",
   }
 });
 
-test("TypeScript sends only an operation's own query fields", () => {
+test("TypeScript names each operation's own query fields for the client to keep", () => {
+  // The client sends only queryFields (tests/agents-fixtures.test.ts in the
+  // SDK runs every such method with an undeclared property).
   const model = today();
-  const files = typescript(model);
-  const all = [...files.values()].join("\n");
-  assert.doesNotMatch(all, /query: request,/);
-  for (const op of model.operations.filter(o => o.query.length && !o.body)) {
-    const file = [...files.values()].find(f => f.includes(`path: "${op.path}"`) && f.includes(`method: "${op.method}"`));
-    const list = `[${op.query.map(f => JSON.stringify(f.name)).join(", ")}].includes(name)`;
-    assert.ok(file.includes(list), `${op.name}: its query fields, all of them`);
+  const files = [...typescript(model).values()];
+  const ops = model.operations.filter(o => o.query.length && !o.body);
+  assert.ok(ops.length >= 21);
+  for (const op of ops) {
+    const file = files.find(f => f.includes(`path: "${op.path}"`) && f.includes(`method: "${op.method}"`));
+    const at = file.indexOf(`method: "${op.method}",\n${" ".repeat(16)}path: "${op.path}",`);
+    assert.ok(at >= 0, op.name);
+    const call = file.slice(at, file.indexOf("\n            }", at));
+    assert.match(call, /^ +query: request,$/m, op.name);
+    assert.deepEqual(
+      JSON.parse(call.match(/^ +queryFields: (\[.*\]),$/m)[1]),
+      op.query.map(f => f.name),
+      `${op.name}: all its query fields, and nothing else`
+    );
+  }
+});
+
+test("only the methods' own descriptions name a sibling; other braces stay as written", () => {
+  const model = today();
+  const ts = typescript(model);
+  const py = python(model);
+  const go = goFiles(model);
+  // Method docs of agents.create and agents.tools.test, as main has them.
+  assert.match(ts.get("src/agents/Agents.ts"), /`\{\{placeholder\}\}` renders/);
+  assert.match(ts.get("src/agents/Tools.ts"), /`\{\{name\}\}` placeholders/);
+  const pyAgents = py.get("src/fishaudio/resources/agents/agents.py");
+  const pyTools = py.get("src/fishaudio/resources/agents/tools.py");
+  assert.equal(pyAgents.match(/`\{\{placeholder\}\}` renders/g)?.length, 2);
+  assert.equal(pyTools.match(/`\{\{name\}\}` placeholders/g)?.length, 2);
+  assert.match(go.get("agents_agents.go"), /\{\{placeholder\}\}/);
+  assert.match(go.get("agents_tools.go"), /\{\{name\}\} placeholders/);
+  for (const out of [ts, py, go]) {
+    assert.doesNotMatch([...out.values()].join("\n"), /\{\{create(_from_url)?\}\}/);
   }
 });
