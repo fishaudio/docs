@@ -95,3 +95,16 @@ export const received = ({ operations, webhooks }) => [
   ]),
   ...webhooks.map(w => w.payload.name),
 ];
+
+// Writes each {{sdk:name}} in the model's texts as spell(name) gives it.
+export function methodNames(model, spell) {
+  const walk = value =>
+    typeof value === "string"
+      ? value.replace(/\{\{sdk:([\w.]+)\}\}/g, (_, name) => spell(name))
+      : Array.isArray(value)
+        ? value.map(walk)
+        : value && typeof value === "object"
+          ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)]))
+          : value;
+  return walk(model);
+}

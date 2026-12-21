@@ -5,6 +5,7 @@
 
 import {
   WEBHOOK,
+  methodNames,
   namespaces,
   pascal,
   received,
@@ -358,7 +359,8 @@ function method(op, mode, types) {
       : []),
     "request_options: Request-level overrides",
   ];
-  const doc = `${wrap(op.description || op.summary, 80)}\n\nArgs:\n${indent(describedArgs.join("\n"), 4)}`;
+  const described = siblingNames(op, m => m);
+  const doc = `${wrap(described, 80)}\n\nArgs:\n${indent(describedArgs.join("\n"), 4)}`;
 
   const table = list =>
     `{${list.map(f => `${str(f.name)}: ${attribute(f.name)}`).join(", ")}}`;
@@ -375,6 +377,13 @@ function method(op, mode, types) {
       ? [
           `form=${table(fields.filter(f => !files.includes(f)))}`,
           `files=${table(files)}`,
+        ]
+      : []),
+    // A method beside the operation's own: the SDK refuses, before sending,
+    // a blank required field and the fields only the other methods send.
+    ...(op.body?.only
+      ? [
+          `only={"require": [${op.body.only.require.map(str).join(", ")}], "refuse": [${op.body.only.refuse.map(str).join(", ")}]}`,
         ]
       : []),
     ...(page ? [] : [`retry=${str(op.retry)}`]),
@@ -400,7 +409,8 @@ ${indent(`"""\n${escape(doc)}\n"""`, 8)}
 
 // --- files ---------------------------------------------------------------
 
-export function python(model) {
+export function python(source) {
+  const model = methodNames(source, name => name);
   const types = new Map(model.types.map(t => [t.name, t]));
   const files = new Map();
   const sent = model.operations.flatMap(({ query, body }) =>
@@ -498,4 +508,11 @@ export function python(model) {
       `\n${all(clients.flatMap(([, names]) => names))}`
   );
   return files;
+}
+
+// Only the descriptions sdk.yaml gives the methods of one operation name a
+// sibling as {{name}}; every other description keeps its braces.
+function siblingNames(op, spell) {
+  const text = op.description || op.summary;
+  return op.siblings ? text.replace(/\{\{(\w+)\}\}/g, (_, m) => spell(m)) : text;
 }

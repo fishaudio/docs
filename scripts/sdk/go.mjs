@@ -5,6 +5,7 @@
 
 import {
   WEBHOOK,
+  methodNames,
   namespaces,
   pascal,
   received,
@@ -58,11 +59,12 @@ const lower = name => {
 // agents.knowledge.sources -> AgentsKnowledgeSourcesService
 const serviceName = path => `${goName(path)}Service`;
 const last = path => path.split(".").at(-1);
-// The TypeScript name of a request type made here: SessionsListParams.
+// The name of a request type made here: SessionsListParams, with Go's
+// initialisms (KnowledgeSourcesCreateFromURLParams).
 const paramsName = operation => {
   const at = operation.name.lastIndexOf(".");
   const space = operation.name.slice(0, at).replace(/^agents\./, "");
-  return pascal(space) + pascal(operation.name.slice(at + 1)) + "Params";
+  return pascal(space) + goName(operation.name.slice(at + 1)) + "Params";
 };
 // Words of a Go name: AgentSessionToolCallItem -> Agent Session Tool Call Item
 const words = name => name.match(/[A-Z]+(?![a-z])|[A-Z][a-z0-9]*/g) ?? [name];
@@ -432,7 +434,7 @@ function goTypes(model) {
 }
 
 export function go(source, { taken = [] } = {}) {
-  const model = goTypes(source);
+  const model = goTypes(methodNames(source, name => name.split(".").map(goName).join(".")));
   const e = new Emitter(model, taken);
   const sent = model.operations.flatMap(({ query, body }) => [
     ...[...query, ...(body?.fields ?? [])].flatMap(f => refs(f.type)),
@@ -597,6 +599,13 @@ function method(o, e) {
       : []),
     ...(params ? ["params: params"] : []),
     ...(body ? [`body: "${body.encoding}"`] : []),
+    // A method beside the operation's own: the SDK refuses, before sending,
+    // a blank required field and the fields only the other methods send.
+    ...(body?.only
+      ? [
+          `only: &formOnly{require: []string{${body.only.require.map(f => JSON.stringify(f)).join(", ")}}, refuse: []string{${body.only.refuse.map(f => JSON.stringify(f)).join(", ")}}}`,
+        ]
+      : []),
     `retry: retry${pascal(retry)}`,
     ...(timeout ? [`timeout: ${timeout} * time.Second`] : []),
     ...(response.kind === "none" ? ["noContent: true"] : []),
@@ -623,7 +632,14 @@ function method(o, e) {
     statements = `return list[${item}](ctx, s.client, ${literal}, ${JSON.stringify(response.items)}, opts)`;
   }
   const description =
-    (o.description || o.summary) +
+    siblingNames(o, goName) +
     (o.deprecated ? "\n\nDeprecated: the API no longer offers it." : "");
   return `${comment(`${name} sends ${o.method} ${o.path}.\n\n${description}`)}func (s *${serviceName(o.name.split(".").slice(0, -1).join("."))}) ${name}(${args.join(", ")}) ${result} {\n\t${statements}\n}\n`;
+}
+
+// Only the descriptions sdk.yaml gives the methods of one operation name a
+// sibling as {{name}}; every other description keeps its braces.
+function siblingNames(op, spell) {
+  const text = op.description || op.summary;
+  return op.siblings ? text.replace(/\{\{(\w+)\}\}/g, (_, m) => spell(m)) : text;
 }

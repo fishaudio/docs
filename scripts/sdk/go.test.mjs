@@ -121,3 +121,25 @@ test("campaign export sends a text operation and returns a string", () => {
   assert.match(source, /Export\(.*\) \(string, error\)/);
   assert.match(source, /\/export",[^)]*text: true/);
 });
+
+test("a knowledge source file stays required; a web page has CreateFromURL", () => {
+  const body = name =>
+    types.match(new RegExp(`^type ${name} struct \\{\\n([\\s\\S]*?)^\\}`, "m"))[1];
+  assert.match(body("KnowledgeSourcesCreateParams"), /^\tSource +File +`form:"source"`$/m);
+  assert.doesNotMatch(body("KnowledgeSourcesCreateParams"), /URL|RefreshFrequency/);
+  assert.match(body("KnowledgeSourcesCreateFromURLParams"), /^\tURL +string +`form:"url"`$/m);
+  assert.doesNotMatch(body("KnowledgeSourcesCreateFromURLParams"), /File/);
+  assert.match(
+    all,
+    /func \(s \*AgentsKnowledgeSourcesService\) CreateFromURL\(ctx context\.Context, params \*KnowledgeSourcesCreateFromURLParams/
+  );
+  assert.match(all, /use\s+(\/\/ )?CreateFromURL\./);
+  // The URL rule is on CreateFromURL alone; Create sends as on main.
+  const method = name => {
+    const at = all.indexOf(`func (s *AgentsKnowledgeSourcesService) ${name}(`);
+    return all.slice(at, all.indexOf("\n}\n", at));
+  };
+  assert.match(method("CreateFromURL"), /only: +&formOnly\{require: \[\]string\{"url"\}, refuse: \[\]string\{"source"\}\}/);
+  assert.doesNotMatch(method("Create"), /only:/);
+  assert.match(method("Create"), /body: +"multipart"/);
+});
