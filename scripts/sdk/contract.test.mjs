@@ -810,26 +810,43 @@ test("Python: create as released, create_from_url sync and async with its rule",
   }
 });
 
-test("TypeScript names each operation's own query fields for the client to keep", () => {
+test("TypeScript names each query-only operation's own query fields for the client to keep", () => {
   // The client sends only queryFields (tests/agents-fixtures.test.ts in the
   // SDK runs every such method with an undeclared property).
   const model = today();
   const files = [...typescript(model).values()];
-  const ops = model.operations.filter(o => o.query.length);
-  assert.ok(ops.length >= 24);
+  const ops = model.operations.filter(o => o.query.length && !o.body);
+  assert.equal(ops.length, 21);
   for (const op of ops) {
     const file = files.find(f => f.includes(`path: "${op.path}"`) && f.includes(`method: "${op.method}"`));
     const at = file.indexOf(`method: "${op.method}",\n${" ".repeat(16)}path: "${op.path}",`);
     assert.ok(at >= 0, op.name);
     const call = file.slice(at, file.indexOf("\n            }", at));
     assert.match(call, /^ +query: request,$/m, op.name);
-    if (op.body) assert.match(call, /^ +(body|form): request,$/m, op.name);
-    assert.doesNotMatch(file, /const \{[^}]*\} = request;/, op.name);
     assert.deepEqual(
       JSON.parse(call.match(/^ +queryFields: (\[.*\]),$/m)[1]),
       op.query.map(f => f.name),
       `${op.name}: all its query fields, and nothing else`
     );
+  }
+});
+
+test("TypeScript splits a query-and-body request as main does", () => {
+  // doNotCall.add, doNotCall.remove and tests.settings.update: the same
+  // method text as the released SDK, so the same bytes and the same errors.
+  const model = today();
+  const files = [...typescript(model).values()];
+  const ops = model.operations.filter(o => o.query.length && o.body);
+  assert.deepEqual(ops.map(o => o.name).sort(), ["agents.do_not_call.add", "agents.do_not_call.remove", "agents.tests.settings.update"]);
+  for (const op of ops) {
+    const file = files.find(f => f.includes(`path: "${op.path}"`) && f.includes(`method: "${op.method}"`));
+    const at = file.indexOf(`method: "${op.method}",\n${" ".repeat(16)}path: "${op.path}",`);
+    assert.ok(at >= 0, op.name);
+    const before = file.slice(file.lastIndexOf("{\n", at - 40), at);
+    assert.match(before, /^ {8}const \{ workspace_id, \.\.\.body \} = request;\n {8}return this\._client\.request\($/m, op.name);
+    const call = file.slice(at, file.indexOf("\n            }", at));
+    assert.match(call, /^ +query: \{ workspace_id \},\n +body,$/m, op.name);
+    assert.doesNotMatch(call, /queryFields/, op.name);
   }
 });
 

@@ -236,7 +236,12 @@ function method(operation) {
       ? line
       : `${name}(\n${parameters.map(p => `    ${p},\n`).join("")}): ${result} {`;
 
-  const locals = pathParams.map(p => camel(p.name));
+  // Both a query and a body: the request object is split again, as on main.
+  const split = query.length > 0 && body;
+  const locals = [
+    ...pathParams.map(p => camel(p.name)),
+    ...(split ? [...query.map(f => f.name), "body", "form"] : []),
+  ];
   unique(["request", "options", ...locals], operation.name);
   const reserved = locals.find(n => RESERVED.has(n));
   if (reserved) throw new Error(`${operation.name}: ${reserved} is reserved`);
@@ -245,13 +250,14 @@ function method(operation) {
     `path: "${path}",`,
     pathParams.length &&
       `pathParams: { ${pathParams.map(p => `${p.name}: ${camel(p.name)}`).join(", ")} },`,
-    // The request object as on main; the client sends only these names in
-    // the query (in the caller's order) and, with a body, the rest in the
-    // body. It splits inside its asynchronous request, so a throwing getter
-    // still rejects the promise.
+    // Query only: the request object as on main; the client sends only
+    // these names in the query, in the caller's order.
     query.length &&
-      `query: request,\nqueryFields: [${query.map(f => JSON.stringify(f.name)).join(", ")}],`,
-    body && `${body.encoding === "json" ? "body" : "form"}: request,`,
+      (split
+        ? `query: { ${query.map(f => f.name).join(", ")} },`
+        : `query: request,\nqueryFields: [${query.map(f => JSON.stringify(f.name)).join(", ")}],`),
+    body &&
+      `${body.encoding === "json" ? "body" : "form"}${split ? "," : ": request,"}`,
     // A method beside the operation's own: the SDK refuses, before sending,
     // a blank required field and the fields only the other methods send.
     body?.only &&
@@ -269,6 +275,8 @@ function method(operation) {
     "options,",
   ].filter(Boolean);
   const statements = [
+    split &&
+      `const { ${query.map(f => f.name).join(", ")}, ...${body.encoding === "json" ? "body" : "form"} } = request;`,
     `return this._client.${response.kind === "page" ? "list" : "request"}(\n${indent(inner.join("\n"))}\n);`,
   ].filter(Boolean);
   const text = siblingNames(operation, camel);
