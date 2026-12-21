@@ -143,3 +143,16 @@ test("a knowledge source file stays required; a web page has CreateFromURL", () 
   assert.doesNotMatch(method("Create"), /only:/);
   assert.match(method("Create"), /body: +"multipart"/);
 });
+
+test("a refresh frequency read from a response goes into a request as it is", () => {
+  // The requests take a plain string (Opt[string]), as in v1.14.0; the two
+  // response enums are aliases of string, every other enum a type of its own.
+  for (const name of ["KnowledgeSourceRefreshFrequency", "KnowledgeSourceSummaryRefreshFrequency"])
+    assert.match(types, new RegExp(`^type ${name} = string$`, "m"));
+  assert.equal(types.match(/^type \w+ = string$/gm).length, 2);
+  for (const params of ["KnowledgeSourcesCreateFromURLParams", "KnowledgeSourcesUpdateParams"])
+    assert.match(
+      types.match(new RegExp(`^type ${params} struct \\{\\n([\\s\\S]*?)^\\}`, "m"))[1],
+      /^\tRefreshFrequency Opt\[string\] `form:"refresh_frequency"`$/m
+    );
+});

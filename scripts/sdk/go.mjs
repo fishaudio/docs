@@ -31,6 +31,14 @@ const goWord = w =>
     : w[0].toUpperCase() + w.slice(1));
 // Characters of an enum value that a constant spells out.
 const SYMBOLS = { "#": "hash", "*": "star", "+": "plus" };
+// Enums of a response whose values a request takes as a plain string (the API
+// gives the request field no enum): each is an alias of string, so a constant,
+// or the value read from a response, goes into the request as it is. A request
+// field of the enum's own type would break callers of Value("daily").
+const STRING_ENUMS = new Set([
+  "KnowledgeSourceRefreshFrequency",
+  "KnowledgeSourceSummaryRefreshFrequency",
+]);
 // Names a generated type cannot use for a field: its own methods.
 const METHODS = new Set(["RawJSON", "MarshalJSON", "UnmarshalJSON", "Format", "LogValue"]);
 const KEYWORDS = new Set(
@@ -342,7 +350,10 @@ func (t *${name}) UnmarshalJSON(data []byte) error {
     );
     return (
       `// ${name} is a value the API knows; it may also send or accept a value\n` +
-      `// that this version of the SDK has no constant for.\ntype ${name} string\n\n` +
+      `// that this version of the SDK has no constant for.` +
+      (STRING_ENUMS.has(name)
+        ? ` It is a string, so it goes\n// into a request as it is.\ntype ${name} = string\n\n`
+        : `\ntype ${name} string\n\n`) +
       `const (\n${consts.join("")})\n`
     );
   }
@@ -466,6 +477,8 @@ export function go(source, { taken = [] } = {}) {
       e.unions.delete(name);
     }
   }
+  for (const name of STRING_ENUMS)
+    if (!e.enums.has(name)) throw new Error(`STRING_ENUMS: ${name} is no enum`);
   const parts = [
     ...[...e.declared].map(([name, text]) => [name, text]),
     ...[...e.enums].map(([name, values]) => [name, e.enumText(name, values)]),
