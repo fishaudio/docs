@@ -6,13 +6,13 @@ Both SDKs wrap `POST /v1/asr`: one audio file per request, and the response arri
 
 - `transcribe-2-pro` (recommended): recordings up to 60 minutes, including multi-speaker conversations. `text` contains inline `<|speaker:N|>` markers and bracketed emotion or vocal-event cues such as `[laughter]` or `[高兴]`, and the API returns structured `speaker_turns` when you request timestamps. It adds the request fields `text_format` (written or spoken numbers), `verbatim`, and `keyterms`, and the `language` hint is passed to the model. Both SDKs send those three fields: Python `asr.transcribe()` from `fish-audio-sdk` 1.9.0, JS `speechToText.convert()` from `fish-audio` 0.6.0.
 - `transcribe-1-pro`: the previous Pro model, with the same response format. It ignores `text_format`, `verbatim`, and `keyterms`, and its language hint does not steer the transcript.
-- `transcribe-1`: general transcription of short recordings. It serves every request whose `model` header is missing or not an exact match. It is deprecated and will be retired on December 31, 2026; after that date, those requests are served by `transcribe-2-pro`. Both SDKs warn when a transcription names no model (Python `fish-audio-sdk` 1.9.0+, JS `fish-audio` 0.6.0+).
+- `transcribe-1`: retired on December 31, 2026. The requests it served, including those whose `model` header is missing or not an exact match, are served by `transcribe-2-pro`. Both SDKs warn when a transcription names no model (Python `fish-audio-sdk` 1.9.0+, JS `fish-audio` 0.6.0+).
 
 Select `transcribe-2-pro` with the `model` header (select `transcribe-1-pro` the same way):
 
 - Python: `model="transcribe-2-pro"` in `asr.transcribe()` (`fish-audio-sdk` 1.5.0+; on older versions, `request_options=RequestOptions(additional_headers={"model": "transcribe-2-pro"})`, with `from fishaudio.core import RequestOptions`).
 - JavaScript: pass `model: "transcribe-2-pro"` in the `convert` request (`fish-audio` 0.2.0+; on 0.1.0, pass `{ headers: { model: "transcribe-2-pro" } }` as the second argument).
-- Write the value exactly, in lowercase. A missing or unrecognized value (for example `Transcribe-1-Pro`, `transcribe-1pro`, or `transcribe-2`) is served and billed as `transcribe-1`, and no error is returned. If you expected a Pro model but the transcript has no speaker markers and you did not send `diarize=false`, check the header.
+- Write the value exactly, in lowercase. A missing or unrecognized value (for example `Transcribe-1-Pro`, `transcribe-1pro`, or `transcribe-2`) is served and billed as `transcribe-2-pro`, and no error is returned.
 
 ## Python: `client.asr.transcribe`
 
@@ -25,7 +25,7 @@ client = FishAudio()  # reads FISH_API_KEY
 with open("audio.wav", "rb") as f:
     result = client.asr.transcribe(
         audio=f.read(),
-        model="transcribe-2-pro",  # without a model: transcribe-1, and a FutureWarning
+        model="transcribe-2-pro",  # without a model: the API default, and a FutureWarning
         language="en",  # optional hint; omit to auto-detect
         # long Pro recordings can take several minutes
         request_options=RequestOptions(timeout=900),
@@ -44,7 +44,7 @@ Keyword params:
 | `audio`              | `bytes`                  | — (required) | Raw file bytes; the format is detected from the content. The SDK sends them as MessagePack.                                                    |
 | `language`           | `str`                    | auto-detect  | Optional hint (`"en"`, `"zh"`, `"ja"`). `transcribe-2-pro` passes it to the model and also takes ISO 639-3 codes, English names, and locales; on `transcribe-1-pro`, use a lowercase ISO 639-1 code; detection still runs, and the hint does not force the transcript language. |
 | `include_timestamps` | `bool`                   | `True`       | `True` (default) requests word-level timestamps, which adds processing time; pass `False` when you only need text (`segments` is then empty).  |
-| `model`              | `str \| None`            | `None`       | Sent as the `model` header (1.5.0+). With `None`, a `model` header from `request_options` or from your own `httpx_client` is sent as it is; with none at all, the request runs on `transcribe-1` and emits a `FutureWarning`.                                                 |
+| `model`              | `str \| None`            | `None`       | Sent as the `model` header (1.5.0+). With `None`, a `model` header from `request_options` or from your own `httpx_client` is sent as it is; with none at all, the request runs on the API default (`transcribe-2-pro`) and emits a `FutureWarning`.                                                 |
 | `tag_audio_events`, `diarize`, `num_speakers`, `min_speakers`, `max_speakers` | `bool`, `bool \| "auto"`, `int` | `None` | Pro model options (1.9.0+). `None` is not sent. `diarize=False, tag_audio_events=False` gives a plain transcript. |
 | `text_format`, `verbatim`, `keyterms` | `"written" \| "spoken"`, `bool`, `list[str]` | `None` | `transcribe-2-pro` options (1.9.0+). `None` is not sent.                                                                      |
 | `request_options`    | `RequestOptions \| None` | `None`       | Per-request `timeout` and headers.                                                                                                             |
@@ -105,7 +105,7 @@ except APIError as e:
     raise
 ```
 
-Branch on `code` or the HTTP status, never on `message`. Retry 429 and 5xx with exponential backoff (the Python SDK sends `asr.transcribe()` once); do not retry other 4xx responses. See the `fish-audio-api` skill for the status and `code` list. If you use `transcribe-1`, rely only on `status` and `message`.
+Branch on `code` or the HTTP status, never on `message`. Retry 429 and 5xx with exponential backoff (the Python SDK sends `asr.transcribe()` once); do not retry other 4xx responses. See the `fish-audio-api` skill for the status and `code` list.
 
 ## JavaScript: `client.speechToText.convert`
 
@@ -273,4 +273,3 @@ for await (const event of stream) {
 - The Pro models (`transcribe-2-pro`, `transcribe-1-pro`) accept recordings up to 60 minutes (longer returns 400 `audio_too_long`). Send long recordings as compressed audio (MP3, Opus, or AAC); a request that is too large returns 413. Send a whole conversation as one file: speaker labels are consistent within one response, not across requests.
 - Processing time grows with the length of the recording, and long Pro model requests can take several minutes. Raise the SDK timeout for long recordings (the examples use 900 s; the defaults are in [errors](errors.md)), and in Node.js also raise the `fetch` header limit shown above.
 - The Pro models accept WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings, and use the first audio track of a video file. AIFF, CAF, WMA, AMR, AC-3, and raw (headerless) PCM return 400.
-- If you use `transcribe-1`: it is designed for short recordings, up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. For recordings longer than a few minutes, use `transcribe-2-pro`. It accepts WAV, MP3, AAC (including M4A/MP4), FLAC, and Ogg (Opus or Vorbis); convert browser WebM recordings to Ogg/Opus, MP3, or WAV first, or use `transcribe-2-pro`.

@@ -47,7 +47,7 @@ Required headers:
 
 Optional headers:
 
-- `model`: always send it, and use `s3-pro`, the recommended model. Other values: `s3-pro-free` (the same model at $0 under fair-use limits, for testing, prototyping, and development; `latency: "low"` is accepted without error and runs at `balanced` latency), `drama-3`, `s2.1-pro`, `s2-pro`, and `s1` (deprecated: S1 will be retired on December 31, 2026, and after that date requests that specify `s1` are served by `s3-pro`; migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`). The header is optional only for backward compatibility: a request without it, or with a value the API does not recognize, is not rejected but is served and billed as `s3-pro`. Do not rely on that.
+- `model`: always send it, and use `s3-pro`, the recommended model. Other values: `s3-pro-free` (the same model at $0 under fair-use limits, for testing, prototyping, and development; `latency: "low"` is accepted without error and runs at `balanced` latency), `drama-3`, `s2.1-pro`, `s2-pro`. `s1` was retired on December 31, 2026: requests that specify it are served by `s3-pro` (migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`). The header is optional only for backward compatibility: a request without it, or with a value the API does not recognize, is not rejected but is served and billed as `s3-pro`. Do not rely on that.
 
 Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set by `format`. Write to a file or pipe to a player. There is **no JSON wrapper** on success.
 
@@ -209,8 +209,8 @@ Guide: `https://docs.fish.audio/features/speech-to-text`.
 Headers:
 
 - `Authorization: Bearer <FISH_API_KEY>` (required).
-- `model: transcribe-2-pro` (recommended): the same kinds of recordings and the same response format as `transcribe-1-pro`, plus `text_format`, `verbatim`, and `keyterms`, and the `language` hint is passed to the model. Write it exactly, in lowercase: a misspelled value such as `transcribe-2` or `transcribe-2pro` is served and billed as `transcribe-1` through December 31, 2026, which ignores `text_format`, `verbatim`, and `keyterms`; from January 1, 2027, it is served and billed as `transcribe-2-pro`.
-- `model: transcribe-1-pro`: the previous Pro model. Recordings up to 60 minutes, including multi-speaker conversations, with speaker markers, `speaker_turns`, and emotion and vocal-event cues. Write the value exactly, in lowercase. The header is optional, but a missing or unrecognized value (for example `Transcribe-1-Pro` or `transcribe-1pro`) is served and billed as `transcribe-1` through December 31, 2026, and as `transcribe-2-pro` from January 1, 2027; no error is returned. If you expected Pro but `text` has no speaker markers and you did not send `diarize=false`, check the header. `model` is a header only; a `model` form field is ignored.
+- `model: transcribe-2-pro` (recommended): the same kinds of recordings and the same response format as `transcribe-1-pro`, plus `text_format`, `verbatim`, and `keyterms`, and the `language` hint is passed to the model. Write it exactly, in lowercase: a misspelled value such as `transcribe-2` or `transcribe-2pro` is served and billed as `transcribe-2-pro`, without an error.
+- `model: transcribe-1-pro`: the previous Pro model. Recordings up to 60 minutes, including multi-speaker conversations, with speaker markers, `speaker_turns`, and emotion and vocal-event cues. Write the value exactly, in lowercase. The header is optional, but a missing or unrecognized value (for example `Transcribe-1-Pro` or `transcribe-1pro`) is served and billed as `transcribe-2-pro`; no error is returned. `model` is a header only; a `model` form field is ignored.
 - Body encoding: `multipart/form-data` (let the HTTP client set `Content-Type` and the boundary) or `Content-Type: application/msgpack`. Base64-encoded audio in a JSON body is not supported: such a request returns 400 `invalid_audio`.
 
 Request fields (the same names in multipart and MessagePack):
@@ -368,16 +368,6 @@ Send `model: transcribe-2-pro`. Everything above applies, including the response
 - In curl, send each term with `--form-string "keyterms=..."` so a term starting with `@` is not read as a file.
 - `language`: the hint is passed to the model and guides the transcription; send it when you know the language. It can be an ISO 639-1 or 639-3 code, an English name, or a locale such as `pt-BR`, in any case. An unrecognized hint (for example `auto`) is ignored, never an error. The model recognizes hints for Albanian, Arabic, Armenian, Assamese, Azerbaijani, Bengali, Bosnian/Croatian/Serbian, Chinese, Czech, Danish, Dutch, English, French, German, Greek, Gujarati, Hebrew, Hindi, Indonesian, Italian, Japanese, Kannada, Korean, Malayalam, Marathi, Odia, Persian, Polish, Portuguese, Punjabi, Russian, Sinhala, Spanish, Tagalog (Filipino), Tamil, Telugu, Thai, Turkish, Urdu, Uzbek, and Vietnamese. A recognized hint is reported as the response's `language` and `language_code` (`pt` for `pt-BR`) when the transcript agrees with it (no language detected, the hint's language detected, or, for a language detection cannot identify, the transcript mostly in that language's script); otherwise the detected language is reported (Chinese speech sent `ja` returns `Chinese` / `zh`). A wrong hint can still change the transcript, and one in the same script as the speech is not always caught (English sent `az` can return `Azerbaijani`), so send the language actually spoken. For `bs`, `hr`, and `sr`, `language` is `Bosnian/Croatian/Serbian` and `language_code` is the code sent.
 
-### If you use `transcribe-1`
-
-`transcribe-1` is for general transcription of short recordings, and through December 31, 2026 it serves every request whose `model` header is missing or not an exact match; from January 1, 2027, `transcribe-2-pro` serves those requests. It differs from `transcribe-1-pro` as follows:
-
-- Fields: send only `audio`, `language`, and `ignore_timestamps`. The other fields apply to the Pro models; send them only with `model: transcribe-1-pro` or `model: transcribe-2-pro`.
-- Response: `text`, `duration`, `segments`, and, when the language is known, `language` and `language_code`. Speaker markers, `speaker_turns`, and `request_id` are Pro model features.
-- Errors: rely only on `status` and `message`.
-- Limits: up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. A request over the size limit returns 413 or 400. For recordings longer than a few minutes, use `transcribe-2-pro`. A long request can fail with 503 when it exceeds the processing-time limit; retry, and if it keeps failing, use `transcribe-2-pro` or split the audio.
-- Formats: WAV, MP3, AAC (including M4A/MP4), FLAC, and Ogg (Opus or Vorbis). Convert WebM recordings (for example, from a browser's MediaRecorder) to Ogg/Opus, MP3, or WAV first, or use `transcribe-2-pro`.
-
 ## Voice Design: `POST /v1/voice-design`
 
 Required headers:
@@ -507,7 +497,7 @@ For low-latency / streaming TTS (e.g. LLM token stream → speech). All frames a
 ### Connection headers
 
 - `Authorization: Bearer <FISH_API_KEY>`
-- `model`: send `s3-pro` (recommended). `s3-pro-free` is the free tier. Other values: `drama-3`, `s2.1-pro`, `s2-pro`, `s1` (deprecated, retires December 31, 2026, then served by `s3-pro`). A request without the header, or with an unrecognized value, is served as `s3-pro`.
+- `model`: send `s3-pro` (recommended). `s3-pro-free` is the free tier. Other values: `drama-3`, `s2.1-pro`, `s2-pro`. `s1` was retired on December 31, 2026 and is served by `s3-pro`. A request without the header, or with an unrecognized value, is served as `s3-pro`.
 
 ### Event sequence
 
@@ -621,7 +611,7 @@ ws.on("close", (code, reason) => {
 
 ## Emotion / expression control
 
-S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags inside `text`, e.g. `[slightly sarcastic, rising tone]`; there is no separate parameter. The deprecated S1 model uses legacy `(parenthesis)` tags, e.g. `(happy) What a day!`. The API does not convert between the two, so write new code with `[bracket]` tags (S1 retires December 31, 2026). Full list: `https://docs.fish.audio/api-reference/emotion-reference.md`.
+S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags inside `text`, e.g. `[slightly sarcastic, rising tone]`; there is no separate parameter. The retired S1 model used legacy `(parenthesis)` tags, e.g. `(happy) What a day!`. The API does not convert between the two, so write `[bracket]` tags (S1 was retired on December 31, 2026; `s1` requests are served by `s3-pro`). Full list: `https://docs.fish.audio/api-reference/emotion-reference.md`.
 
 ## Encoding and content-type rules
 
@@ -639,7 +629,7 @@ S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags i
 - 400 on `POST /v1/tts` → also invalid parameters; `message` names the problem. Seen: an unknown `format` or `latency`, a value out of range (`top_p`, `chunk_length`, `prosody.speed`, `mp3_bitrate`), `references` that are not valid audio (send them as msgpack), a `reference_id` that doesn't exist (`Reference not found`).
 - 422 → field validation on other endpoints, for example `GET /model?page_size=0` or `POST /model` without `title`; the response's `errors` array, when present (some `422`s carry only `status` and `message`), lists up to 20 invalid fields, each with `field`, `in` (where it was sent, such as `query`, `body` or `header`), `code` and `message`; `message` summarizes the first one and counts the rest.
 - WebSocket `/v1/tts/live`, on an established connection: a failure arrives as an `error` event (`{event: "error", error: "<message>"}`), and no `finish` follows it. Surface `error` and stop sending; the socket may stay open for another `StartEvent`. Treat a `finish` with `reason: "error"`, or a close before `finish`, as a failure too. Before the connection opens, a refused handshake comes back as an HTTP status instead (for example 401 for an invalid key), with no WebSocket event.
-- `POST /v1/asr` (`transcribe-1-pro`, `transcribe-2-pro`): branch on the HTTP status and on `code`, never on `message`. New `code` values may be added; handle unknown codes by HTTP status. With `transcribe-1`, rely only on `status` and `message`.
+- `POST /v1/asr` (`transcribe-1-pro`, `transcribe-2-pro`): branch on the HTTP status and on `code`, never on `message`. New `code` values may be added; handle unknown codes by HTTP status.
   - 400 → fix the request; do not retry. Codes: `invalid_request` (unreadable body, missing or repeated `audio`), `invalid_parameter` (bad or conflicting field values), `invalid_audio` (undecodable or unsupported format), `audio_too_long` (over 60 minutes), `audio_too_short` (a clip of a few hundredths of a second).
   - 413 → request too large (`request_too_large`). It may come from the network edge without a JSON body. Send compressed audio.
   - 415 → unsupported `Content-Type` (`unsupported_media_type`). Use `multipart/form-data` or `application/msgpack`.
@@ -654,5 +644,5 @@ S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags i
 - User wants dialogue between multiple speakers → `POST /v1/tts` on `s3-pro` with `reference_id` array and `<|speaker:N|>` tags.
 - User is streaming tokens from an LLM and wants speech to play as it arrives → WebSocket `/v1/tts/live`.
 - User wants a persistent custom voice they can reuse → `POST /model` first, then reuse the returned `_id` as `reference_id`.
-- User wants a transcript of a recording → `POST /v1/asr` with the `model: transcribe-2-pro` header (send it on every request; without it, the request runs on `transcribe-1` through December 31, 2026, and on `transcribe-2-pro` after that).
+- User wants a transcript of a recording → `POST /v1/asr` with the `model: transcribe-2-pro` header (send it on every request; without it, the request also runs on `transcribe-2-pro`, but the header states your choice).
 - User wants live transcription (microphone, call, voice agent) → a different model on a different endpoint: `wss://api.fish.audio/v1/asr/realtime` with the `model: transcribe-stream-2` header from a server, or `?model=transcribe-stream-2` in the URL from a browser (with no model selected, the session runs on `transcribe-stream-1`). Protocol: `https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime`.
