@@ -277,7 +277,7 @@ func (s *AgentsCampaignsService) Update(ctx context.Context, campaignID string, 
 
 Update sends PATCH /v1/agent/campaigns/\{campaign\_id\}.
 
-Change the fields sent. A draft takes any of them. A scheduled, running or completed campaign takes name, max\_concurrency and voicemail\_message\_on. A paused one also takes agent\_id, phone\_number\_ids and default\_dynamic\_variables.
+Change the fields sent. A draft takes any of them. A scheduled, running or completed campaign takes name, max\_concurrency, voicemail\_message\_on and calling\_hours.excluded\_dates. A paused one also takes agent\_id, phone\_number\_ids, calling\_hours and default\_dynamic\_variables.
 
 <a id="AgentsConfigService"></a>
 ## type AgentsConfigService
@@ -316,6 +316,48 @@ Patch the draft configuration section by section; omitted sections keep their va
 The response is the draft as stored, which can differ from the request: \- Every field comes back. Omitted fields keep their value or default. \- asr.keyterms and voice.pronunciation\_dictionary\_ids are trimmed and de\-duplicated in order. tool\_ids is de\-duplicated in order. \- A tool that was archived drops out of tool\_ids at the next tools write. \- conversation.interruption\_ignore\_phrases collapses inner spaces and drops case\-insensitive duplicates. \- conversation.timezone, transfer phone numbers and transfer text fields are trimmed. \- conversation.eagerness and conversation.response\_wait\_ms move together. The wait wins when both are sent, and the tier is derived from it. \- conversation.response\_max\_wait\_ms: 0 reads back as null \(automatic\). \- conversation.backchannel keeps the fields you omit. strength: null goes back to the speech engine's own setting. \- conversation.reengage keeps the fields you omit, and conversation.reengage.schedule reads back as conversation.reengage.steps. \- conversation also returns reengage\_enabled, copied from reengage.enabled. It is deprecated. \- knowledge\_base.enabled becomes true when you attach sources and omit it. \- llm.custom.base\_url drops a trailing / and /chat/completions. llm.custom.model is trimmed. Setting llm.custom resets llm.model to the platform default. \- Secrets read back as has\_secret, and llm.custom.api\_key as null. \- voice.voice\_id reads back as the name while the agent speaks one of the live3 voices. Switching voice.engine to fish\_tts returns it to the agent's Voice Library voice, and switching back to live3 restores the name. A new agent, and one still on the default voice when it switches to live3, starts on clara. \- voice.live3\_voice is deprecated and mirrors that name capitalized \(Clara\), null when voice.voice\_id is a Voice Library voice. \- voice also returns keyterms, multilingual\_asr and asr\_model copied from asr. They are deprecated. \- config\_hash and updated\_at are set by the server.
 
 Compare against this response, or against config\_hash, rather than the request body. Publishing never rewrites these values.
+
+<a id="AgentsDataRetentionService"></a>
+## type AgentsDataRetentionService
+
+AgentsDataRetentionService is client.Agents.DataRetention.
+
+```go
+type AgentsDataRetentionService struct {
+    // contains filtered or unexported fields
+}
+```
+
+
+<a id="AgentsDataRetentionService.Get"></a>
+### func \(\*AgentsDataRetentionService\) Get
+
+```go
+func (s *AgentsDataRetentionService) Get(ctx context.Context, agentID string, opts ...RequestOptions) (*AgentDataRetention, error)
+```
+
+Get sends GET /v1/agent/agents/\{agent\_id\}/data\-retention.
+
+Read how long this agent's session content \(transcripts, recordings, analysis and caller details\) is kept, along with the team policy that bounds it.
+
+hours is the agent's own setting \(null follows the team default, 0 deletes content right after each call\). effective\_hours is the duration applied to new sessions after clamping against the team policy \(null means content is kept indefinitely\). Call duration and billing records are always kept.
+
+Requires an API key with the agents:read scope \(or a classic key\).
+
+<a id="AgentsDataRetentionService.Update"></a>
+### func \(\*AgentsDataRetentionService\) Update
+
+```go
+func (s *AgentsDataRetentionService) Update(ctx context.Context, agentID string, params *AgentDataRetentionUpdatePayload, opts ...RequestOptions) (*AgentDataRetentionUpdateResult, error)
+```
+
+Update sends PUT /v1/agent/agents/\{agent\_id\}/data\-retention.
+
+Set how long this agent's session content is kept, in integer hours. Pass 0 to delete content right after each call \(once post\-call processing finishes\), or null to reset the agent to the team default. Values outside \[policy.min\_hours, policy.max\_hours\] are rejected with 422.
+
+Data retention is an agent\-level compliance setting and is not versioned: changes apply to new sessions immediately and do not move on publish or rollback. Shortening the period also shortens the agent's existing unpurged sessions \(reported in rescheduled\_sessions\) and cannot be undone. Lengthening the period or resetting to indefinite only applies to new sessions.
+
+Requires an API key with the agents:write scope \(or a classic key\) created by an active team owner or admin. Calls made with a key whose creator is not currently an active owner or admin of the team return 403.
 
 <a id="AgentsDeploymentsService"></a>
 ## type AgentsDeploymentsService
@@ -680,7 +722,24 @@ func (s *AgentsKnowledgeSourcesService) Create(ctx context.Context, params *Know
 
 Create sends POST /v1/agent/knowledge\-sources.
 
-Upload a plain\-text or Markdown file \(UTF\-8, up to 1 MB\) as a knowledge source. Send multipart/form\-data with the file in source; name defaults to the file name.
+Upload a plain\-text or Markdown file \(UTF\-8, up to 1 MB\) as a knowledge source; name defaults to the file name. To import a public web page instead, use CreateFromURL.
+
+Without agent\_id it creates a shared knowledge source: send folder\_id to put it in a knowledge folder \(otherwise it is created outside any folder; folder\_id=root says so explicitly\), and attach it to agents via the agent config's knowledge\_base.knowledge\_source\_ids.
+
+With agent\_id it creates a private knowledge source of that agent and mounts it on the agent's draft, so there is nothing to attach afterwards; publish the agent to put it live. Private sources cannot go in a folder. Omit folder\_id, pass root, or pass an empty string.
+
+<a id="AgentsKnowledgeSourcesService.CreateFromURL"></a>
+### func \(\*AgentsKnowledgeSourcesService\) CreateFromURL
+
+```go
+func (s *AgentsKnowledgeSourcesService) CreateFromURL(ctx context.Context, params *KnowledgeSourcesCreateFromURLParams, opts ...RequestOptions) (*KnowledgeSource, error)
+```
+
+CreateFromURL sends POST /v1/agent/knowledge\-sources.
+
+Import a public web page as a knowledge source: the page is fetched during the request and its text becomes the source's content; name defaults to the page's title, and source\_url keeps the address. Send refresh\_frequency \(daily or weekly\) to have the page read again by itself; without it the source changes only when Agents.Knowledge.Sources.Refresh is called. Page imports and refreshes together are limited to 120 a minute per team \(429\). To upload a file instead, use Create.
+
+To import a whole website, call this once per page, a second or so apart.
 
 Without agent\_id it creates a shared knowledge source: send folder\_id to put it in a knowledge folder \(otherwise it is created outside any folder; folder\_id=root says so explicitly\), and attach it to agents via the agent config's knowledge\_base.knowledge\_source\_ids.
 
@@ -731,6 +790,19 @@ ListAgents sends GET /v1/agent/knowledge\-sources/\{source\_id\}/agents.
 
 Every agent that references this source in its draft or live version's configuration — the check before a delete. For a private knowledge source this is at most its own agent, and only while it is mounted.
 
+<a id="AgentsKnowledgeSourcesService.Refresh"></a>
+### func \(\*AgentsKnowledgeSourcesService\) Refresh
+
+```go
+func (s *AgentsKnowledgeSourcesService) Refresh(ctx context.Context, sourceID string, opts ...RequestOptions) (*KnowledgeSource, error)
+```
+
+Refresh sends POST /v1/agent/knowledge\-sources/\{source\_id\}/refresh.
+
+Read the web page of a source imported with url again and store its text. last\_fetched\_at moves every time. revision\_number goes up only when the page's text changed: then every attached agent's draft picks the new revision up. When the text is the same, the content and revision\_number stay as they were.
+
+400 for a source made from a file \(it has no page to read\), and 400 with the reason when the page cannot be read now, in which case the source keeps the content it had. A refresh that works also clears refresh\_error and restarts a paused automatic refresh. Page imports and refreshes together are limited to 120 a minute per team \(429\).
+
 <a id="AgentsKnowledgeSourcesService.Update"></a>
 ### func \(\*AgentsKnowledgeSourcesService\) Update
 
@@ -741,6 +813,8 @@ func (s *AgentsKnowledgeSourcesService) Update(ctx context.Context, sourceID str
 Update sends PATCH /v1/agent/knowledge\-sources/\{source\_id\}.
 
 Rename the source and/or replace its content by uploading a new file in source \(multipart\). Replacing content increments revision\_number while the id stays stable, and every attached agent's draft picks it up immediately; published versions pin the revision they were published with, so republish each affected agent to put the new content live — that two\-step \(sync content, republish\) is the nightly content\-sync recipe. Send folder\_id to move the source into a knowledge folder, or folder\_id=root to take it out of its folder; a move alone does not create a revision. Works the same for a private knowledge source, except that it cannot be put in a folder. Uploading the bytes the current revision already holds does not create a new revision.
+
+A source imported from a web page \(source\_url is set\) can be renamed and moved, but not given a file: sending source returns 400. Its content changes through Agents.Knowledge.Sources.Refresh, or by itself when refresh\_frequency is daily or weekly.
 
 <a id="AgentsLLMModelsService"></a>
 ## type AgentsLLMModelsService
@@ -881,6 +955,7 @@ AgentsService is the Agent API: client.Agents.
 ```go
 type AgentsService struct {
     Config           *AgentsConfigService
+    DataRetention    *AgentsDataRetentionService
     Versions         *AgentsVersionsService
     Deployments      *AgentsDeploymentsService
     Tools            *AgentsToolsService
@@ -1054,6 +1129,8 @@ overrides.asr.model picks the speech recognition model for this session, nested 
 overrides.llm.fallback replaces the agent's llm.fallback for this session, with the same shape and rules; each custom model needs its api\_key. It needs an API key and llm.fallback in the agent's overrides\_allowed.
 
 When every concurrent line of your team is in use the answer is 429 with code: concurrency\_limit\_exceeded, a retry\_after in seconds and a Retry\-After header. The limit of a pay as you go team grows with its total top\-ups, and burst admits sessions above it.
+
+When the session has no voice it can speak the answer is 422 with code: voice\_unavailable: the agent's voice was deleted from the Voice Library or taken down since it was saved, or overrides.voice\_id names a voice the agent's workspace cannot use. Select another voice.
 
 <a id="AgentsSessionsService.Delete"></a>
 ### func \(\*AgentsSessionsService\) Delete
