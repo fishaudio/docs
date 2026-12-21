@@ -5,7 +5,7 @@ description: "Ground your agent in your own documents: add a source once, attach
 icon: "book"
 ---
 
-The knowledge base is a workspace-wide document library. Add a source once (an uploaded Markdown or plain-text file) and attach it to any number of agents. In conversation, the agent draws on attached sources to answer questions its [instructions](/agents/build/configuration) alone can't cover: product details, policies, FAQs, procedures.
+The knowledge base is a workspace-wide document library. Add a source once (an uploaded Markdown or plain-text file, or a public web page) and attach it to any number of agents. In conversation, the agent draws on attached sources to answer questions its [instructions](/agents/build/configuration) alone can't cover: product details, policies, FAQs, procedures.
 
 ## Add sources
 
@@ -16,7 +16,7 @@ Sources come in two scopes:
 
 To attach a shared source to an agent, open the agent's **Knowledge base** tab and click **Import from global knowledge base**.
 
-Every source is plain text and stays editable after upload: open a source to view its content and edit the text in place.
+Every source is plain text. A source made from an uploaded file stays editable: open it to view its content and edit the text in place.
 
 <Note>
 PDF, Office, and scanned documents are not supported. Convert them to Markdown or plain text first.
@@ -30,7 +30,7 @@ Files are validated, parsed, and indexed as part of the upload itself. When the 
 
 Group sources into folders with **New folder**, and rename sources from the row menu. Deleting a folder never deletes its sources. Anything inside moves back to **All sources**.
 
-The API manages folders too: [create, rename, and delete them](#organize-sources-in-folders) with `/v1/agent/knowledge-folders`, and put a source in a folder with `folder_id`. On upload and update, `folder_id=root` keeps a source out of any folder, the same as **Root** in the console's folder picker. The source list is flat: it returns files only, each with its `folder_id`, while folders come from their own endpoint. To rebuild the folder tree, list the folders and the sources whose `folder_id` is `null` for its root. The source list also includes agent-private sources, which the console's library doesn't show, and no field marks them.
+The API manages folders too: [create, rename, and delete them](#organize-sources-in-folders) with `/v1/agent/knowledge-folders`, and put a source in a folder with `folder_id`. On upload and update, `folder_id=root` keeps a source out of any folder, the same as **Root** in the console's folder picker. The source list is flat: it returns sources only, each with its `folder_id`, while folders come from their own endpoint. To rebuild the folder tree, list the folders and the sources whose `folder_id` is `null` for its root. The source list also includes agent-private sources, which the console's library doesn't show, and no field marks them.
 
 ## Share sources across agents
 
@@ -81,9 +81,9 @@ Knowledge sources are exposed at `/v1/agent/knowledge-sources`. The endpoints co
 | Endpoint | Description |
 |---|---|
 | `GET /v1/agent/knowledge-sources` | List your team's sources, workspace and agent-private alike |
-| `POST /v1/agent/knowledge-sources` | Create a source: multipart upload with the `.md`/`.txt` file in the `source` field. Send `agent_id` to create it as that agent's private source |
+| `POST /v1/agent/knowledge-sources` | Create a source: multipart upload with the `.md`/`.txt` file in the `source` field, or a web page's address in `url` (not both: `422`). Send `agent_id` to create it as that agent's private source |
 | `GET /v1/agent/knowledge-sources/{source_id}` | Retrieve a source |
-| `PATCH /v1/agent/knowledge-sources/{source_id}` | Rename a source or replace its content. Multipart like create; omitted fields keep their values, and a new `source` file bumps `revision_number` |
+| `PATCH /v1/agent/knowledge-sources/{source_id}` | Rename a source, or replace the content of one made from a file. Multipart like create; omitted fields keep their values, and a new `source` file bumps `revision_number` |
 | `DELETE /v1/agent/knowledge-sources/{source_id}` | [Delete a source](#delete-a-source): it leaves every draft, and published versions keep using it until the agent is published again |
 | `GET /v1/agent/knowledge-sources/{source_id}/agents` | List agents that attach the source |
 | `POST /v1/agent/knowledge-sources/{source_id}/refresh` | [Read the web page again](#import-a-web-page) of a source imported with `url` |
@@ -107,7 +107,7 @@ curl https://api.fish.audio/v1/agent/knowledge-sources/{source_id}/agents \
   --header "Authorization: Bearer $FISH_API_KEY"
 ```
 
-Only the `source` file part is required on create: `name` falls back to the uploaded file's name.
+On create, send the `source` file or a [`url`](#import-a-web-page), not both (`422`). `name` falls back to the uploaded file's name.
 
 ### Workspace and private sources
 
@@ -137,6 +137,8 @@ Send `url` instead of a `source` file, and the text of that public web page beco
 |---|---|
 | `off` (default) | Only when you call [Refresh Knowledge Source](/api-reference/endpoint/agent/refresh-knowledge-source) |
 | `daily` or `weekly` | Automatically. `next_refresh_at` says when |
+
+Replace the example address with a real public page. In the curl refresh call, `SOURCE_ID` is the `knowledge_source_id` the import returns.
 
 <CodeGroup>
 ```bash API (curl)
@@ -214,9 +216,9 @@ func main() {
 
 - **What can be imported.** A page that loads without a sign-in, whose `robots.txt` allows `FishAudioBot`, that has text without running JavaScript, and whose text is 1 MB or less. Otherwise the import returns `400` with the reason. To import a whole site, call once per page, about a second apart.
 - **What a refresh changes.** `last_fetched_at` moves on every read. `revision_number` goes up only when the page's text changed.
-- **When a read fails.** The source keeps its text. A refresh call returns `400` with the reason. After five automatic reads in a row fail, the automatic refresh pauses and `refresh_error` says why; a refresh call, or setting `refresh_frequency` again, resumes it.
+- **When a read fails.** The source keeps its text. A refresh call returns `400` with the reason. After five automatic reads in a row fail, the automatic refresh pauses and `refresh_error` says why; a successful refresh call, or setting `refresh_frequency` again, resumes it.
 - **Rate limit.** Imports and refreshes together are limited to 120 a minute per team (`429`).
-- **Page sources and files don't mix.** Sending `url` and `source` together returns `422`. A page source can be renamed and moved, and its `refresh_frequency` changed, but it can't be given a file (`400`). A source made from a file can't be refreshed (`400`).
+- **Page sources and files don't mix.** A page source can be renamed and moved, and its `refresh_frequency` changed, but it can't be given a file (`400`). A source made from a file can't be refreshed (`400`).
 
 ### Delete a source
 
