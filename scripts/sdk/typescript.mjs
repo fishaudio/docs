@@ -251,7 +251,10 @@ function method(operation) {
     query.length &&
       (split
         ? `query: { ${query.map(f => f.name).join(", ")} },`
-        : "query: request,"),
+        : // Only the operation's own query fields go into the URL, in the
+          // caller's order; any other property of the object stays out
+          // (requestOptions.queryParams adds more).
+          `query: Object.fromEntries(Object.entries(request ?? {}).filter(([name]) => [${query.map(f => JSON.stringify(f.name)).join(", ")}].includes(name))),`),
     body &&
       `${body.encoding === "json" ? "body" : "form"}${split ? "," : ": request,"}`,
     // A method beside the operation's own: the SDK refuses, before sending,

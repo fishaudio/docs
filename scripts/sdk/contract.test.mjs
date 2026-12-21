@@ -758,3 +758,15 @@ test("Python: create as released, create_from_url sync and async with its rule",
     assert.match(call("create_from_url"), /use\s+create\./);
   }
 });
+
+test("TypeScript sends only an operation's own query fields", () => {
+  const model = today();
+  const files = typescript(model);
+  const all = [...files.values()].join("\n");
+  assert.doesNotMatch(all, /query: request,/);
+  for (const op of model.operations.filter(o => o.query.length && !o.body)) {
+    const file = [...files.values()].find(f => f.includes(`path: "${op.path}"`) && f.includes(`method: "${op.method}"`));
+    const list = `[${op.query.map(f => JSON.stringify(f.name)).join(", ")}].includes(name)`;
+    assert.ok(file.includes(list), `${op.name}: its query fields, all of them`);
+  }
+});
