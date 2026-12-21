@@ -181,6 +181,7 @@ export function buildModel(spec, rows, problems) {
   // A mark the SDKs do not act on would leave the credential shown, so every
   // mark has to end up in an operation's paths: not on a response itself, a
   // paging field, a webhook, a request, or an alias the field does not reach.
+  // An x-go-zero-is-absent that Go does not act on is refused the same way.
   problems.push(...unhonoured(spec));
   return { operations, webhooks, types: all };
 }
@@ -196,6 +197,9 @@ function unhonoured(spec) {
       found.push(`${where}: x-sensitive is true or false, not ${JSON.stringify(node["x-sensitive"])}`);
     } else if (node["x-sensitive"] && !honoured) {
       found.push(`${where}: x-sensitive here is not hidden by the SDKs`);
+    }
+    if ("x-go-zero-is-absent" in node && !(node["x-go-zero-is-absent"] === true && ZERO_HONOURED.has(node))) {
+      found.push(`${where}: x-go-zero-is-absent is read only as true, on an optional file field of a form`);
     }
     for (const [key, value] of Object.entries(node)) walk(value, `${where}/${key}`);
   };
@@ -227,6 +231,10 @@ function stringMap(schema, types) {
 const MARKS = new WeakMap();
 const HONOURED = new WeakSet();
 const TWINS = new WeakMap();
+// x-go-zero-is-absent: the field each marked schema gave, and the schemas whose
+// mark the Go SDK acts on.
+const ZERO = new WeakMap();
+const ZERO_HONOURED = new WeakSet();
 function sensitivePaths(type, byName, fail, seen = new Set()) {
   switch (type.kind) {
     case "ref": {
@@ -371,6 +379,19 @@ function requestBody(node, name, types, fail) {
     ...(s.$ref ? { type: types.use(s, "request", name).name } : {}),
     fields: types.fields(types.resolve(s), "request", name),
   }));
+  // A file that was required and became optional: Go keeps the plain File it
+  // had and leaves a zero File out of the form, so code written for the
+  // required field still compiles and sends the same request. Go writes a
+  // form only from the fields of a form with one variant (form tags).
+  if (encoding === "multipart" && variants.length === 1) {
+    for (const f of variants[0].fields) {
+      const own = ZERO.get(f);
+      if (own?.["x-go-zero-is-absent"] === true && !f.required && isFile(f.type)) {
+        f.goZeroIsAbsent = true;
+        ZERO_HONOURED.add(own);
+      }
+    }
+  }
   const fields = new Map();
   for (const variant of variants) {
     for (const f of variant.fields) {
@@ -570,10 +591,10 @@ class TypeTable {
     );
     if (odd) this.problems.push(`${where}: ${odd} cannot be a field`);
     return Object.entries(object.properties ?? {}).map(([name, own]) => {
-      // x-go-zero-is-absent is read here, on a field's own schema, and taken
-      // off before the schema is checked: anywhere else it is unknown.
+      // x-go-zero-is-absent is taken off a field's own schema before the
+      // schema is checked; anywhere else it is unknown.
       const marked = "x-go-zero-is-absent" in own;
-      const { "x-go-zero-is-absent": zero, ...rest } = own;
+      const { "x-go-zero-is-absent": _, ...rest } = own;
       const schema = marked ? rest : own;
       const field = {
         name,
@@ -583,21 +604,8 @@ class TypeTable {
         deprecated: Boolean(schema.deprecated),
         sensitive: this.sensitive(schema, direction, `${where}.${name}`),
       };
-      if (marked) {
-        // A file that was required and became optional: Go keeps the plain
-        // File it had, and leaves a zero File out, so code written for the
-        // required field still compiles and sends the same request.
-        if (
-          zero !== true ||
-          direction !== "request" ||
-          field.required ||
-          !isFile(field.type)
-        ) {
-          this.problems.push(
-            `${where}.${name}: x-go-zero-is-absent is true, on an optional file of a request`
-          );
-        } else field.goZeroIsAbsent = true;
-      }
+      // Honoured, or not, by the form it is a field of (requestBody).
+      if (marked) ZERO.set(field, own);
       if (field.sensitive) MARKS.set(field, this.marks(schema));
       else this.decided(schema, direction, `${where}.${name}`, name);
       return field;

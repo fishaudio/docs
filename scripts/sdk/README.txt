@@ -39,13 +39,14 @@ name looks like a credential or headers (the backend's own pattern for
 credential header names, plus "header") and that says nothing: mark it
 x-sensitive: true, or x-sensitive: false when it is not secret.
 
-x-go-zero-is-absent: true, on a file field of a request that was required and
-became optional (the knowledge source file, once the API also took a url).
-Without it Go would turn the field from File into Opt[File] and break code
-written for the released SDK. With it the field stays a plain File tagged
-omitzero, and the SDK leaves a zero File out of the form. It is read only on
-the field's own schema, and only for an optional file of a request: anywhere
-else the check fails. Python and TypeScript are not changed by it.
+x-go-zero-is-absent: true, on a file field that was required and became
+optional (the knowledge source file, once the API also took a url). Without it
+Go would turn the field from File into Opt[File] and break code written for the
+released SDK. With it the field stays a plain File tagged omitzero, and the
+hand-written form writer of the Go SDK (eachField) leaves a zero File out. It is
+read only on the field's own schema, on an optional file, in a
+multipart/form-data body of one variant; any other place, or any value but
+true, fails the check. Python and TypeScript are not changed by it.
 
 What is generated: one thin method per operation, the types (WebhookPayload is
 any webhook, told apart by `event`; not with --only), and
@@ -56,7 +57,8 @@ agents.tests.batches.wait (CUSTOM in typescript.mjs, BASE in python.mjs). genera
 SDK lists the generated files; the generator does not overwrite one that was
 edited by hand, and `shasum -a 256 -c generated.sha256` finds it.
 
-contract.mjs reads the three files into a model with nothing language-specific;
+contract.mjs reads the three files into a model with nothing language-specific
+(but goZeroIsAbsent, above);
 typescript.mjs, python.mjs and go.mjs write it out. Python is laid out by the
 ruff of the Python checkout, Go by gofmt. Go's generated names are checked
 against the names the Go checkout already declares, and --only keeps the

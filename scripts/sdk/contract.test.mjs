@@ -56,8 +56,15 @@ const markAt = target => ({ overlay }) => {
 };
 const CREATE_FORM =
   "$.paths['/v1/agent/knowledge-sources'].post.requestBody.content['multipart/form-data'].schema";
-const UNKNOWN_MARK = /the generator does not know x-go-zero-is-absent/;
-const MISPLACED_MARK = /x-go-zero-is-absent is true, on an optional file of a request/;
+const MISPLACED_MARK =
+  /x-go-zero-is-absent is read only as true, on an optional file field of a form/;
+// Adds an optional file field, marked, to an object.
+const markedFile = target => ({ overlay }) => {
+  overlay.actions.push({
+    target: `${target}.properties`,
+    update: { probe: { type: "string", format: "binary", "x-go-zero-is-absent": true } },
+  });
+};
 
 const CASES = {
   "a binary response": [
@@ -85,18 +92,64 @@ const CASES = {
   ],
   "a Go zero mark inside the file's anyOf": [
     markAt(`${CREATE_FORM}.properties.source.anyOf[0]`),
-    UNKNOWN_MARK,
+    MISPLACED_MARK,
   ],
-  "a Go zero mark on the form itself": [markAt(CREATE_FORM), UNKNOWN_MARK],
+  "a Go zero mark on the form itself": [markAt(CREATE_FORM), MISPLACED_MARK],
+  "a Go zero mark on a query parameter itself": [
+    markAt("$.paths['/v1/agent/knowledge-sources'].get.parameters[?@.name == 'search']"),
+    MISPLACED_MARK,
+  ],
+  "a Go zero mark on a field of an error response": [
+    markAt(
+      "$.paths['/v1/agent/knowledge-sources'].post.responses['422'].content['application/json'].schema.properties.message"
+    ),
+    MISPLACED_MARK,
+  ],
+  "a Go zero mark on a file of a response": [
+    markedFile("$.components.schemas.PublicKnowledgeSourceSummary"),
+    MISPLACED_MARK,
+  ],
+  "a Go zero mark on a file of a JSON body": [
+    markedFile("$.components.schemas.PublicAgentDataRetentionUpdatePayload"),
+    MISPLACED_MARK,
+  ],
+  "a Go zero mark on a file of a webhook's answer": [
+    markedFile("$.components.schemas.InboundCallResponse"),
+    MISPLACED_MARK,
+  ],
+  "a Go zero mark on a form of two variants": [
+    ({ spec, overlay }) => {
+      const body =
+        spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content["multipart/form-data"];
+      body.schema = { anyOf: [body.schema, structuredClone(body.schema)] };
+      markAt(`${CREATE_FORM}.anyOf[0].properties.source`)({ overlay });
+    },
+    MISPLACED_MARK,
+  ],
+  "a second Go zero mark, false, on a parameter": [
+    ({ overlay }) => {
+      overlay.actions.push({
+        target: "$.paths['/v1/agent/knowledge-sources'].get.parameters[?@.name == 'search']",
+        update: { "x-go-zero-is-absent": false },
+      });
+    },
+    MISPLACED_MARK,
+  ],
+  "a Go zero mark, false, on an unused type": [
+    ({ spec }) => {
+      spec.components.schemas.Unused = { type: "object", "x-go-zero-is-absent": false };
+    },
+    MISPLACED_MARK,
+  ],
   "a Go zero mark on a query parameter": [
     markAt(
       "$.paths['/v1/agent/knowledge-sources'].get.parameters[?@.name == 'search'].schema"
     ),
-    UNKNOWN_MARK,
+    MISPLACED_MARK,
   ],
   "a Go zero mark on a response type": [
     markAt("$.components.schemas.PublicKnowledgeSourceSummary"),
-    UNKNOWN_MARK,
+    MISPLACED_MARK,
   ],
   "a Go zero mark on a field of a response": [
     markAt("$.components.schemas.PublicKnowledgeSourceSummary.properties.source_url"),
@@ -569,4 +622,36 @@ test("the generator leaves a file alone that it did not write", () => {
   writeFileSync(file, "by hand");
   assert.equal(generate("agents.get,agents.calls.create"), 1);
   assert.equal(readFileSync(file, "utf8"), "by hand");
+});
+
+test("data retention and refresh are named, sent and retried as the API says", () => {
+  const spec = JSON.parse(FILES[0]);
+  const found = [];
+  applyOverlay(spec, YAML.parse(FILES[1]), found);
+  const model = buildModel(spec, YAML.parse(FILES[2]), found);
+  const ops = Object.fromEntries(model.operations.map(o => [o.name, o]));
+  const pick = ({ method, path, retry, response }) => ({
+    method,
+    path,
+    retry,
+    type: response?.type,
+  });
+  assert.deepEqual(pick(ops["agents.data_retention.get"]), {
+    method: "GET",
+    path: "/v1/agent/agents/{agent_id}/data-retention",
+    retry: "read",
+    type: "AgentDataRetention",
+  });
+  assert.deepEqual(pick(ops["agents.data_retention.update"]), {
+    method: "PUT",
+    path: "/v1/agent/agents/{agent_id}/data-retention",
+    retry: "never",
+    type: "AgentDataRetentionUpdateResult",
+  });
+  assert.deepEqual(pick(ops["agents.knowledge.sources.refresh"]), {
+    method: "POST",
+    path: "/v1/agent/knowledge-sources/{source_id}/refresh",
+    retry: "never",
+    type: "KnowledgeSource",
+  });
 });
