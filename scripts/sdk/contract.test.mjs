@@ -43,12 +43,21 @@ function problems(change) {
       delete op.operationId;
     }
   }
-  change({ spec, names, rows });
+  change({ spec, names, rows, overlay });
   const found = [];
   applyOverlay(spec, overlay, found);
   buildModel(spec, rows, found);
   return found;
 }
+
+// Moves the overlay's x-go-zero-is-absent mark to another target.
+const markAt = target => ({ overlay }) => {
+  overlay.actions.find(a => a.update?.["x-go-zero-is-absent"]).target = target;
+};
+const CREATE_FORM =
+  "$.paths['/v1/agent/knowledge-sources'].post.requestBody.content['multipart/form-data'].schema";
+const UNKNOWN_MARK = /the generator does not know x-go-zero-is-absent/;
+const MISPLACED_MARK = /x-go-zero-is-absent is true, on an optional file of a request/;
 
 const CASES = {
   "a binary response": [
@@ -74,19 +83,46 @@ const CASES = {
       )),
     /(GET|POST) \/v1\/agent\/new: no operationId/,
   ],
+  "a Go zero mark inside the file's anyOf": [
+    markAt(`${CREATE_FORM}.properties.source.anyOf[0]`),
+    UNKNOWN_MARK,
+  ],
+  "a Go zero mark on the form itself": [markAt(CREATE_FORM), UNKNOWN_MARK],
+  "a Go zero mark on a query parameter": [
+    markAt(
+      "$.paths['/v1/agent/knowledge-sources'].get.parameters[?@.name == 'search'].schema"
+    ),
+    UNKNOWN_MARK,
+  ],
+  "a Go zero mark on a response type": [
+    markAt("$.components.schemas.PublicKnowledgeSourceSummary"),
+    UNKNOWN_MARK,
+  ],
+  "a Go zero mark on a field of a response": [
+    markAt("$.components.schemas.PublicKnowledgeSourceSummary.properties.source_url"),
+    MISPLACED_MARK,
+  ],
+  "a Go zero mark that is false": [
+    ({ overlay }) => {
+      overlay.actions.find(a => a.update?.["x-go-zero-is-absent"]).update = {
+        "x-go-zero-is-absent": false,
+      };
+    },
+    MISPLACED_MARK,
+  ],
   "a Go zero mark on a field that is not a file": [
     ({ spec }) =>
       (spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content[
         "multipart/form-data"
       ].schema.properties.name["x-go-zero-is-absent"] = true),
-    /name: x-go-zero-is-absent is true, on an optional file of a request/,
+    MISPLACED_MARK,
   ],
   "a Go zero mark on a required file": [
     ({ spec }) =>
       (spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content[
         "multipart/form-data"
       ].schema.required = ["source"]),
-    /source: x-go-zero-is-absent is true, on an optional file of a request/,
+    MISPLACED_MARK,
   ],
   "a credential marked in a request": [
     ({ spec }) =>

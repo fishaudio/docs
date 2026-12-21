@@ -39,6 +39,14 @@ name looks like a credential or headers (the backend's own pattern for
 credential header names, plus "header") and that says nothing: mark it
 x-sensitive: true, or x-sensitive: false when it is not secret.
 
+x-go-zero-is-absent: true, on a file field of a request that was required and
+became optional (the knowledge source file, once the API also took a url).
+Without it Go would turn the field from File into Opt[File] and break code
+written for the released SDK. With it the field stays a plain File tagged
+omitzero, and the SDK leaves a zero File out of the form. It is read only on
+the field's own schema, and only for an optional file of a request: anywhere
+else the check fails. Python and TypeScript are not changed by it.
+
 What is generated: one thin method per operation, the types (WebhookPayload is
 any webhook, told apart by `event`; not with --only), and
 tests/fixtures/agents.json (testdata/agents.json in Go), which is the same file in

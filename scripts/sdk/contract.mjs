@@ -78,7 +78,7 @@ function merge(into, from) {
 // What a schema may say. Anything else could change what an SDK must send, so it
 // is an error until the generator knows it, and never skipped.
 const NOTES =
-  "title description default examples example deprecated discriminator x-sensitive x-go-zero-is-absent".split(
+  "title description default examples example deprecated discriminator x-sensitive".split(
     " "
   );
 const LIMITS =
@@ -569,7 +569,12 @@ class TypeTable {
       name => !/^[A-Za-z_]\w*$/.test(name)
     );
     if (odd) this.problems.push(`${where}: ${odd} cannot be a field`);
-    return Object.entries(object.properties ?? {}).map(([name, schema]) => {
+    return Object.entries(object.properties ?? {}).map(([name, own]) => {
+      // x-go-zero-is-absent is read here, on a field's own schema, and taken
+      // off before the schema is checked: anywhere else it is unknown.
+      const marked = "x-go-zero-is-absent" in own;
+      const { "x-go-zero-is-absent": zero, ...rest } = own;
+      const schema = marked ? rest : own;
       const field = {
         name,
         type: this.type(schema, direction, `${where}.${name}`, true),
@@ -578,12 +583,12 @@ class TypeTable {
         deprecated: Boolean(schema.deprecated),
         sensitive: this.sensitive(schema, direction, `${where}.${name}`),
       };
-      if (schema["x-go-zero-is-absent"] !== undefined) {
+      if (marked) {
         // A file that was required and became optional: Go keeps the plain
         // File it had, and leaves a zero File out, so code written for the
         // required field still compiles and sends the same request.
         if (
-          schema["x-go-zero-is-absent"] !== true ||
+          zero !== true ||
           direction !== "request" ||
           field.required ||
           !isFile(field.type)
