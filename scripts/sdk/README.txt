@@ -43,7 +43,7 @@ One operation can be several methods (sdk.yaml `methods`): each method has a
 fixed set of the body's fields and states which of them it requires. A
 knowledge source is created from a file with create, as in the released SDKs,
 or from a web page with create_from_url (createFromUrl, CreateFromURL); both
-post to the same endpoint, and neither can send the other's fields. The check
+post to the same endpoint, and neither takes the other's fields. The check
 refuses a method without a required field of its own, a field in no method, a
 field the API requires that a method leaves optional, and a method outside the
 operation's namespace or named as another operation.
