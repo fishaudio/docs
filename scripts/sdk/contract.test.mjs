@@ -289,11 +289,47 @@ const CASES = {
     },
     /methods: name two methods or more/,
   ],
-  "methods on a JSON body with a query": [
+  "methods on an operation without a body": [
     ({ rows }) => {
       rows["agents.knowledge.sources.list"].methods = rows["agents.knowledge.sources.create"].methods;
     },
     /agents.knowledge.sources.list: methods: only for a body of one unnamed object \(a form\), without a query/,
+  ],
+  "methods on a form with a query": [
+    ({ spec }) => {
+      spec.paths["/v1/agent/knowledge-sources"].post.parameters = [
+        { name: "dry_run", in: "query", required: false, schema: { type: "boolean" } },
+      ];
+    },
+    /agents.knowledge.sources.create: methods: only for a body of one unnamed object \(a form\), without a query/,
+  ],
+  "a method name that is not snake_case": [
+    ({ rows }) => {
+      const { methods } = rows["agents.knowledge.sources.create"];
+      methods["agents.knowledge.sources.createFromUrl"] = methods["agents.knowledge.sources.create_from_url"];
+      delete methods["agents.knowledge.sources.create_from_url"];
+      methods["agents.knowledge.sources.create"].description = "Upload a file; or use {{createFromUrl}}.";
+    },
+    /agents.knowledge.sources.createFromUrl: names are snake_case/,
+  ],
+  "a field twice in a method": [
+    ({ rows }) => {
+      rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create_from_url"].fields.push("url");
+    },
+    /create_from_url: a field twice/,
+  ],
+  "an unknown key in a method": [
+    ({ rows }) => {
+      rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create_from_url"].retry = "never";
+    },
+    /create_from_url: unknown key retry/,
+  ],
+  "a method name in a text that is no method": [
+    ({ rows }) => {
+      const { methods } = rows["agents.knowledge.sources.create"];
+      methods["agents.knowledge.sources.create"].description += " See {{sdk:agents.knowledge.sources.reload}}.";
+    },
+    /\{\{sdk:agents.knowledge.sources.reload\}\} names no method/,
   ],
   "methods on a named JSON body": [
     ({ rows }) => {
@@ -813,5 +849,18 @@ test("only the methods' own descriptions name a sibling; other braces stay as wr
   assert.match(go.get("agents_tools.go"), /\{\{name\}\} placeholders/);
   for (const out of [ts, py, go]) {
     assert.doesNotMatch([...out.values()].join("\n"), /\{\{create(_from_url)?\}\}/);
+  }
+});
+
+test("a method named in a text is written in each SDK's spelling", () => {
+  const model = today();
+  const ts = typescript(model).get("src/agents/types.ts");
+  const py = [...python(model).values()].join("\n");
+  const go = [...goFiles(model).values()].join("\n");
+  assert.match(ts, /only when agents\.knowledge\.sources\.refresh is called/);
+  assert.match(py, /only when\s+agents\.knowledge\.sources\.refresh is called/);
+  assert.match(go, /only when\s+(\/\/ )?Agents\.Knowledge\.Sources\.Refresh is called/);
+  for (const out of [ts, py, go]) {
+    assert.doesNotMatch(out, /\{\{sdk:|Refresh Knowledge Source (is|reads)/);
   }
 });

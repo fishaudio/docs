@@ -5,6 +5,7 @@
 
 import {
   WEBHOOK,
+  methodNames,
   namespaces,
   pascal,
   received,
@@ -408,7 +409,8 @@ ${indent(`"""\n${escape(doc)}\n"""`, 8)}
 
 // --- files ---------------------------------------------------------------
 
-export function python(model) {
+export function python(source) {
+  const model = methodNames(source, name => name);
   const types = new Map(model.types.map(t => [t.name, t]));
   const files = new Map();
   const sent = model.operations.flatMap(({ query, body }) =>

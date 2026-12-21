@@ -2,6 +2,7 @@
 
 import {
   WEBHOOK,
+  methodNames,
   namespaces,
   pascal,
   received,
@@ -31,7 +32,8 @@ const RESERVED = new Set(
   ).split(" ")
 );
 
-export function typescript(model) {
+export function typescript(source) {
+  const model = methodNames(source, name => name.split(".").map(camel).join("."));
   const files = new Map([["src/agents/types.ts", typesFile(model)]]);
   const spaces = namespaces(model.operations);
   // Types.ts and types.ts are one file on a Mac.

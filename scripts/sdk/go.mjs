@@ -5,6 +5,7 @@
 
 import {
   WEBHOOK,
+  methodNames,
   namespaces,
   pascal,
   received,
@@ -433,7 +434,7 @@ function goTypes(model) {
 }
 
 export function go(source, { taken = [] } = {}) {
-  const model = goTypes(source);
+  const model = goTypes(methodNames(source, name => name.split(".").map(goName).join(".")));
   const e = new Emitter(model, taken);
   const sent = model.operations.flatMap(({ query, body }) => [
     ...[...query, ...(body?.fields ?? [])].flatMap(f => refs(f.type)),

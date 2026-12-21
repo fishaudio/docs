@@ -184,6 +184,12 @@ export function buildModel(spec, rows, problems) {
   // mark has to end up in an operation's paths: not on a response itself, a
   // paging field, a webhook, a request, or an alias the field does not reach.
   problems.push(...unhonoured(spec));
+  // A text names an SDK method as {{sdk:agents.knowledge.sources.refresh}};
+  // each SDK writes it in its own spelling (methodNames).
+  const names = new Set(operations.map(o => o.name));
+  for (const [, name] of JSON.stringify([spec, rows]).matchAll(/\{\{sdk:([\w.]+)\}\}/g)) {
+    if (!names.has(name)) problems.push(`{{sdk:${name}}} names no method`);
+  }
   return { operations, webhooks, types: all };
 }
 
@@ -850,3 +856,4 @@ function canonical(schema) {
 }
 
 export const sha256 = text => createHash("sha256").update(text).digest("hex");
+
