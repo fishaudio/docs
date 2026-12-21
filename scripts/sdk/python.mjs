@@ -358,7 +358,8 @@ function method(op, mode, types) {
       : []),
     "request_options: Request-level overrides",
   ];
-  const doc = `${wrap(op.description || op.summary, 80)}\n\nArgs:\n${indent(describedArgs.join("\n"), 4)}`;
+  const described = (op.description || op.summary).replace(/\{\{(\w+)\}\}/g, "$1");
+  const doc = `${wrap(described, 80)}\n\nArgs:\n${indent(describedArgs.join("\n"), 4)}`;
 
   const table = list =>
     `{${list.map(f => `${str(f.name)}: ${attribute(f.name)}`).join(", ")}}`;
@@ -375,6 +376,13 @@ function method(op, mode, types) {
       ? [
           `form=${table(fields.filter(f => !files.includes(f)))}`,
           `files=${table(files)}`,
+        ]
+      : []),
+    // A method beside the operation's own: the SDK refuses, before sending,
+    // a blank required field and the fields only the other methods send.
+    ...(op.body?.only
+      ? [
+          `only={"require": [${op.body.only.require.map(str).join(", ")}], "refuse": [${op.body.only.refuse.map(str).join(", ")}]}`,
         ]
       : []),
     ...(page ? [] : [`retry=${str(op.retry)}`]),

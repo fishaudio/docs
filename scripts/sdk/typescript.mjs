@@ -113,7 +113,18 @@ function request(operation) {
   }
   return {
     type: own,
-    declare: object(own, "", [...query, ...(body?.fields ?? [])]),
+    declare: object(own, "", [
+      ...query,
+      ...(body?.fields ?? []),
+      // The fields only the other methods send: never, so a literal or a
+      // typed variable that carries one does not compile.
+      ...(body?.only?.refuse ?? []).map(name => ({
+        name,
+        type: { kind: "never" },
+        required: false,
+        description: "",
+      })),
+    ]),
   };
 }
 
@@ -243,6 +254,10 @@ function method(operation) {
         : "query: request,"),
     body &&
       `${body.encoding === "json" ? "body" : "form"}${split ? "," : ": request,"}`,
+    // A method beside the operation's own: the SDK refuses, before sending,
+    // a blank required field and the fields only the other methods send.
+    body?.only &&
+      `only: { require: [${body.only.require.map(f => JSON.stringify(f)).join(", ")}], refuse: [${body.only.refuse.map(f => JSON.stringify(f)).join(", ")}] },`,
     `retry: "${retry}",`,
     timeout && `timeoutInSeconds: ${timeout},`,
     response.kind === "none" && "noContent: true,",
@@ -260,5 +275,6 @@ function method(operation) {
       `const { ${query.map(f => f.name).join(", ")}, ...${body.encoding === "json" ? "body" : "form"} } = request;`,
     `return this._client.${response.kind === "page" ? "list" : "request"}(\n${indent(inner.join("\n"))}\n);`,
   ].filter(Boolean);
-  return `${doc(operation.description || operation.summary, operation.deprecated)}${head}\n${indent(statements.join("\n"))}\n}\n`;
+  const text = (operation.description || operation.summary).replace(/\{\{(\w+)\}\}/g, (_, m) => camel(m));
+  return `${doc(text, operation.deprecated)}${head}\n${indent(statements.join("\n"))}\n}\n`;
 }

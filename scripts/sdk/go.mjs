@@ -598,6 +598,13 @@ function method(o, e) {
       : []),
     ...(params ? ["params: params"] : []),
     ...(body ? [`body: "${body.encoding}"`] : []),
+    // A method beside the operation's own: the SDK refuses, before sending,
+    // a blank required field and the fields only the other methods send.
+    ...(body?.only
+      ? [
+          `only: &formOnly{require: []string{${body.only.require.map(f => JSON.stringify(f)).join(", ")}}, refuse: []string{${body.only.refuse.map(f => JSON.stringify(f)).join(", ")}}}`,
+        ]
+      : []),
     `retry: retry${pascal(retry)}`,
     ...(timeout ? [`timeout: ${timeout} * time.Second`] : []),
     ...(response.kind === "none" ? ["noContent: true"] : []),
@@ -624,7 +631,7 @@ function method(o, e) {
     statements = `return list[${item}](ctx, s.client, ${literal}, ${JSON.stringify(response.items)}, opts)`;
   }
   const description =
-    (o.description || o.summary) +
+    (o.description || o.summary).replace(/\{\{(\w+)\}\}/g, (_, m) => goName(m)) +
     (o.deprecated ? "\n\nDeprecated: the API no longer offers it." : "");
   return `${comment(`${name} sends ${o.method} ${o.path}.\n\n${description}`)}func (s *${serviceName(o.name.split(".").slice(0, -1).join("."))}) ${name}(${args.join(", ")}) ${result} {\n\t${statements}\n}\n`;
 }

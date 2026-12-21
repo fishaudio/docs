@@ -292,7 +292,28 @@ const CASES = {
     ({ rows }) => {
       rows["agents.knowledge.sources.list"].methods = rows["agents.knowledge.sources.create"].methods;
     },
-    /agents.knowledge.sources.list: methods: only for a body of one object, without a query/,
+    /agents.knowledge.sources.list: methods: only for a body of one unnamed object \(a form\), without a query/,
+  ],
+  "methods on a named JSON body": [
+    ({ rows }) => {
+      rows["agents.data_retention.update"].methods = {
+        "agents.data_retention.update": { fields: ["hours"], required: ["hours"], description: "Set it." },
+        "agents.data_retention.reset": { fields: [], required: [], description: "Reset it." },
+      };
+    },
+    /agents.data_retention.update: methods: only for a body of one unnamed object \(a form\), without a query/,
+  ],
+  "a description naming a method that is not a sibling": [
+    ({ rows }) => {
+      rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create"].description = "Or use {{upload}}.";
+    },
+    /create: \{\{upload\}\} is not another of its methods/,
+  ],
+  "a method without a description of its own": [
+    ({ rows }) => {
+      delete rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create_from_url"].description;
+    },
+    /create_from_url: a description of its own, naming the other methods/,
   ],
   "a list that is no GET": [
     ({ spec, names }) => {
@@ -675,4 +696,65 @@ test("a knowledge source is created from a file as released, or from a web page"
   }
   const names = model.operations.map(o => o.name);
   assert.equal(names.indexOf("agents.knowledge.sources.create_from_url"), names.indexOf("agents.knowledge.sources.create") + 1);
+});
+
+test("TypeScript: create as released, createFromUrl with its own type and rule", () => {
+  const files = typescript(today());
+  const types = files.get("src/agents/types.ts");
+  const body = name =>
+    types.match(new RegExp(`^export interface ${name} \\{\\n([\\s\\S]*?)^\\}`, "m"))[1];
+  const fields = name => [...body(name).matchAll(/^ {4}(\w+\??): ([^;]+);$/gm)].map(m => `${m[1]}: ${m[2]}`);
+  assert.deepEqual(fields("KnowledgeSourcesCreateParams"), [
+    "source: File",
+    "name?: string | undefined",
+    "description?: string | undefined",
+    "folder_id?: string | undefined",
+    "agent_id?: string | undefined",
+  ]);
+  assert.deepEqual(fields("KnowledgeSourcesCreateFromUrlParams"), [
+    "url: string",
+    "refresh_frequency?: string | undefined",
+    "name?: string | undefined",
+    "description?: string | undefined",
+    "folder_id?: string | undefined",
+    "agent_id?: string | undefined",
+    "source?: never | undefined",
+  ]);
+  const method = files.get("src/agents/KnowledgeSources.ts");
+  assert.match(method, /^ {4}create\(\n {8}request: types\.KnowledgeSourcesCreateParams,\n {8}options\?: RequestOptions,\n {4}\): ResponsePromise<types\.KnowledgeSource> \{$/m);
+  assert.match(method, /^ {4}createFromUrl\(\n {8}request: types\.KnowledgeSourcesCreateFromUrlParams,\n {8}options\?: RequestOptions,\n {4}\): ResponsePromise<types\.KnowledgeSource> \{$/m);
+  const call = name => method.slice(method.indexOf(`    ${name}(`)).split("\n    }\n")[0];
+  assert.doesNotMatch(call("create"), /only:/);
+  assert.match(call("createFromUrl"), /only: \{ require: \["url"\], refuse: \["source"\] \},/);
+  // Each names the other in TypeScript's spelling, and neither asks for
+  // what its own signature refuses.
+  const doc = name => method.slice(0, method.indexOf(`    ${name}(`)).split("/**").at(-1);
+  assert.match(doc("create"), /use\s+(\* )?createFromUrl\./);
+  assert.doesNotMatch(doc("create"), /`url`/);
+  assert.match(doc("createFromUrl"), /use\s+(\* )?create\./);
+  assert.doesNotMatch(doc("createFromUrl"), /`source`/);
+});
+
+test("Python: create as released, create_from_url sync and async with its rule", () => {
+  const file = python(today()).get("src/fishaudio/resources/agents/knowledge_sources.py");
+  for (const prefix of ["    def", "    async def"]) {
+    const start = prefix === "    def" ? 0 : file.indexOf("class AsyncAgentsKnowledgeSourcesClient");
+    assert.ok(start >= 0);
+    const at = name => file.indexOf(`${prefix} ${name}(`, start);
+    const call = name => file.slice(at(name), file.indexOf("return parse(", at(name)));
+    // Before ruff lays it out: one line per signature.
+    const params = name =>
+      file.slice(at(name), file.indexOf(") -> KnowledgeSource", at(name))).split("(self, *, ")[1].replace(/,$/, "").split(", ");
+    assert.deepEqual(params("create"), [
+      "source: FileInput", "name: str = OMIT", "description: str = OMIT", "folder_id: str = OMIT", "agent_id: str = OMIT", "request_options: Optional[RequestOptions] = None",
+    ]);
+    assert.deepEqual(params("create_from_url"), [
+      "url: str", "refresh_frequency: str = OMIT", "name: str = OMIT", "description: str = OMIT", "folder_id: str = OMIT", "agent_id: str = OMIT", "request_options: Optional[RequestOptions] = None",
+    ]);
+    assert.doesNotMatch(call("create"), /only=/);
+    assert.match(call("create_from_url"), /only=\{"require": \["url"\], "refuse": \["source"\]\},/);
+    assert.doesNotMatch(call("create_from_url"), /"source"\s*:/);
+    assert.match(call("create"), /use\s+create_from_url\./);
+    assert.match(call("create_from_url"), /use\s+create\./);
+  }
 });

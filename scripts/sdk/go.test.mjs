@@ -133,4 +133,6 @@ test("a knowledge source file stays required; a web page has CreateFromURL", () 
     all,
     /func \(s \*AgentsKnowledgeSourcesService\) CreateFromURL\(ctx context\.Context, params \*KnowledgeSourcesCreateFromURLParams/
   );
+  assert.match(all, /use\s+(\/\/ )?CreateFromURL\./);
+  assert.match(all, /only: +&formOnly\{require: \[\]string\{"url"\}, refuse: \[\]string\{"source"\}\}/);
 });

@@ -367,8 +367,8 @@ function split(operation, methods, problems) {
     fail("name two methods or more");
     return [operation];
   }
-  if (!body || body.variants || operation.query.length) {
-    fail("only for a body of one object, without a query");
+  if (!body || body.variants || body.type || operation.query.length) {
+    fail("only for a body of one unnamed object (a form), without a query");
     return [operation];
   }
   const namespace = name.slice(0, name.lastIndexOf("."));
@@ -376,7 +376,17 @@ function split(operation, methods, problems) {
   const entries = Object.entries(methods);
   const used = new Set();
   for (const [method, row] of entries) {
-    const { fields, required, ...unknown } = row ?? {};
+    const { fields, required, description, ...unknown } = row ?? {};
+    if (typeof description !== "string" || !description.trim()) {
+      fail(`${method}: a description of its own, naming the other methods`);
+    }
+    // {{name}} is another method of the operation, written in each SDK's own
+    // spelling (createFromUrl, create_from_url, CreateFromURL).
+    for (const [, other] of (description ?? "").matchAll(/\{\{(\w+)\}\}/g)) {
+      if (!entries.some(([m]) => m === `${namespace}.${other}` && m !== method)) {
+        fail(`${method}: {{${other}}} is not another of its methods`);
+      }
+    }
     for (const key of Object.keys(unknown)) fail(`${method}: unknown key ${key}`);
     if (method.slice(0, method.lastIndexOf(".")) !== namespace) {
       fail(`${method} is not in ${namespace}`);
@@ -410,15 +420,27 @@ function split(operation, methods, problems) {
     if (!used.has(f.name)) fail(`${f.name} is in no method`);
   }
   if (!entries.some(([m]) => m === name)) fail(`one method keeps the name ${name}`);
-  return entries.map(([method, { fields, required }]) => ({
+  return entries.map(([method, { fields, required, description }]) => ({
     ...operation,
     name: method,
+    description: (description ?? "").trim(),
     body: {
       ...body,
       // In the body's order; required as the method states it.
       fields: body.fields
         .filter(f => fields.includes(f.name))
         .map(f => ({ ...f, required: required.includes(f.name) })),
+      // A method added beside the operation's own keeps its promise in the
+      // SDK: its required fields are not blank, and the fields only the
+      // other methods send (refuse) cannot reach the request.
+      ...(method === name
+        ? {}
+        : {
+            only: {
+              require: required,
+              refuse: body.fields.map(f => f.name).filter(f => !fields.includes(f)),
+            },
+          }),
     },
   }));
 }
