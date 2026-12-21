@@ -248,9 +248,11 @@ class Emitter {
     throw new Error(`${where}: unknown kind ${base.kind}`);
   }
 
-  // Required and not null: the plain type; anything else: Opt.
+  // Required and not null: the plain type; anything else: Opt. A file
+  // marked x-go-zero-is-absent stays a plain File, tagged omitzero.
   fieldType(f, owner) {
     const go = this.type(f.type, owner, f.name);
+    if (f.goZeroIsAbsent) return go;
     return f.required && !nullable(f.type) && !isNull(f.type)
       ? go
       : `Opt[${go}]`;
@@ -270,7 +272,7 @@ class Emitter {
         if (f.sensitive) this.secret.add(owner);
         return (
           `${comment(f.description + (f.deprecated ? "\n\nDeprecated: the API no longer uses it." : ""), "\t")}` +
-          `\t${goName(f.name)} ${go} \`${tag(f)}:"${f.name}"${f.sensitive ? ' fishaudio:"sensitive"' : ""}\`\n`
+          `\t${goName(f.name)} ${go} \`${tag(f)}:"${f.name}${f.goZeroIsAbsent ? ",omitzero" : ""}"${f.sensitive ? ' fishaudio:"sensitive"' : ""}\`\n`
         );
       })
       .join("");

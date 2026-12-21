@@ -78,7 +78,7 @@ function merge(into, from) {
 // What a schema may say. Anything else could change what an SDK must send, so it
 // is an error until the generator knows it, and never skipped.
 const NOTES =
-  "title description default examples example deprecated discriminator x-sensitive".split(
+  "title description default examples example deprecated discriminator x-sensitive x-go-zero-is-absent".split(
     " "
   );
 const LIMITS =
@@ -89,6 +89,12 @@ const SHAPE =
   "type properties required additionalProperties items enum const anyOf oneOf".split(
     " "
   );
+// A file, or a file or null.
+const isFile = t =>
+  t.kind === "file" ||
+  (t.kind === "union" &&
+    t.of.some(x => x.kind === "file") &&
+    t.of.every(x => ["file", "null"].includes(x.kind)));
 const isObject = v => typeof v === "object" && v !== null && !Array.isArray(v);
 const isList = name => /^list(_|$)/.test(name.split(".").at(-1));
 
@@ -572,6 +578,21 @@ class TypeTable {
         deprecated: Boolean(schema.deprecated),
         sensitive: this.sensitive(schema, direction, `${where}.${name}`),
       };
+      if (schema["x-go-zero-is-absent"] !== undefined) {
+        // A file that was required and became optional: Go keeps the plain
+        // File it had, and leaves a zero File out, so code written for the
+        // required field still compiles and sends the same request.
+        if (
+          schema["x-go-zero-is-absent"] !== true ||
+          direction !== "request" ||
+          field.required ||
+          !isFile(field.type)
+        ) {
+          this.problems.push(
+            `${where}.${name}: x-go-zero-is-absent is true, on an optional file of a request`
+          );
+        } else field.goZeroIsAbsent = true;
+      }
       if (field.sensitive) MARKS.set(field, this.marks(schema));
       else this.decided(schema, direction, `${where}.${name}`, name);
       return field;

@@ -121,3 +121,12 @@ test("campaign export sends a text operation and returns a string", () => {
   assert.match(source, /Export\(.*\) \(string, error\)/);
   assert.match(source, /\/export",[^)]*text: true/);
 });
+
+test("a file that became optional stays a plain File in Go, left out when zero", () => {
+  assert.match(
+    types,
+    /^type KnowledgeSourcesCreateParams struct \{[\s\S]*?^\tSource File `form:"source,omitzero"`$/m
+  );
+  // Without the mark an optional file is an Opt, as before.
+  assert.match(types, /^\tSource +Opt\[File\] +`form:"source"`$/m);
+});

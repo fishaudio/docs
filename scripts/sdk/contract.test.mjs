@@ -74,6 +74,20 @@ const CASES = {
       )),
     /(GET|POST) \/v1\/agent\/new: no operationId/,
   ],
+  "a Go zero mark on a field that is not a file": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content[
+        "multipart/form-data"
+      ].schema.properties.name["x-go-zero-is-absent"] = true),
+    /name: x-go-zero-is-absent is true, on an optional file of a request/,
+  ],
+  "a Go zero mark on a required file": [
+    ({ spec }) =>
+      (spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content[
+        "multipart/form-data"
+      ].schema.required = ["source"]),
+    /source: x-go-zero-is-absent is true, on an optional file of a request/,
+  ],
   "a credential marked in a request": [
     ({ spec }) =>
       (spec.components.schemas.PublicSipNumberImportPayload.properties.inbound_auth_password[
