@@ -134,5 +134,12 @@ test("a knowledge source file stays required; a web page has CreateFromURL", () 
     /func \(s \*AgentsKnowledgeSourcesService\) CreateFromURL\(ctx context\.Context, params \*KnowledgeSourcesCreateFromURLParams/
   );
   assert.match(all, /use\s+(\/\/ )?CreateFromURL\./);
-  assert.match(all, /only: +&formOnly\{require: \[\]string\{"url"\}, refuse: \[\]string\{"source"\}\}/);
+  // The URL rule is on CreateFromURL alone; Create sends as on main.
+  const method = name => {
+    const at = all.indexOf(`func (s *AgentsKnowledgeSourcesService) ${name}(`);
+    return all.slice(at, all.indexOf("\n}\n", at));
+  };
+  assert.match(method("CreateFromURL"), /only: +&formOnly\{require: \[\]string\{"url"\}, refuse: \[\]string\{"source"\}\}/);
+  assert.doesNotMatch(method("Create"), /only:/);
+  assert.match(method("Create"), /body: +"multipart"/);
 });
