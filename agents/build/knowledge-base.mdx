@@ -86,6 +86,7 @@ Knowledge sources are exposed at `/v1/agent/knowledge-sources`. The endpoints co
 | `PATCH /v1/agent/knowledge-sources/{source_id}` | Rename a source or replace its content. Multipart like create; omitted fields keep their values, and a new `source` file bumps `revision_number` |
 | `DELETE /v1/agent/knowledge-sources/{source_id}` | [Delete a source](#delete-a-source): it leaves every draft, and published versions keep using it until the agent is published again |
 | `GET /v1/agent/knowledge-sources/{source_id}/agents` | List agents that attach the source |
+| `POST /v1/agent/knowledge-sources/{source_id}/refresh` | [Read the web page again](#import-a-web-page) of a source imported with `url` |
 
 ```bash Create a source
 curl --request POST https://api.fish.audio/v1/agent/knowledge-sources \
@@ -127,6 +128,95 @@ curl --request POST https://api.fish.audio/v1/agent/knowledge-sources \
 - **It reads and updates like any other source.** `GET`, `PATCH`, and the dependents endpoint accept its id, and so does `DELETE`. Replacing its content bumps `revision_number`, and uploading the bytes the current revision already holds doesn't. Any id in an agent's draft configuration can be read here. A source you deleted is gone from this endpoint and returns `404`, even if a published version still lists it: read that version's [`knowledge_sources[]`](#see-which-revision-is-live) instead.
 
 A list without a filter includes private sources, and there is no filter for the kind of source. A private source is never in a folder, so listing with `folder_id=YOUR_FOLDER_ID` returns workspace sources only.
+
+### Import a web page
+
+Send `url` instead of a `source` file, and the text of that public web page becomes the source. `name` defaults to the page's title, and `source_url` keeps the address.
+
+| `refresh_frequency` | When the page is read again |
+|---|---|
+| `off` (default) | Only when you call [Refresh Knowledge Source](/api-reference/endpoint/agent/refresh-knowledge-source) |
+| `daily` or `weekly` | Automatically. `next_refresh_at` says when |
+
+<CodeGroup>
+```bash API (curl)
+curl --request POST https://api.fish.audio/v1/agent/knowledge-sources \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --form "url=https://example.com/help/returns" \
+  --form "refresh_frequency=weekly"
+
+curl --request POST https://api.fish.audio/v1/agent/knowledge-sources/SOURCE_ID/refresh \
+  --header "Authorization: Bearer $FISH_API_KEY"
+```
+
+```python Python
+from fishaudio import FishAudio
+
+client = FishAudio()  # reads FISH_API_KEY
+
+source = client.agents.knowledge.sources.create_from_url(
+    url="https://example.com/help/returns",
+    refresh_frequency="weekly",
+)
+print(source.knowledge_source_id, source.source_url)
+
+source = client.agents.knowledge.sources.refresh(source.knowledge_source_id)
+print(source.revision_number, source.last_fetched_at)
+```
+
+```javascript JavaScript
+import { FishAudioClient } from "fish-audio";
+
+const { agents } = new FishAudioClient(); // reads FISH_API_KEY
+
+let source = await agents.knowledge.sources.createFromUrl({
+  url: "https://example.com/help/returns",
+  refresh_frequency: "weekly",
+});
+console.log(source.knowledge_source_id, source.source_url);
+
+source = await agents.knowledge.sources.refresh(source.knowledge_source_id);
+console.log(source.revision_number, source.last_fetched_at);
+```
+
+```go Go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	fishaudio "github.com/fishaudio/fish-audio-go"
+)
+
+func main() {
+	ctx := context.Background()
+	client := fishaudio.NewClient() // reads FISH_API_KEY
+
+	source, err := client.Agents.Knowledge.Sources.CreateFromURL(ctx, &fishaudio.KnowledgeSourcesCreateFromURLParams{
+		URL:              "https://example.com/help/returns",
+		RefreshFrequency: fishaudio.Value("weekly"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(source.KnowledgeSourceID, source.SourceURL)
+
+	source, err = client.Agents.Knowledge.Sources.Refresh(ctx, source.KnowledgeSourceID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(source.RevisionNumber, source.LastFetchedAt)
+}
+```
+</CodeGroup>
+
+- **What can be imported.** A page that loads without a sign-in, whose `robots.txt` allows `FishAudioBot`, that has text without running JavaScript, and whose text is 1 MB or less. Otherwise the import returns `400` with the reason. To import a whole site, call once per page, about a second apart.
+- **What a refresh changes.** `last_fetched_at` moves on every read. `revision_number` goes up only when the page's text changed.
+- **When a read fails.** The source keeps its text. A refresh call returns `400` with the reason. After five automatic reads in a row fail, the automatic refresh pauses and `refresh_error` says why; a refresh call, or setting `refresh_frequency` again, resumes it.
+- **Rate limit.** Imports and refreshes together are limited to 120 a minute per team (`429`).
+- **Page sources and files don't mix.** Sending `url` and `source` together returns `422`. A page source can be renamed and moved, and its `refresh_frequency` changed, but it can't be given a file (`400`). A source made from a file can't be refreshed (`400`).
 
 ### Delete a source
 
