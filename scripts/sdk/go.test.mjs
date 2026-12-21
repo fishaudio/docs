@@ -122,12 +122,15 @@ test("campaign export sends a text operation and returns a string", () => {
   assert.match(source, /\/export",[^)]*text: true/);
 });
 
-test("a file that became optional stays a plain File in Go, left out when zero", () => {
+test("a knowledge source file stays required; a web page has CreateFromURL", () => {
   const body = name =>
-    types.match(new RegExp(`^type ${name} struct \\{\n([\\s\\S]*?)^\\}`, "m"))[1];
-  // Marked: the create form's file, and nothing else.
-  assert.match(body("KnowledgeSourcesCreateParams"), /^\tSource File `form:"source,omitzero"`$/m);
-  assert.equal(all.match(/,omitzero"/g).length, 1);
-  // Without the mark an optional file is an Opt, as before.
-  assert.match(body("KnowledgeSourcesUpdateParams"), /^\tSource +Opt\[File\] +`form:"source"`$/m);
+    types.match(new RegExp(`^type ${name} struct \\{\\n([\\s\\S]*?)^\\}`, "m"))[1];
+  assert.match(body("KnowledgeSourcesCreateParams"), /^\tSource +File +`form:"source"`$/m);
+  assert.doesNotMatch(body("KnowledgeSourcesCreateParams"), /URL|RefreshFrequency/);
+  assert.match(body("KnowledgeSourcesCreateFromURLParams"), /^\tURL +string +`form:"url"`$/m);
+  assert.doesNotMatch(body("KnowledgeSourcesCreateFromURLParams"), /File/);
+  assert.match(
+    all,
+    /func \(s \*AgentsKnowledgeSourcesService\) CreateFromURL\(ctx context\.Context, params \*KnowledgeSourcesCreateFromURLParams/
+  );
 });

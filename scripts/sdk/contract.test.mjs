@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { applyOverlay, buildModel, sha256 } from "./contract.mjs";
+import { applyOverlay, buildModel, loadContract, sha256 } from "./contract.mjs";
 import { python } from "./python.mjs";
 import { typescript } from "./typescript.mjs";
 
@@ -43,28 +43,12 @@ function problems(change) {
       delete op.operationId;
     }
   }
-  change({ spec, names, rows, overlay });
+  change({ spec, names, rows });
   const found = [];
   applyOverlay(spec, overlay, found);
   buildModel(spec, rows, found);
   return found;
 }
-
-// Moves the overlay's x-go-zero-is-absent mark to another target.
-const markAt = target => ({ overlay }) => {
-  overlay.actions.find(a => a.update?.["x-go-zero-is-absent"]).target = target;
-};
-const CREATE_FORM =
-  "$.paths['/v1/agent/knowledge-sources'].post.requestBody.content['multipart/form-data'].schema";
-const MISPLACED_MARK =
-  /x-go-zero-is-absent is read only as true, on an optional file field of a form/;
-// Adds an optional file field, marked, to an object.
-const markedFile = target => ({ overlay }) => {
-  overlay.actions.push({
-    target: `${target}.properties`,
-    update: { probe: { type: "string", format: "binary", "x-go-zero-is-absent": true } },
-  });
-};
 
 const CASES = {
   "a binary response": [
@@ -89,121 +73,6 @@ const CASES = {
         spec.paths["/v1/agent/sessions"]
       )),
     /(GET|POST) \/v1\/agent\/new: no operationId/,
-  ],
-  "a Go zero mark inside the file's anyOf": [
-    markAt(`${CREATE_FORM}.properties.source.anyOf[0]`),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on the form itself": [markAt(CREATE_FORM), MISPLACED_MARK],
-  "a Go zero mark on the whole spec": [markAt("$"), MISPLACED_MARK],
-  "a TypeScript overload mark without the file's Go zero mark": [
-    ({ overlay }) => {
-      overlay.actions = overlay.actions.filter(a => !a.update?.["x-go-zero-is-absent"]);
-    },
-    /x-ts-overload is read only as true, on an optional field of a form whose file has x-go-zero-is-absent/,
-  ],
-  "a TypeScript overload mark on a JSON body": [
-    ({ overlay }) => {
-      overlay.actions.push({
-        target: "$.components.schemas.PublicAgentDataRetentionUpdatePayload.properties.hours",
-        update: { "x-ts-overload": true },
-      });
-    },
-    /x-ts-overload is read only as true/,
-  ],
-  "a TypeScript overload mark on the whole spec": [
-    ({ overlay }) => {
-      overlay.actions.find(a => a.update?.["x-ts-overload"]).target = "$";
-    },
-    /x-ts-overload is read only as true/,
-  ],
-  "a Go zero mark, false, in the spec's info": [
-    ({ spec }) => {
-      spec.info["x-go-zero-is-absent"] = false;
-    },
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a query parameter itself": [
-    markAt("$.paths['/v1/agent/knowledge-sources'].get.parameters[?@.name == 'search']"),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a field of an error response": [
-    markAt(
-      "$.paths['/v1/agent/knowledge-sources'].post.responses['422'].content['application/json'].schema.properties.message"
-    ),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a file of a response": [
-    markedFile("$.components.schemas.PublicKnowledgeSourceSummary"),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a file of a JSON body": [
-    markedFile("$.components.schemas.PublicAgentDataRetentionUpdatePayload"),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a file of a webhook's answer": [
-    markedFile("$.components.schemas.InboundCallResponse"),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a form of two variants": [
-    ({ spec, overlay }) => {
-      const body =
-        spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content["multipart/form-data"];
-      body.schema = { anyOf: [body.schema, structuredClone(body.schema)] };
-      markAt(`${CREATE_FORM}.anyOf[0].properties.source`)({ overlay });
-    },
-    MISPLACED_MARK,
-  ],
-  "a second Go zero mark, false, on a parameter": [
-    ({ overlay }) => {
-      overlay.actions.push({
-        target: "$.paths['/v1/agent/knowledge-sources'].get.parameters[?@.name == 'search']",
-        update: { "x-go-zero-is-absent": false },
-      });
-    },
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark, false, on an unused type": [
-    ({ spec }) => {
-      spec.components.schemas.Unused = { type: "object", "x-go-zero-is-absent": false };
-    },
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a query parameter": [
-    markAt(
-      "$.paths['/v1/agent/knowledge-sources'].get.parameters[?@.name == 'search'].schema"
-    ),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a response type": [
-    markAt("$.components.schemas.PublicKnowledgeSourceSummary"),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a field of a response": [
-    markAt("$.components.schemas.PublicKnowledgeSourceSummary.properties.source_url"),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark that is false": [
-    ({ overlay }) => {
-      overlay.actions.find(a => a.update?.["x-go-zero-is-absent"]).update = {
-        "x-go-zero-is-absent": false,
-      };
-    },
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a field that is not a file": [
-    ({ spec }) =>
-      (spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content[
-        "multipart/form-data"
-      ].schema.properties.name["x-go-zero-is-absent"] = true),
-    MISPLACED_MARK,
-  ],
-  "a Go zero mark on a required file": [
-    ({ spec }) =>
-      (spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content[
-        "multipart/form-data"
-      ].schema.required = ["source"]),
-    MISPLACED_MARK,
   ],
   "a credential marked in a request": [
     ({ spec }) =>
@@ -349,6 +218,81 @@ const CASES = {
   "a write resent without an idempotency key": [
     ({ rows }) => (rows["agents.sessions.create"].retry = "idempotency"),
     /agents\.sessions\.create: retry: idempotency goes with/,
+  ],
+  "methods that share every required field": [
+    ({ rows }) => {
+      rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create_from_url"].fields.push("source");
+      rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create_from_url"].required = ["source"];
+    },
+    /create_from_url: no required field of its own, so a call could mean either method/,
+  ],
+  "a field in no method": [
+    ({ rows }) => {
+      rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create_from_url"].fields = ["url", "name", "description", "folder_id", "agent_id"];
+    },
+    /methods: refresh_frequency is in no method/,
+  ],
+  "a method without its required list": [
+    ({ rows }) => {
+      delete rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create"].required;
+    },
+    /create: fields and required are both lists/,
+  ],
+  "a required field a method does not send": [
+    ({ rows }) => {
+      rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create"].required.push("url");
+    },
+    /create: url is required, but not one of its fields/,
+  ],
+  "a field the body does not have": [
+    ({ rows }) => {
+      rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create"].fields.push("path");
+    },
+    /create: the body has no field path/,
+  ],
+  "a field the API requires, optional in a method": [
+    ({ spec }) => {
+      spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content[
+        "multipart/form-data"
+      ].schema.required = ["name"];
+    },
+    /create: name is required by the API, so by every method/,
+  ],
+  "a method outside the operation's namespace": [
+    ({ rows }) => {
+      const m = rows["agents.knowledge.sources.create"].methods;
+      m["agents.knowledge.create_from_url"] = m["agents.knowledge.sources.create_from_url"];
+      delete m["agents.knowledge.sources.create_from_url"];
+    },
+    /agents.knowledge.create_from_url is not in agents.knowledge.sources/,
+  ],
+  "a method named as another operation": [
+    ({ rows }) => {
+      const m = rows["agents.knowledge.sources.create"].methods;
+      m["agents.knowledge.sources.get"] = m["agents.knowledge.sources.create_from_url"];
+      delete m["agents.knowledge.sources.create_from_url"];
+    },
+    /method agents.knowledge.sources.get is also an operation/,
+  ],
+  "methods without the operation's own name": [
+    ({ rows }) => {
+      const m = rows["agents.knowledge.sources.create"].methods;
+      m["agents.knowledge.sources.upload"] = m["agents.knowledge.sources.create"];
+      delete m["agents.knowledge.sources.create"];
+    },
+    /one method keeps the name agents.knowledge.sources.create/,
+  ],
+  "one method only": [
+    ({ rows }) => {
+      delete rows["agents.knowledge.sources.create"].methods["agents.knowledge.sources.create_from_url"];
+    },
+    /methods: name two methods or more/,
+  ],
+  "methods on a JSON body with a query": [
+    ({ rows }) => {
+      rows["agents.knowledge.sources.list"].methods = rows["agents.knowledge.sources.create"].methods;
+    },
+    /agents.knowledge.sources.list: methods: only for a body of one object, without a query/,
   ],
   "a list that is no GET": [
     ({ spec, names }) => {
@@ -712,38 +656,23 @@ test("the data retention update takes a body of one required, nullable integer",
   );
 });
 
-test("a Go zero mark is judged anew in each build", () => {
-  const spec = JSON.parse(FILES[0]);
-  const rows = YAML.parse(FILES[2]);
-  const first = [];
-  applyOverlay(spec, YAML.parse(FILES[1]), first);
-  buildModel(spec, rows, first);
-  assert.deepEqual(first, []);
-  // The same spec objects, now with the marked file required.
-  spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content[
-    "multipart/form-data"
-  ].schema.required = ["source"];
-  const second = [];
-  buildModel(spec, rows, second);
-  assert.match(second.join("\n"), MISPLACED_MARK);
-});
-
-test("TypeScript keeps the released upload type and adds a web page overload", () => {
-  const files = typescript(today());
-  const types = files.get("src/agents/types.ts");
-  const body = name =>
-    types.match(new RegExp(`^export interface ${name} \\{\\n([\\s\\S]*?)^\\}`, "m"))[1];
-  const released = body("KnowledgeSourcesCreateParams");
-  assert.match(released, /^ {4}source: File;$/m);
-  assert.doesNotMatch(released, /^ {4}(url|refresh_frequency)\??:/m);
-  const page = body("KnowledgeSourcesCreateFromUrlParams");
-  assert.match(page, /^ {4}url: string;$/m);
-  assert.match(page, /^ {4}refresh_frequency\?: /m);
-  assert.doesNotMatch(page, /^ {4}source\??:/m);
-  const method = files.get("src/agents/KnowledgeSources.ts");
-  assert.match(
-    method,
-    /create\(\s*request: types\.KnowledgeSourcesCreateFromUrlParams,[^)]*\): ResponsePromise<types\.KnowledgeSource>;\s*create\(\s*request: types\.KnowledgeSourcesCreateParams,[^)]*\): ResponsePromise<types\.KnowledgeSource>;/
-  );
-  assert.doesNotMatch(method, /KnowledgeSourcesCreateParams = \{\}/);
+test("a knowledge source is created from a file as released, or from a web page", () => {
+  const { model } = loadContract();
+  const ops = Object.fromEntries(model.operations.map(o => [o.name, o]));
+  const fields = name =>
+    ops[name].body.fields.map(f => `${f.name}${f.required ? "" : "?"}`);
+  assert.deepEqual(fields("agents.knowledge.sources.create"), [
+    "source", "name?", "description?", "folder_id?", "agent_id?",
+  ]);
+  assert.deepEqual(fields("agents.knowledge.sources.create_from_url"), [
+    "url", "refresh_frequency?", "name?", "description?", "folder_id?", "agent_id?",
+  ]);
+  for (const name of ["agents.knowledge.sources.create", "agents.knowledge.sources.create_from_url"]) {
+    assert.equal(ops[name].method, "POST");
+    assert.equal(ops[name].path, "/v1/agent/knowledge-sources");
+    assert.equal(ops[name].body.encoding, "multipart");
+    assert.equal(ops[name].retry, "never");
+  }
+  const names = model.operations.map(o => o.name);
+  assert.equal(names.indexOf("agents.knowledge.sources.create_from_url"), names.indexOf("agents.knowledge.sources.create") + 1);
 });

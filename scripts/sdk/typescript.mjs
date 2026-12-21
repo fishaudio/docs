@@ -111,27 +111,10 @@ function request(operation) {
       declare: `export type ${own} = ${body.variants.map(v => v.type).join(" | ")};\n`,
     };
   }
-  const fields = [...query, ...(body?.fields ?? [])];
-  const alternative = fields.filter(f => f.tsOverload);
-  if (alternative.length) {
-    // The released type, its file required, and a second type for the other
-    // way to call it (x-ts-overload): two overloads that cannot be mixed.
-    const by = alternative[0].name;
-    const other = own.replace(/Params$/, `From${pascal(by)}Params`);
-    const plain = fields.filter(f => !f.tsOverload);
-    return {
-      type: own,
-      other,
-      declare:
-        object(own, "", plain.map(f => (f.goZeroIsAbsent ? { ...f, required: true } : f))) +
-        "\n" +
-        object(other, "", [
-          ...alternative.map(f => (f.name === by ? { ...f, required: true } : f)),
-          ...plain.filter(f => !f.goZeroIsAbsent),
-        ]),
-    };
-  }
-  return { type: own, declare: object(own, "", fields) };
+  return {
+    type: own,
+    declare: object(own, "", [...query, ...(body?.fields ?? [])]),
+  };
 }
 
 function typesFile(model) {
@@ -213,10 +196,7 @@ function method(operation) {
     b => ![...query, ...b.fields].some(f => f.required)
   );
   const parameters = pathParams.map(p => `${camel(p.name)}: ${type(p.type)}`);
-  const before = parameters.slice();
-  if (own?.other)
-    parameters.push(`request: types.${own.type} | types.${own.other}`);
-  else if (own)
+  if (own)
     parameters.push(`request: types.${own.type}${optional ? " = {}" : ""}`);
   parameters.push(`options?: ${OPTIONS[retry]}`);
 
@@ -237,20 +217,11 @@ function method(operation) {
     page: () => `PagePromise<${local(response.item)}${extra}>`,
   }[response.kind]();
 
-  const signature = (list, end) => {
-    const line = `${name}(${list.join(", ")}): ${result}${end}`;
-    return line.length + 4 <= WIDTH
+  const line = `${name}(${parameters.join(", ")}): ${result} {`;
+  const head =
+    line.length + 4 <= WIDTH
       ? line
-      : `${name}(\n${list.map(p => `    ${p},\n`).join("")}): ${result}${end}`;
-  };
-  const overloads = own?.other
-    ? [own.other, own.type]
-        .map(t =>
-          signature([...before, `request: types.${t}`, `options?: ${OPTIONS[retry]}`], ";")
-        )
-        .join("\n") + "\n"
-    : "";
-  const head = overloads + signature(parameters, " {");
+      : `${name}(\n${parameters.map(p => `    ${p},\n`).join("")}): ${result} {`;
 
   // Both a query and a body: the request object is split again.
   const split = query.length > 0 && body;

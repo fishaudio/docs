@@ -58,11 +58,12 @@ const lower = name => {
 // agents.knowledge.sources -> AgentsKnowledgeSourcesService
 const serviceName = path => `${goName(path)}Service`;
 const last = path => path.split(".").at(-1);
-// The TypeScript name of a request type made here: SessionsListParams.
+// The name of a request type made here: SessionsListParams, with Go's
+// initialisms (KnowledgeSourcesCreateFromURLParams).
 const paramsName = operation => {
   const at = operation.name.lastIndexOf(".");
   const space = operation.name.slice(0, at).replace(/^agents\./, "");
-  return pascal(space) + pascal(operation.name.slice(at + 1)) + "Params";
+  return pascal(space) + goName(operation.name.slice(at + 1)) + "Params";
 };
 // Words of a Go name: AgentSessionToolCallItem -> Agent Session Tool Call Item
 const words = name => name.match(/[A-Z]+(?![a-z])|[A-Z][a-z0-9]*/g) ?? [name];
@@ -248,11 +249,9 @@ class Emitter {
     throw new Error(`${where}: unknown kind ${base.kind}`);
   }
 
-  // Required and not null: the plain type; anything else: Opt. A file
-  // marked x-go-zero-is-absent stays a plain File, tagged omitzero.
+  // Required and not null: the plain type; anything else: Opt.
   fieldType(f, owner) {
     const go = this.type(f.type, owner, f.name);
-    if (f.goZeroIsAbsent) return go;
     return f.required && !nullable(f.type) && !isNull(f.type)
       ? go
       : `Opt[${go}]`;
@@ -272,7 +271,7 @@ class Emitter {
         if (f.sensitive) this.secret.add(owner);
         return (
           `${comment(f.description + (f.deprecated ? "\n\nDeprecated: the API no longer uses it." : ""), "\t")}` +
-          `\t${goName(f.name)} ${go} \`${tag(f)}:"${f.name}${f.goZeroIsAbsent ? ",omitzero" : ""}"${f.sensitive ? ' fishaudio:"sensitive"' : ""}\`\n`
+          `\t${goName(f.name)} ${go} \`${tag(f)}:"${f.name}"${f.sensitive ? ' fishaudio:"sensitive"' : ""}\`\n`
         );
       })
       .join("");

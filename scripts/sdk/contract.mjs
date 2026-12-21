@@ -89,12 +89,6 @@ const SHAPE =
   "type properties required additionalProperties items enum const anyOf oneOf".split(
     " "
   );
-// A file, or a file or null.
-const isFile = t =>
-  t.kind === "file" ||
-  (t.kind === "union" &&
-    t.of.some(x => x.kind === "file") &&
-    t.of.every(x => ["file", "null"].includes(x.kind)));
 const isObject = v => typeof v === "object" && v !== null && !Array.isArray(v);
 const isList = name => /^list(_|$)/.test(name.split(".").at(-1));
 
@@ -102,6 +96,7 @@ export function buildModel(spec, rows, problems) {
   const types = new TypeTable(spec, problems);
   const operations = [];
   const seen = new Map();
+  const from = new Map(); // method name -> the operation it calls
 
   for (const [path, methods] of Object.entries(spec.paths)) {
     if (!path.startsWith(PREFIX)) continue;
@@ -119,17 +114,22 @@ export function buildModel(spec, rows, problems) {
       } else if (!rows[name]) {
         problems.push(`${name}: no row in sdk.yaml (${where})`);
       } else {
-        operations.push(
-          operation({
-            name,
-            method,
-            path,
-            op,
-            row: rows[name],
-            types,
-            problems,
-          })
-        );
+        const built = operation({
+          name,
+          method,
+          path,
+          op,
+          row: rows[name],
+          types,
+          problems,
+        });
+        for (const one of split(built, rows[name].methods, problems)) {
+          if (from.has(one.name) || (one.name !== name && rows[one.name])) {
+            problems.push(`method ${one.name} is also an operation`);
+          }
+          operations.push(one);
+          from.set(one.name, name);
+        }
       }
       if (name) seen.set(name, where);
     }
@@ -143,9 +143,11 @@ export function buildModel(spec, rows, problems) {
       }
     }
   }
-  // sdk.yaml groups the operations the way a reader expects them.
+  // sdk.yaml groups the operations the way a reader expects them; the
+  // methods of one operation keep the order of its row.
   const order = Object.keys(rows);
-  operations.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  const at = name => order.indexOf(from.get(name));
+  operations.sort((a, b) => at(a.name) - at(b.name));
 
   const webhooks = Object.entries(spec.webhooks ?? {}).map(([event, item]) => ({
     event,
@@ -181,12 +183,11 @@ export function buildModel(spec, rows, problems) {
   // A mark the SDKs do not act on would leave the credential shown, so every
   // mark has to end up in an operation's paths: not on a response itself, a
   // paging field, a webhook, a request, or an alias the field does not reach.
-  // An x-go-zero-is-absent that Go does not act on is refused the same way.
-  problems.push(...unhonoured(spec, types));
+  problems.push(...unhonoured(spec));
   return { operations, webhooks, types: all };
 }
 
-function unhonoured(spec, { zeroHonoured, overloadHonoured }) {
+function unhonoured(spec) {
   const found = [];
   const seen = new Set();
   const walk = (node, where) => {
@@ -198,15 +199,9 @@ function unhonoured(spec, { zeroHonoured, overloadHonoured }) {
     } else if (node["x-sensitive"] && !honoured) {
       found.push(`${where}: x-sensitive here is not hidden by the SDKs`);
     }
-    if ("x-go-zero-is-absent" in node && !(node["x-go-zero-is-absent"] === true && zeroHonoured.has(node))) {
-      found.push(`${where}: x-go-zero-is-absent is read only as true, on an optional file field of a form`);
-    }
-    if ("x-ts-overload" in node && !(node["x-ts-overload"] === true && overloadHonoured.has(node))) {
-      found.push(`${where}: x-ts-overload is read only as true, on an optional field of a form whose file has x-go-zero-is-absent`);
-    }
     for (const [key, value] of Object.entries(node)) walk(value, `${where}/${key}`);
   };
-  walk(spec, "#");
+  for (const part of ["paths", "components", "webhooks"]) walk(spec[part], `#/${part}`);
   return found;
 }
 
@@ -271,7 +266,7 @@ const jsonSchema = node => node?.content?.["application/json"]?.schema;
 
 function operation({ name, method, path, op, row, types, problems }) {
   const fail = message => problems.push(`${name}: ${message}`);
-  const { retry, items, timeout, ...unknown } = row;
+  const { retry, items, timeout, methods, ...unknown } = row;
 
   for (const key of Object.keys(unknown))
     fail(`unknown key ${key} in sdk.yaml`);
@@ -359,6 +354,75 @@ function operation({ name, method, path, op, row, types, problems }) {
   };
 }
 
+// One operation as several methods, each with a fixed set of the body's fields
+// (sdk.yaml `methods`): a knowledge source is created from a file or from a
+// web page address, never both. Each method states which of its fields are
+// required; each has a required field no other method sends, so a call names
+// one way; every field of the body is in at least one method.
+function split(operation, methods, problems) {
+  if (methods === undefined) return [operation];
+  const { name, body } = operation;
+  const fail = message => problems.push(`${name}: methods: ${message}`);
+  if (!methods || typeof methods !== "object" || Object.keys(methods).length < 2) {
+    fail("name two methods or more");
+    return [operation];
+  }
+  if (!body || body.variants || operation.query.length) {
+    fail("only for a body of one object, without a query");
+    return [operation];
+  }
+  const namespace = name.slice(0, name.lastIndexOf("."));
+  const byName = new Map(body.fields.map(f => [f.name, f]));
+  const entries = Object.entries(methods);
+  const used = new Set();
+  for (const [method, row] of entries) {
+    const { fields, required, ...unknown } = row ?? {};
+    for (const key of Object.keys(unknown)) fail(`${method}: unknown key ${key}`);
+    if (method.slice(0, method.lastIndexOf(".")) !== namespace) {
+      fail(`${method} is not in ${namespace}`);
+    }
+    if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(method)) {
+      fail(`${method}: names are snake_case`);
+    }
+    if (!Array.isArray(fields) || !Array.isArray(required)) {
+      fail(`${method}: fields and required are both lists`);
+      return [operation];
+    }
+    for (const f of fields) {
+      if (!byName.has(f)) fail(`${method}: the body has no field ${f}`);
+      used.add(f);
+    }
+    if (new Set(fields).size !== fields.length) fail(`${method}: a field twice`);
+    for (const f of required) {
+      if (!fields.includes(f)) fail(`${method}: ${f} is required, but not one of its fields`);
+    }
+    for (const f of body.fields.filter(f => f.required)) {
+      if (!required.includes(f.name)) {
+        fail(`${method}: ${f.name} is required by the API, so by every method`);
+      }
+    }
+    const others = entries.filter(([m]) => m !== method).flatMap(([, r]) => r?.fields ?? []);
+    if (!required.some(f => !others.includes(f))) {
+      fail(`${method}: no required field of its own, so a call could mean either method`);
+    }
+  }
+  for (const f of body.fields) {
+    if (!used.has(f.name)) fail(`${f.name} is in no method`);
+  }
+  if (!entries.some(([m]) => m === name)) fail(`one method keeps the name ${name}`);
+  return entries.map(([method, { fields, required }]) => ({
+    ...operation,
+    name: method,
+    body: {
+      ...body,
+      // In the body's order; required as the method states it.
+      fields: body.fields
+        .filter(f => fields.includes(f.name))
+        .map(f => ({ ...f, required: required.includes(f.name) })),
+    },
+  }));
+}
+
 // The fields of the body, flat. A body that is one of several objects (buy or
 // import a phone number) also keeps its variants: a field is required only
 // when every variant requires it.
@@ -378,34 +442,6 @@ function requestBody(node, name, types, fail) {
     ...(s.$ref ? { type: types.use(s, "request", name).name } : {}),
     fields: types.fields(types.resolve(s), "request", name),
   }));
-  // A file that was required and became optional: Go keeps the plain File it
-  // had and leaves a zero File out of the form, so code written for the
-  // required field still compiles and sends the same request. Go writes a
-  // form only from the fields of a form with one variant (form tags).
-  if (encoding === "multipart" && variants.length === 1) {
-    for (const f of variants[0].fields) {
-      const own = types.zero.get(f);
-      if (own?.["x-go-zero-is-absent"] === true && !f.required && isFile(f.type)) {
-        f.goZeroIsAbsent = true;
-        types.zeroHonoured.add(own);
-      }
-    }
-    // The fields that came with another way to call the operation (a web page
-    // address instead of the file). TypeScript keeps the released request
-    // type, the file required, and adds a second one with these fields for an
-    // overload of its own, so the two cannot be mixed and code written for the
-    // released type still compiles. The first of them is required there.
-    const file = variants[0].fields.filter(f => f.goZeroIsAbsent);
-    const others = variants[0].fields.filter(
-      f => types.zero.get(f)?.["x-ts-overload"] === true && !f.required
-    );
-    if (file.length === 1 && others.length) {
-      for (const f of others) {
-        f.tsOverload = true;
-        types.overloadHonoured.add(types.zero.get(f));
-      }
-    }
-  }
   const fields = new Map();
   for (const variant of variants) {
     for (const f of variant.fields) {
@@ -512,11 +548,6 @@ class TypeTable {
   constructor(spec, problems) {
     this.spec = spec;
     this.problems = problems;
-    // x-go-zero-is-absent and x-ts-overload, for this build only: the field
-    // each marked schema gave, and the schemas whose mark an SDK acts on.
-    this.zero = new WeakMap();
-    this.zeroHonoured = new WeakSet();
-    this.overloadHonoured = new WeakSet();
     this.types = new Map(); // SDK name -> type
     this.shapes = new Map(); // SDK name -> its schema, as text
     this.firsts = new Map(); // SDK name -> the first schema read for it
@@ -609,12 +640,7 @@ class TypeTable {
       name => !/^[A-Za-z_]\w*$/.test(name)
     );
     if (odd) this.problems.push(`${where}: ${odd} cannot be a field`);
-    return Object.entries(object.properties ?? {}).map(([name, own]) => {
-      // x-go-zero-is-absent and x-ts-overload are taken off a field's own
-      // schema before the schema is checked; anywhere else they are unknown.
-      const marked = "x-go-zero-is-absent" in own || "x-ts-overload" in own;
-      const { "x-go-zero-is-absent": _, "x-ts-overload": __, ...rest } = own;
-      const schema = marked ? rest : own;
+    return Object.entries(object.properties ?? {}).map(([name, schema]) => {
       const field = {
         name,
         type: this.type(schema, direction, `${where}.${name}`, true),
@@ -623,8 +649,6 @@ class TypeTable {
         deprecated: Boolean(schema.deprecated),
         sensitive: this.sensitive(schema, direction, `${where}.${name}`),
       };
-      // Honoured, or not, by the form it is a field of (requestBody).
-      if (marked) this.zero.set(field, own);
       if (field.sensitive) MARKS.set(field, this.marks(schema));
       else this.decided(schema, direction, `${where}.${name}`, name);
       return field;
