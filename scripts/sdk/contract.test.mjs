@@ -96,6 +96,27 @@ const CASES = {
   ],
   "a Go zero mark on the form itself": [markAt(CREATE_FORM), MISPLACED_MARK],
   "a Go zero mark on the whole spec": [markAt("$"), MISPLACED_MARK],
+  "a TypeScript overload mark without the file's Go zero mark": [
+    ({ overlay }) => {
+      overlay.actions = overlay.actions.filter(a => !a.update?.["x-go-zero-is-absent"]);
+    },
+    /x-ts-overload is read only as true, on an optional field of a form whose file has x-go-zero-is-absent/,
+  ],
+  "a TypeScript overload mark on a JSON body": [
+    ({ overlay }) => {
+      overlay.actions.push({
+        target: "$.components.schemas.PublicAgentDataRetentionUpdatePayload.properties.hours",
+        update: { "x-ts-overload": true },
+      });
+    },
+    /x-ts-overload is read only as true/,
+  ],
+  "a TypeScript overload mark on the whole spec": [
+    ({ overlay }) => {
+      overlay.actions.find(a => a.update?.["x-ts-overload"]).target = "$";
+    },
+    /x-ts-overload is read only as true/,
+  ],
   "a Go zero mark, false, in the spec's info": [
     ({ spec }) => {
       spec.info["x-go-zero-is-absent"] = false;
@@ -661,4 +682,68 @@ test("data retention and refresh are named, sent and retried as the API says", (
     retry: "never",
     type: "KnowledgeSource",
   });
+});
+
+test("the data retention update takes a body of one required, nullable integer", () => {
+  const spec = JSON.parse(FILES[0]);
+  const found = [];
+  applyOverlay(spec, YAML.parse(FILES[1]), found);
+  const model = buildModel(spec, YAML.parse(FILES[2]), found);
+  const { body } = model.operations.find(o => o.name === "agents.data_retention.update");
+  assert.deepEqual(
+    {
+      encoding: body?.encoding,
+      required: body?.required,
+      type: body?.type,
+      fields: body?.fields.map(({ name, type, required }) => ({ name, type, required })),
+    },
+    {
+      encoding: "json",
+      required: true,
+      type: "AgentDataRetentionUpdatePayload",
+      fields: [
+        {
+          name: "hours",
+          type: { kind: "union", of: [{ kind: "integer" }, { kind: "null" }] },
+          required: true,
+        },
+      ],
+    }
+  );
+});
+
+test("a Go zero mark is judged anew in each build", () => {
+  const spec = JSON.parse(FILES[0]);
+  const rows = YAML.parse(FILES[2]);
+  const first = [];
+  applyOverlay(spec, YAML.parse(FILES[1]), first);
+  buildModel(spec, rows, first);
+  assert.deepEqual(first, []);
+  // The same spec objects, now with the marked file required.
+  spec.paths["/v1/agent/knowledge-sources"].post.requestBody.content[
+    "multipart/form-data"
+  ].schema.required = ["source"];
+  const second = [];
+  buildModel(spec, rows, second);
+  assert.match(second.join("\n"), MISPLACED_MARK);
+});
+
+test("TypeScript keeps the released upload type and adds a web page overload", () => {
+  const files = typescript(today());
+  const types = files.get("src/agents/types.ts");
+  const body = name =>
+    types.match(new RegExp(`^export interface ${name} \\{\\n([\\s\\S]*?)^\\}`, "m"))[1];
+  const released = body("KnowledgeSourcesCreateParams");
+  assert.match(released, /^ {4}source: File;$/m);
+  assert.doesNotMatch(released, /^ {4}(url|refresh_frequency)\??:/m);
+  const page = body("KnowledgeSourcesCreateFromUrlParams");
+  assert.match(page, /^ {4}url: string;$/m);
+  assert.match(page, /^ {4}refresh_frequency\?: /m);
+  assert.doesNotMatch(page, /^ {4}source\??:/m);
+  const method = files.get("src/agents/KnowledgeSources.ts");
+  assert.match(
+    method,
+    /create\(\s*request: types\.KnowledgeSourcesCreateFromUrlParams,[^)]*\): ResponsePromise<types\.KnowledgeSource>;\s*create\(\s*request: types\.KnowledgeSourcesCreateParams,[^)]*\): ResponsePromise<types\.KnowledgeSource>;/
+  );
+  assert.doesNotMatch(method, /KnowledgeSourcesCreateParams = \{\}/);
 });

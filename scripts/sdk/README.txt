@@ -48,6 +48,15 @@ read only on the field's own schema, on an optional file, in a
 multipart/form-data body of one variant; any other place, or any value but
 true, fails the check. Python and TypeScript are not changed by it.
 
+x-ts-overload: true, on the optional fields of that same form that came with
+the other way to call it (url and refresh_frequency). TypeScript keeps the
+released request type, the file required and without these fields, and adds a
+second type with them (KnowledgeSourcesCreateFromUrlParams, the first of them
+required) and an overload of its own, so the two cannot be mixed and code
+written for the released type still compiles. Read only where the form's file
+has x-go-zero-is-absent; anywhere else the check fails. Python and Go are not
+changed by it.
+
 What is generated: one thin method per operation, the types (WebhookPayload is
 any webhook, told apart by `event`; not with --only), and
 tests/fixtures/agents.json (testdata/agents.json in Go), which is the same file in
@@ -58,7 +67,7 @@ SDK lists the generated files; the generator does not overwrite one that was
 edited by hand, and `shasum -a 256 -c generated.sha256` finds it.
 
 contract.mjs reads the three files into a model with nothing language-specific
-(but goZeroIsAbsent, above);
+(but goZeroIsAbsent and tsOverload, above);
 typescript.mjs, python.mjs and go.mjs write it out. Python is laid out by the
 ruff of the Python checkout, Go by gofmt. Go's generated names are checked
 against the names the Go checkout already declares, and --only keeps the

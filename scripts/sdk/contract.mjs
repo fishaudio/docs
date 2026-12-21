@@ -182,11 +182,11 @@ export function buildModel(spec, rows, problems) {
   // mark has to end up in an operation's paths: not on a response itself, a
   // paging field, a webhook, a request, or an alias the field does not reach.
   // An x-go-zero-is-absent that Go does not act on is refused the same way.
-  problems.push(...unhonoured(spec));
+  problems.push(...unhonoured(spec, types));
   return { operations, webhooks, types: all };
 }
 
-function unhonoured(spec) {
+function unhonoured(spec, { zeroHonoured, overloadHonoured }) {
   const found = [];
   const seen = new Set();
   const walk = (node, where) => {
@@ -198,8 +198,11 @@ function unhonoured(spec) {
     } else if (node["x-sensitive"] && !honoured) {
       found.push(`${where}: x-sensitive here is not hidden by the SDKs`);
     }
-    if ("x-go-zero-is-absent" in node && !(node["x-go-zero-is-absent"] === true && ZERO_HONOURED.has(node))) {
+    if ("x-go-zero-is-absent" in node && !(node["x-go-zero-is-absent"] === true && zeroHonoured.has(node))) {
       found.push(`${where}: x-go-zero-is-absent is read only as true, on an optional file field of a form`);
+    }
+    if ("x-ts-overload" in node && !(node["x-ts-overload"] === true && overloadHonoured.has(node))) {
+      found.push(`${where}: x-ts-overload is read only as true, on an optional field of a form whose file has x-go-zero-is-absent`);
     }
     for (const [key, value] of Object.entries(node)) walk(value, `${where}/${key}`);
   };
@@ -231,10 +234,6 @@ function stringMap(schema, types) {
 const MARKS = new WeakMap();
 const HONOURED = new WeakSet();
 const TWINS = new WeakMap();
-// x-go-zero-is-absent: the field each marked schema gave, and the schemas whose
-// mark the Go SDK acts on.
-const ZERO = new WeakMap();
-const ZERO_HONOURED = new WeakSet();
 function sensitivePaths(type, byName, fail, seen = new Set()) {
   switch (type.kind) {
     case "ref": {
@@ -385,10 +384,25 @@ function requestBody(node, name, types, fail) {
   // form only from the fields of a form with one variant (form tags).
   if (encoding === "multipart" && variants.length === 1) {
     for (const f of variants[0].fields) {
-      const own = ZERO.get(f);
+      const own = types.zero.get(f);
       if (own?.["x-go-zero-is-absent"] === true && !f.required && isFile(f.type)) {
         f.goZeroIsAbsent = true;
-        ZERO_HONOURED.add(own);
+        types.zeroHonoured.add(own);
+      }
+    }
+    // The fields that came with another way to call the operation (a web page
+    // address instead of the file). TypeScript keeps the released request
+    // type, the file required, and adds a second one with these fields for an
+    // overload of its own, so the two cannot be mixed and code written for the
+    // released type still compiles. The first of them is required there.
+    const file = variants[0].fields.filter(f => f.goZeroIsAbsent);
+    const others = variants[0].fields.filter(
+      f => types.zero.get(f)?.["x-ts-overload"] === true && !f.required
+    );
+    if (file.length === 1 && others.length) {
+      for (const f of others) {
+        f.tsOverload = true;
+        types.overloadHonoured.add(types.zero.get(f));
       }
     }
   }
@@ -498,6 +512,11 @@ class TypeTable {
   constructor(spec, problems) {
     this.spec = spec;
     this.problems = problems;
+    // x-go-zero-is-absent and x-ts-overload, for this build only: the field
+    // each marked schema gave, and the schemas whose mark an SDK acts on.
+    this.zero = new WeakMap();
+    this.zeroHonoured = new WeakSet();
+    this.overloadHonoured = new WeakSet();
     this.types = new Map(); // SDK name -> type
     this.shapes = new Map(); // SDK name -> its schema, as text
     this.firsts = new Map(); // SDK name -> the first schema read for it
@@ -591,10 +610,10 @@ class TypeTable {
     );
     if (odd) this.problems.push(`${where}: ${odd} cannot be a field`);
     return Object.entries(object.properties ?? {}).map(([name, own]) => {
-      // x-go-zero-is-absent is taken off a field's own schema before the
-      // schema is checked; anywhere else it is unknown.
-      const marked = "x-go-zero-is-absent" in own;
-      const { "x-go-zero-is-absent": _, ...rest } = own;
+      // x-go-zero-is-absent and x-ts-overload are taken off a field's own
+      // schema before the schema is checked; anywhere else they are unknown.
+      const marked = "x-go-zero-is-absent" in own || "x-ts-overload" in own;
+      const { "x-go-zero-is-absent": _, "x-ts-overload": __, ...rest } = own;
       const schema = marked ? rest : own;
       const field = {
         name,
@@ -605,7 +624,7 @@ class TypeTable {
         sensitive: this.sensitive(schema, direction, `${where}.${name}`),
       };
       // Honoured, or not, by the form it is a field of (requestBody).
-      if (marked) ZERO.set(field, own);
+      if (marked) this.zero.set(field, own);
       if (field.sensitive) MARKS.set(field, this.marks(schema));
       else this.decided(schema, direction, `${where}.${name}`, name);
       return field;
