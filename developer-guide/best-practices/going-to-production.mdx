@@ -1,0 +1,30 @@
+---
+title: "Going to Production"
+description: "Realtime speech to text at production volume: how sessions are billed and limited, what a refused connection means, keeping a connection open, keys and tokens, one endpoint, request IDs and usage"
+icon: "server"
+---
+
+The seven questions engineers ask before they move realtime speech to text (`wss://api.fish.audio/v1/asr/realtime`) to production, each answered in one line, with the page that holds the details.
+
+| Question | Answer | Details |
+| --- | --- | --- |
+| How is a session billed, and what does it hold? | Per second while the connection is open (or the length of the audio you send, if longer), rounded up per connection. Each open connection holds one concurrency slot until it closes, even while silent. | [Sessions and billing](/api-reference/endpoint/websocket/asr-realtime#sessions-and-billing) |
+| What happens at my limit, or when traffic jumps? | The limit is on connections open at the same time, per team, set by your plan. A connection over it is refused at once with `429` `concurrency_exceeded`, not queued. HTTP responses such as `POST /v1/tts` report `ratelimit-limit-concurrency` and `ratelimit-current-concurrency`; the `101` of a realtime connection does not. | [Concurrent request limits](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits) |
+| What does a refusal during an incident look like? | An HTTP status on the upgrade, before any session starts: retry `429`, `502`, `503` and `504` with backoff, and wait as long as `Retry-After` says when it is sent. | [Refused connections](/api-reference/endpoint/websocket/asr-realtime#refused-connections) |
+| How long does a connection take to open, and how long does it stay open? | About 1 second to open in our tests (TLS and the WebSocket upgrade). It closes after 30 seconds with no message from you (close `4408`); a `keepalive` message or a WebSocket ping resets that. A session lasts up to 3 hours. | [Limits](/api-reference/endpoint/websocket/asr-realtime#limits), [`keepalive`](/api-reference/endpoint/websocket/asr-realtime#keepalive) |
+| How do clients connect without my key, and how do I rotate keys? | Browsers and apps get a single-use `ek-fish-` token that your server mints for each session. Your server can hold several API keys at once: deploy a new key, then delete the old one. | [One-Time Ephemeral Tokens](/developer-guide/getting-started/ephemeral-tokens), [API key types and scopes](/developer-guide/getting-started/api-keys-and-scopes) |
+| Is there a regional endpoint? | No: one host, `api.fish.audio`, for every region. A session cannot be resumed: if a connection drops, open a new one. | [Sessions and billing](/api-reference/endpoint/websocket/asr-realtime#sessions-and-billing) |
+| How do I trace a session and see what it cost? | Log `x-request-id` from the `101` response (the same value as `request_id` in `session_started`) and `x-fish-trace-id`. Read usage per UTC day from `GET /v1/billing/usage`, product `realtime-asr`; a finished session showed up there within a minute in our tests. | [Error handling](/api-reference/errors), [Get billing usage](/api-reference/endpoint/billing/get-billing-usage) |
+
+## One connection per call
+
+Open one connection when a call starts and keep it until the call ends. A connection per utterance pays the opening time before every utterance, rounds each one up to a whole second, and takes a concurrency slot each time it opens.
+
+```text
+call starts   your server opens wss://api.fish.audio/v1/asr/realtime   (about 1 s)
+              → config → session_started
+during call   audio … ; while nobody speaks, keepalive or a WebSocket ping within every 30 s
+call ends     close → billed for the seconds the connection was open
+```
+
+Size your plan by the calls you run at the same time, not by calls per month: each call in progress holds one slot.
