@@ -95,6 +95,13 @@ const CASES = {
     MISPLACED_MARK,
   ],
   "a Go zero mark on the form itself": [markAt(CREATE_FORM), MISPLACED_MARK],
+  "a Go zero mark on the whole spec": [markAt("$"), MISPLACED_MARK],
+  "a Go zero mark, false, in the spec's info": [
+    ({ spec }) => {
+      spec.info["x-go-zero-is-absent"] = false;
+    },
+    MISPLACED_MARK,
+  ],
   "a Go zero mark on a query parameter itself": [
     markAt("$.paths['/v1/agent/knowledge-sources'].get.parameters[?@.name == 'search']"),
     MISPLACED_MARK,

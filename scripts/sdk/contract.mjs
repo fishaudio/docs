@@ -203,7 +203,7 @@ function unhonoured(spec) {
     }
     for (const [key, value] of Object.entries(node)) walk(value, `${where}/${key}`);
   };
-  for (const part of ["paths", "components", "webhooks"]) walk(spec[part], `#/${part}`);
+  walk(spec, "#");
   return found;
 }
 
