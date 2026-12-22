@@ -45,7 +45,8 @@ const (
 
     // DefaultTimeout is the time limit of each HTTP request when WithTimeout
     // is not given. It covers the whole request, the response body included,
-    // except for text to speech over HTTP (TTS.Stream, TTS.Convert): there
+    // except for text to speech over HTTP (TTS.Stream, TTS.Convert,
+    // TTS.StreamWithTimestamps, TTS.ConvertWithTimestamps): there
     // the response headers must arrive within DefaultTimeout, and then the
     // SDK cancels the request only when one Read or Close of the audio has
     // not returned within DefaultTimeout. Each read that returns starts a fresh
@@ -56,7 +57,7 @@ const (
     DefaultTimeout = 240 * time.Second
 
     // Version is the SDK version.
-    Version = "1.14.0" // x-release-please-version
+    Version = "1.15.0" // x-release-please-version
 )
 ```
 
@@ -225,6 +226,14 @@ type ASRConfigureParams struct {
     // Terms replaces the list of terms. nil keeps the current list; an empty,
     // non-nil slice clears it.
     Terms []string
+    // LanguageHints is for transcribe-stream-2 only. It sets the language you
+    // expect from now on, for the turns that open after ASRConfiguredEvent:
+    // Strings("ja") sets it, Strings() clears it and returns to automatic
+    // detection, nil keeps the current hint. An invalid hint changes nothing
+    // (ASRConfiguredEvent.OK is false, with the reason in Message) and the
+    // previous hint stays. ASRConfiguredEvent.Config["language_hints"] shows
+    // the hint in effect ("ja-JP" comes back as "ja").
+    LanguageHints *[]string
 }
 ```
 
@@ -1796,7 +1805,7 @@ WithMaxRetries sets how many times a call of client.Agents, or a GET sent with C
 func WithTimeout(timeout time.Duration) ClientOption
 ```
 
-WithTimeout sets the time limit for each HTTP request, including reading the response body, and wins over the Timeout of a client from WithHTTPClient in either order. WithTimeout\(0\) means no limit. Because the limit covers the body, an audio stream from TTS.Stream or TTS.Convert that lasts longer is cut. Without WithTimeout \(and without a client that has its own Timeout\), text to speech has no total limit: each read of the audio must return within DefaultTimeout \(see DefaultTimeout\).
+WithTimeout sets the time limit for each HTTP request, including reading the response body, and wins over the Timeout of a client from WithHTTPClient in either order. WithTimeout\(0\) means no limit. Because the limit covers the body, an audio stream from TTS.Stream, TTS.Convert, TTS.StreamWithTimestamps or TTS.ConvertWithTimestamps that lasts longer is cut. Without WithTimeout \(and without a client that has its own Timeout\), text to speech has no total limit: each read of the audio must return within DefaultTimeout \(see DefaultTimeout\).
 
 <a id="ConvertParams"></a>
 ## type ConvertParams
@@ -3288,6 +3297,20 @@ type StreamParams struct {
 }
 ```
 
+<a id="TTSAlignment"></a>
+## type TTSAlignment
+
+TTSAlignment is the newest timing snapshot of one text chunk, with times from the start of that chunk's audio.
+
+```go
+type TTSAlignment struct {
+    // Segments are the timings produced so far for the chunk.
+    Segments []TTSTimestampSegment `json:"segments"`
+    // AudioDuration is the number of seconds of the chunk's audio rendered so far.
+    AudioDuration float64 `json:"audio_duration"`
+}
+```
+
 <a id="TTSConfig"></a>
 ## type TTSConfig
 
@@ -3351,6 +3374,15 @@ func (s *TTSService) Convert(ctx context.Context, params *ConvertParams) ([]byte
 
 Convert generates speech from text and returns the complete audio. params must not be nil.
 
+<a id="TTSService.ConvertWithTimestamps"></a>
+### func \(\*TTSService\) ConvertWithTimestamps
+
+```go
+func (s *TTSService) ConvertWithTimestamps(ctx context.Context, params *ConvertParams) (*TTSTimestampResult, error)
+```
+
+ConvertWithTimestamps generates speech from text and returns the complete audio with the time each word is spoken, in seconds from the start of the audio, also for long text that is generated in several chunks. It reads the whole stream of StreamWithTimestamps and returns what that call and the stream return; it is sent once, as StreamWithTimestamps is. params must not be nil.
+
 
 <a id="TTSService.Stream"></a>
 ### func \(\*TTSService\) Stream
@@ -3384,6 +3416,253 @@ defer stop()
 ```
 
 A plain Close there would end the stream with Err\(\) == nil, so audio cut short would look complete.
+
+<a id="TTSService.StreamWithTimestamps"></a>
+### func \(\*TTSService\) StreamWithTimestamps
+
+```go
+func (s *TTSService) StreamWithTimestamps(ctx context.Context, params *StreamParams) (*TTSTimestampStream, error)
+```
+
+StreamWithTimestamps generates speech from text and streams the audio together with the time each word is spoken, from POST /v1/tts/stream/with\-timestamp. It takes the same params as Stream and sends the request as Stream does; params must not be nil.
+
+It returns when the response headers arrive. An HTTP error status is returned here as for Stream, as an \*APIError \(such as \*BadRequestError for an unknown ReferenceID\); so is a success status without an event stream, with its StatusCode and Header \(its body is closed unread\). Iterate the stream with Next and Event, and read the timings so far with Segments; or call Collect for the whole result.
+
+Like Stream, it is sent once: the SDK does not send it again on 408, 429, 5xx or a lost connection, whatever WithMaxRetries says. net/http itself follows a 307 or 308 redirect with the same body; to stop that, pass WithHTTPClient a client whose CheckRedirect returns http.ErrUseLastResponse. Sending it again after the synthesis began can bill it twice.
+
+Close the stream when you stop reading it; cancelling ctx stops it too. Either frees the connection, and no more events arrive after it.
+
+Example:
+
+```go
+func speak(ctx context.Context, client *fishaudio.Client) ([]byte, error) {
+	stream, err := client.TTS.StreamWithTimestamps(ctx, &fishaudio.StreamParams{Text: "Hello, world!"})
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	var audio []byte
+	for stream.Next() {
+		audio = append(audio, stream.Event().Audio...) // or play it here
+		fmt.Println(len(stream.Segments()), "words timed so far")
+	}
+	return audio, stream.Err()
+}
+```
+
+<a id="TTSStreamError"></a>
+## type TTSStreamError
+
+TTSStreamError is returned by a TTSTimestampStream that failed after the response headers arrived; Kind tells why. Find it with errors.As.
+
+```go
+type TTSStreamError struct {
+    // Kind tells why the stream failed; stable, unlike Message.
+    Kind TTSStreamErrorKind
+    // Message is a short English description, for humans.
+    Message string
+    // Header holds the headers of the HTTP response that opened the stream,
+    // for example x-fish-trace-id, to give Fish Audio support.
+    Header http.Header `json:"-"`
+    // Err is the underlying error, if any: why an event cannot be read, the
+    // read error of a broken stream (such as io.ErrUnexpectedEOF), or ctx's
+    // error. errors.Is and errors.As find it.
+    Err error
+}
+```
+
+<a id="TTSStreamError.Error"></a>
+### func \(\*TTSStreamError\) Error
+
+```go
+func (e *TTSStreamError) Error() string
+```
+
+
+
+<a id="TTSStreamError.IsFishAudioError"></a>
+### func \(\*TTSStreamError\) IsFishAudioError
+
+```go
+func (e *TTSStreamError) IsFishAudioError()
+```
+
+IsFishAudioError marks it as an error of the SDK.
+
+<a id="TTSStreamError.Unwrap"></a>
+### func \(\*TTSStreamError\) Unwrap
+
+```go
+func (e *TTSStreamError) Unwrap() error
+```
+
+Unwrap returns the underlying error, if any.
+
+<a id="TTSStreamErrorKind"></a>
+## type TTSStreamErrorKind
+
+TTSStreamErrorKind tells why a text\-to\-speech stream with timestamps failed. Compare it with the constants below; the message is for humans and may change.
+
+```go
+type TTSStreamErrorKind string
+```
+
+<a id="TTSStreamServerError"></a>
+
+```go
+const (
+    // TTSStreamServerError: the API reported an error inside the stream (an
+    // error event).
+    TTSStreamServerError TTSStreamErrorKind = "server_error"
+    // TTSStreamMalformedEvent: the API sent an event the SDK cannot read.
+    TTSStreamMalformedEvent TTSStreamErrorKind = "malformed_event"
+    // TTSStreamIncomplete: the stream stopped in the middle of an event, or
+    // reading it failed (a lost connection, a time limit; Err holds the read
+    // error), so the audio is incomplete.
+    TTSStreamIncomplete TTSStreamErrorKind = "incomplete"
+    // TTSStreamClosed: ctx was cancelled or passed its deadline (Err holds
+    // ctx's error), or Collect could not return the whole result because the
+    // stream was closed before its end.
+    TTSStreamClosed TTSStreamErrorKind = "closed"
+)
+```
+
+<a id="TTSTimestampEvent"></a>
+## type TTSTimestampEvent
+
+TTSTimestampEvent is one event of a TTSTimestampStream.
+
+Audio and timing travel together but are not aligned to each other: Audio is the next piece of the audio file, while Alignment is the newest timing snapshot of text chunk ChunkSeq, which replaces the one before it. The stream does this bookkeeping for you: read TTSTimestampStream.Segments.
+
+```go
+type TTSTimestampEvent struct {
+    // Audio is the next audio bytes. Join them in arrival order for the
+    // complete audio. It can be empty.
+    Audio []byte
+    // Content is the text of the chunk that Alignment describes. Long input
+    // is split into several chunks.
+    Content string
+    // Alignment is the newest timing snapshot of chunk ChunkSeq, or nil when
+    // there is none yet or the API cannot time the text.
+    Alignment *TTSAlignment
+    // ChunkSeq is the index of the text chunk that Content and Alignment describe.
+    ChunkSeq int
+    // ChunkAudioOffsetSec is where that chunk starts in the complete audio, in seconds.
+    ChunkAudioOffsetSec float64
+}
+```
+
+<a id="TTSTimestampResult"></a>
+## type TTSTimestampResult
+
+TTSTimestampResult is the complete audio and the timing of its text.
+
+The API cannot always time the text, for example text that is only punctuation or a sound tag such as "\[sigh\]": the audio is complete then too, but Segments is empty and Duration is absent.
+
+```go
+type TTSTimestampResult struct {
+    // Audio is the complete audio.
+    Audio []byte
+    // Segments are the timings (usually words) in speaking order, in seconds
+    // from the start of Audio.
+    Segments []TTSTimestampSegment
+    // Duration is the length of Audio in seconds as the API reports it with
+    // the timings; absent when the end of the audio has no timings. It is
+    // never measured from the audio.
+    Duration Opt[float64]
+    // Header holds the headers of the HTTP response, for example x-fish-trace-id.
+    Header http.Header `json:"-"`
+}
+```
+
+<a id="TTSTimestampSegment"></a>
+## type TTSTimestampSegment
+
+TTSTimestampSegment is the timing of one piece of text, usually a word without punctuation. Languages written without spaces, such as Chinese, come one character per segment.
+
+```go
+type TTSTimestampSegment struct {
+    // Text is the text the segment covers.
+    Text string `json:"text"`
+    // Start is the start time in seconds.
+    Start float64 `json:"start"`
+    // End is the end time in seconds.
+    End float64 `json:"end"`
+}
+```
+
+<a id="TTSTimestampStream"></a>
+## type TTSTimestampStream
+
+TTSTimestampStream is text\-to\-speech audio with word timings, as the API produces them, from TTSService.StreamWithTimestamps.
+
+Next advances to the next event and Event returns it. When Next returns false, Err tells why: nil after the end of the stream or Close; otherwise a \*TTSStreamError with the response Header, whose Kind says what happened \(see TTSStreamErrorKind\). A lost connection is TTSStreamIncomplete and a cancelled ctx TTSStreamClosed; both wrap the cause, so errors.Is\(err, io.ErrUnexpectedEOF\) or errors.Is\(err, context.Canceled\) still hold.
+
+A stream is read by one goroutine at a time. Close may be called from another goroutine: a waiting Next then returns false. Once Close has returned or ctx is done, Next never returns true again, also for events already received, and Err does not change after Close.
+
+```go
+type TTSTimestampStream struct {
+    // Header holds the headers of the HTTP response that opened the stream,
+    // for example x-fish-trace-id. It stays readable after the stream is
+    // closed or has failed.
+    Header http.Header `json:"-"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="TTSTimestampStream.Close"></a>
+### func \(\*TTSTimestampStream\) Close
+
+```go
+func (s *TTSTimestampStream) Close() error
+```
+
+Close cancels the request and closes the connection. It is safe to call more than once and from another goroutine than the one reading: a Next waiting meanwhile returns false at once, also with timeouts disabled. Once Close has returned, Next returns false and Err does not change.
+
+<a id="TTSTimestampStream.Collect"></a>
+### func \(\*TTSTimestampStream\) Collect
+
+```go
+func (s *TTSTimestampStream) Collect() (*TTSTimestampResult, error)
+```
+
+Collect reads the whole stream and returns the complete audio with the final timings, and closes the stream. Call it once, instead of Next: once Next has been called it returns an error, because events already read are no longer available, and leaves the stream open, so close it. While it runs, Next returns false and Collect then returns an error. A stream closed before its end returns a \*TTSStreamError of kind TTSStreamClosed, never part of the audio as a result. On any error it returns no result.
+
+<a id="TTSTimestampStream.Err"></a>
+### func \(\*TTSTimestampStream\) Err
+
+```go
+func (s *TTSTimestampStream) Err() error
+```
+
+Err returns the error that ended the stream, or nil. It is safe to call from any goroutine.
+
+<a id="TTSTimestampStream.Event"></a>
+### func \(\*TTSTimestampStream\) Event
+
+```go
+func (s *TTSTimestampStream) Event() TTSTimestampEvent
+```
+
+Event returns the event that the last successful Next advanced to. It is yours: changing it does not change the stream's timings.
+
+<a id="TTSTimestampStream.Next"></a>
+### func \(\*TTSTimestampStream\) Next
+
+```go
+func (s *TTSTimestampStream) Next() bool
+```
+
+Next advances to the next event. It returns false at the end of the stream, after Close, on an error, and while Collect reads the stream; check Err then.
+
+<a id="TTSTimestampStream.Segments"></a>
+### func \(\*TTSTimestampStream\) Segments
+
+```go
+func (s *TTSTimestampStream) Segments() []TTSTimestampSegment
+```
+
+Segments returns the timings received so far, in speaking order, with times from the start of the complete audio. Later events can still correct the last entries: call it again after each event instead of keeping an earlier copy.
 
 <a id="TrainMode"></a>
 ## type TrainMode
