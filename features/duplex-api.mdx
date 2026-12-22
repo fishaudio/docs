@@ -435,9 +435,9 @@ Pass the initial list when you open the call. To update it, pass the full list a
 | JavaScript | `keyterms` on `duplex.converse()` | `await call.setKeyterms(terms)`  |
 | Go         | `DuplexParams.Keyterms`           | `stream.SetKeyterms(ctx, terms)` |
 
-## Audio-only turns (your own STT or audio-in LLM) {#audio-only-turns-for-audio-in-llms}
+<h2 id="audio-only-turns-for-audio-in-llms">Audio-only turns (your own STT or audio-in LLM)</h2>
 
-To use your own speech recognizer, or an LLM that reads caller audio directly, set `turns.transcription: false` in `session.start`. Each turn event then says where the turn is in the audio you sent, and you cut that piece out of your own copy. Fish skips speech-to-text transcription and runs server-side audio turn detection while continuing to stream caller audio directly to the voice model — preserving autonomous backchannels, prosody, and barge-in interruption handling.
+To use your own speech recognizer, or an LLM that reads caller audio directly, set `turns.transcription: false` in `session.start`. `turn.eager` and `turn.committed` then say where the turn is in the audio you sent, and you cut that piece out of your own copy. Fish skips speech-to-text transcription and runs server-side audio turn detection while continuing to stream caller audio directly to the voice model — preserving autonomous backchannels, prosody, and barge-in interruption handling.
 
 ```json
 {
@@ -461,9 +461,9 @@ To use your own speech recognizer, or an LLM that reads caller audio directly, s
 - **`turns.eagerness`** (`"default"` or `"low"`, optional): Accepted only when `turns.transcription` is `false` (sending `eagerness` with `transcription: true` fails with `invalid_session_start`). `"default"` favors lower turn-end latency; `"low"` waits longer before ending a turn.
 - **`audio_start_ms` and `audio_end_ms`**: Integer offsets on `turn.eager` and `turn.committed` (and `audio_start_ms` on `turn.speech_started`), measured in milliseconds from sample 0 of the `audio` frames sent to the server — including frames sent before `session.started`, audio sent during `listen.pause`, and any silence frames inserted by an SDK, while excluding server-generated keepalives. (When `turns.transcription` is `true`, these fields are `null`.)
 
-Keep a copy of every `audio` frame you send, silence included, and turn off the silence the SDK adds: `silence_fill=False` in Python, `silenceFill: false` in JavaScript, `DisableSilenceFill: true` in Go. Send silence yourself while the caller is quiet: the session closes after 30 seconds without audio.
+Keep a copy of every `audio` frame you send, silence included, and turn off the silence the SDK adds: `silence_fill=False` in Python, `silenceFill: false` in JavaScript, `DisableSilenceFill: true` in Go. Send silence yourself while the caller is quiet: the session closes after 30 seconds without audio (300 during `listen.pause`).
 
-Slice `[audio_start_ms, audio_end_ms]` when `turn.eager` or `turn.committed` arrives, pass that audio slice to your recognizer or audio-in LLM, and stream the reply text back over `reply.text` (with `for: eager_id` during speculative eager turns). Cancel in-flight speculative generation on `turn.resumed`, and reconcile interrupted replies using `reply.done.heard_text` as in transcribed mode.
+Slice `[audio_start_ms, audio_end_ms)` when `turn.eager` or `turn.committed` arrives, pass that audio slice to your recognizer or audio-in LLM, and stream the reply text back over `reply.text` (with `for: eager_id` during speculative eager turns). Cancel in-flight speculative generation on `turn.resumed`, and reconcile interrupted replies using `reply.done.heard_text` as in transcribed mode.
 
 ### Use your own speech recognizer
 
@@ -490,7 +490,8 @@ def transcribe_with_your_stt(pcm: bytes) -> str:
 def caller_audio():
     with open("question.pcm", "rb") as f:
         for _ in range(1500):
-            chunk = f.read(640) or bytes(640)  # 20 ms
+            # 20 ms, padded with silence
+            chunk = f.read(640).ljust(640, b"\0")
             sent.extend(chunk)
             yield chunk
             if hang_up.wait(0.02):
@@ -542,8 +543,9 @@ async function transcribeWithYourStt(pcm) {
 async function* callerAudio() {
   const pcm = await readFile("question.pcm");
   for (let i = 0; i < 1500 && !hungUp; i++) {
-    let chunk = pcm.subarray(i * 640, (i + 1) * 640); // 20 ms
-    if (chunk.length === 0) chunk = Buffer.alloc(640);
+    // 20 ms, padded with silence
+    const chunk = Buffer.alloc(640);
+    chunk.set(pcm.subarray(i * 640, (i + 1) * 640));
     sent.push(chunk);
     yield chunk;
     await sleep(20);
@@ -634,7 +636,8 @@ func main() {
 		// The question, then silence until you hang up,
 		// 30 s at most
 		for i := 0; i < 1500*640; i += 640 {
-			chunk := make([]byte, 640) // 20 ms
+			// 20 ms, padded with silence
+			chunk := make([]byte, 640)
 			if i < len(question) {
 				copy(chunk, question[i:])
 			}
@@ -685,7 +688,8 @@ func main() {
 
 - **Other sample rates:** 16-bit mono PCM is 16 bytes per ms at 8 kHz and 48 at 24 kHz.
 - **In a real call:** run your recognizer in a task or goroutine, like your LLM, so that the loop keeps reading events.
-- **Faster replies:** with `turns.eager` on, transcribe the `turn.eager` slice. When `turn.committed` carries that `eager_id` as `approved_eager_id`, reuse the text: its slice usually only ends a little later.
+- **Faster replies:** you can transcribe the `turn.eager` slice early, but `turn.committed` often ends later. Reuse the eager text only if both offsets are equal; otherwise transcribe the committed slice.
+- **Long calls:** drop audio from before the last committed turn, and subtract the milliseconds you dropped from later offsets.
 
 ## Choose a voice
 
