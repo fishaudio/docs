@@ -10,7 +10,7 @@ From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudi
 | -------------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
 | `APIError`                 | base for error responses and refused handshakes         | `.status`, `.message`, `.body`, `.headers`             |
 | `BadRequestError`          | 400 (bad parameter, unknown `reference_id`); 1.10.0+    | (APIError)                                             |
-| `AuthenticationError`      | 401 (bad/missing key)                                   | (APIError)                                             |
+| `AuthenticationError`      | 401 (bad key; a missing key raises `ValueError` when the client is made) | (APIError)                                             |
 | `PaymentRequiredError`     | 402 (no API credit); 1.10.0+                            | (APIError)                                             |
 | `PermissionError`          | 403                                                     | (APIError)                                             |
 | `NotFoundError`            | 404 (e.g. `voices.get()` with an unknown id)            | (APIError)                                             |
