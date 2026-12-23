@@ -606,7 +606,7 @@ These values are examples, not a server guarantee. If a long request fails with 
 
 ### Request IDs
 
-The Pro models return a unique `request_id` in the response body, both on success and on their own errors, and the same value in the `x-request-id` response header. Platform and network-edge errors do not carry it. Log it, and include it when you contact support. The Python SDK returns it as `result.request_id` (`fish-audio-sdk` 1.4.0 or later); on an error, read it from the error body as shown in [Errors](#errors).
+The Pro models return a unique `request_id` in the response body, both on success and on their own errors, and the same value in the `x-request-id` response header. Platform and network-edge errors do not carry it. Log it, and include it when you contact support. The Python SDK returns it as `result.request_id` (`fish-audio-sdk` 1.4.0 or later), and on an error as `e.request_id` (1.13.0 or later), as shown in [Errors](#errors).
 
 ### Errors
 
@@ -628,21 +628,15 @@ The error body depends on where the error comes from:
 
 Retry 429 and 5xx responses with exponential backoff; 429 responses have no `Retry-After` header. Do not retry other 4xx responses; change the request first. New `code` values may be added; handle unknown codes by HTTP status. See the [API reference](/api-reference/endpoint/openapi-v1/speech-to-text#errors) for every status and code.
 
-With the Python SDK, a failed request raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx; since `fish-audio-sdk` 1.10.0 also `BadRequestError` for 400, and `e.trace_id` and `e.error_code` for support). A request that gets no response raises `APIConnectionError` since 1.10.0 (httpx's own error before). `e.status` is the HTTP status, and `e.body` is the raw response body, where Pro model errors carry `code` and `request_id`:
+With the Python SDK, a failed request raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx; since `fish-audio-sdk` 1.10.0 also `BadRequestError` for 400, and `e.trace_id` and `e.error_code` for support). A request that gets no response raises `APIConnectionError` since 1.10.0 (httpx's own error before). `e.status` is the HTTP status, `e.error_code` the `code` of a Pro model error (since 1.22.0), and `e.request_id` its `request_id` (since 1.13.0); each is `None` when the error has none:
 
 ```python
-import json
-
 from fishaudio.exceptions import APIError
 
 try:
     result = client.asr.transcribe(audio=audio_bytes, model="transcribe-2-pro")
 except APIError as e:
-    try:
-        error = json.loads(e.body or "{}")
-    except ValueError:
-        error = {}  # for example, an error without a JSON body
-    print(e.status, error.get("code"), error.get("request_id"))
+    print(e.status, e.error_code, e.request_id)  # 400 invalid_audio 5f0c7e2a-...
     raise
 ```
 

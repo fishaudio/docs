@@ -149,7 +149,7 @@ for attempt in range(5):
 
 ## Handling errors in the SDKs
 
-The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0.21.0 (JavaScript) and `fish-audio-go` v1.12.0 (Go).
+The tables show the errors from `fish-audio-sdk` 1.22.0 (Python), `fish-audio` 0.21.0 (JavaScript) and `fish-audio-go` v1.16.0 (Go).
 
 <Tabs>
   <Tab title="Python">
@@ -181,7 +181,7 @@ The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0
     | `422` | `UnprocessableEntityError` |
     | `429` | `TooManyRequestsError` |
     | `5xx` | `ServerError` |
-    | Any other status | `APIError` (`425`: `TooEarlyError`) |
+    | Any other status, also a redirect the SDK does not follow | `APIError` (`425`: `TooEarlyError`) |
     | Base of the classes above | `APIError`, a `FishAudioError` |
     | Connection failure on any HTTP method | `FishAudioConnectionError`, a `FishAudioError` with no `statusCode` |
     | Timeout before headers or while reading a successful, buffered response | `FishAudioTimeoutError`, a `FishAudioError` with no `statusCode` |
@@ -201,14 +201,14 @@ The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0
     | `422` | `*ValidationError` |
     | `429` | `*RateLimitError` |
     | `5xx` | `*ServerError` |
-    | Any other status | `*APIError` |
+    | Any other status; on HTTP calls also a redirect `net/http` did not follow | `*APIError` |
     | Base of the types above | `*APIError`, found with `errors.As` |
     | Network failure | `*APIConnectionError`, found with `errors.As`; not an `*APIError` |
     | Timeout | `*APIConnectionError` with `Timeout()` true. When your `ctx` ends the call, you get the context's error (`context.Canceled` or `context.DeadlineExceeded`), not an `*APIConnectionError`: check `ctx.Err()` first |
   </Tab>
 </Tabs>
 
-The classes for `400`, `402` and `422` and the connection errors are in Python since `fish-audio-sdk` 1.10.0; before, those statuses raised `APIError` and a connection failure raised httpx's own error. `ConflictError` (`409`) is in Python since 1.13.0 and in JavaScript since `fish-audio` 0.11.0. JavaScript has a class per status since `fish-audio` 0.6.0, and Go has `*BadRequestError` and `*PaymentRequiredError` since `fish-audio-go` v1.7.0 (before, `400` and `402` returned `*APIError`), and `*APIConnectionError` since v1.9.0 (before, a connection failure returned the `net/http` error, wrapped). The base class carries the status and the response body: in Python, `e.status` and `e.body`, the raw text; in Go, `StatusCode` and `Body`, the raw text; in JavaScript, `err.statusCode` and `err.body`, the parsed JSON when the response is JSON; for any other response it may not be an object, so check it before you read fields.
+The classes for `400`, `402` and `422` and the connection errors are in Python since `fish-audio-sdk` 1.10.0; before, those statuses raised `APIError` and a connection failure raised httpx's own error. `ConflictError` (`409`) is in Python since 1.13.0 and in JavaScript since `fish-audio` 0.11.0. JavaScript has a class per status since `fish-audio` 0.6.0, and `APIError` since 0.21.0 (before, the status classes extended `FishAudioError` directly, and any other status gave a plain `FishAudioError`). Go has `*BadRequestError` and `*PaymentRequiredError` since `fish-audio-go` v1.7.0 (before, `400` and `402` returned `*APIError`), `*APIConnectionError` since v1.9.0 (before, a connection failure returned the `net/http` error, wrapped), and since v1.16.0 an `*APIError` for a redirect `net/http` did not follow (before, text to speech could return its body as audio). The base class carries the status and the response body: in Python, `e.status` and `e.body`, the raw text; in Go, `StatusCode` and `Body`, the raw text; in JavaScript, `err.statusCode` and `err.body`, the parsed JSON when the response is JSON; for any other response it may not be an object, so check it before you read fields.
 
 <CodeGroup>
 ```python Python
@@ -271,15 +271,15 @@ try {
 
 ### Read the machine code
 
-Every status error carries what the API sent besides the status. For a refused WebSocket upgrade, Python keeps no body and Go at most 1,024 bytes of it, so read the status and headers there:
+Every status error carries what the API sent besides the status. The machine code is the `x-fish-error-code` header, else the body's `reason`, else its `code`, such as `invalid_audio`. It and the trace ID are set only when the value is a short plain token; the headers and `reason` keep the values as sent. For a refused WebSocket upgrade, Python keeps no body and Go at most 1,024 bytes of it, so read the status and headers there:
 
 <Tabs>
   <Tab title="Python">
     | What | Attribute |
     |---|---|
     | Response headers | `e.headers` |
-    | Machine code: `x-fish-error-code`, else body `reason` or `code` | `e.error_code` |
-    | `x-fish-trace-id` | `e.trace_id` |
+    | Machine code | `e.error_code`; the body is read since 1.22.0, before only the header |
+    | Trace ID (`x-fish-trace-id`) | `e.trace_id` |
     | Body `reason`, else `code` | `e.reason` |
     | Wait asked for, in seconds | `e.retry_after` |
     | Request ID | `e.request_id` |
@@ -289,8 +289,8 @@ Every status error carries what the API sent besides the status. For a refused W
     | What | Property |
     |---|---|
     | Response headers | `err.rawResponse?.headers` |
-    | Machine code: `x-fish-error-code`, else body `reason` or `code` | `err.errorCode` |
-    | `x-fish-trace-id` | `err.traceId` |
+    | Machine code | `err.errorCode`, since 0.21.0 |
+    | Trace ID (`x-fish-trace-id`) | `err.traceId`, since 0.21.0 |
     | Body `reason`, else `code` | `err.reason` |
     | Wait asked for, in seconds | `err.retryAfter` |
     | Request ID | `err.requestId` |
@@ -300,8 +300,8 @@ Every status error carries what the API sent besides the status. For a refused W
     | What | Field of `*APIError` |
     |---|---|
     | Response headers | `Header` |
-    | Machine code: `x-fish-error-code`, else body `reason` or `code` | `ErrorCode` |
-    | `x-fish-trace-id` | `TraceID` |
+    | Machine code | `ErrorCode`, since v1.16.0 |
+    | Trace ID (`x-fish-trace-id`) | `TraceID`, since v1.16.0 |
     | Body `reason`, else `code` | `Reason` |
     | Wait asked for | `RetryAfter.Get()`, a `time.Duration` |
     | Request ID | `RequestID` |
