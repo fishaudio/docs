@@ -49,7 +49,7 @@ curl --request POST https://api.fish.audio/v1/agent/sessions \
   --data '{
     "agent_id": "YOUR_AGENT_ID",
     "end_user_id": "user_42",
-    "timezone": "Asia/Tokyo",
+    "overrides": { "conversation": { "timezone": "Asia/Tokyo" } },
     "dynamic_variables": { "name": "Ada" }
   }'
 ```
@@ -65,7 +65,8 @@ app.post("/api/voice-session", async (req, res) => {
     body: JSON.stringify({
       agent_id: "YOUR_AGENT_ID",
       end_user_id: req.user.id,
-      timezone: req.user.timezone, // IANA name, like "Asia/Tokyo"
+      // IANA name, like "Asia/Tokyo"
+      overrides: { conversation: { timezone: req.user.timezone } },
       dynamic_variables: { name: req.user.name },
     }),
   });
@@ -88,7 +89,8 @@ def create_voice_session(end_user_id: str, name: str, timezone: str) -> dict:
         json={
             "agent_id": "YOUR_AGENT_ID",
             "end_user_id": end_user_id,
-            "timezone": timezone,  # IANA name, like "Asia/Tokyo"
+            # IANA name, like "Asia/Tokyo"
+            "overrides": {"conversation": {"timezone": timezone}},
             "dynamic_variables": {"name": name},
         },
     )
@@ -98,7 +100,7 @@ def create_voice_session(end_user_id: str, name: str, timezone: str) -> dict:
 
 </CodeGroup>
 
-`timezone` overrides the agent's configured timezone for this session, so the agent speaks in your user's local date and time. The default is UTC: see [Time & timezone](/agents/build/time-timezone).
+`overrides.conversation.timezone` sets the timezone for this session, so the agent speaks in your user's local date and time. The default is UTC: see [Time & timezone](/agents/build/time-timezone).
 
 On the client, fetch the token from your backend and pass it to the SDK unchanged:
 
@@ -127,7 +129,7 @@ More on what the SDK can do once connected is in the [Web SDK](/agents/deploy/we
 | ------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `agent_id`          | string, required  | The agent to talk to. It must have a [published version](/agents/deploy/versions-publishing).                                                                                                                                                                                             |
 | `name`              | string, optional  | Display name for this session in the console's Conversations list, up to 128 characters. Omit it to show the session's start time instead. API-key requests only: keyless (public) creation rejects it with `400`.                                                                       |
-| `overrides`         | object, optional  | Replace parts of the published configuration for this session. See [Overrides](#overrides).                                                                                                                                                                                              |
+| `overrides`         | object, optional  | Changes the agent's configuration for this session. See [Overrides](#overrides).                                                                                                                                                                                                        |
 | `dynamic_variables` | object, optional  | Up to 50 entries of string, number, or boolean values, substituted into `{{placeholders}}`. See [Dynamic variables](/agents/build/dynamic-variables).                                                                                                                                     |
 | `tool_events`       | boolean, optional | Stream tool lifecycle events (`toolCallStarted` / `toolCallCompleted` / `toolCallFailed`) to the client. Default `true`; set `false` to keep tool inputs and outputs off the client.                                                                                                      |
 | `end_user_id`       | string, optional  | Your identifier for the end user, up to 256 characters. Stored on the session, returned on [session queries](/agents/monitor/conversation-history) where you can also filter by it, and echoed in [webhook](/agents/monitor/webhooks) payloads and [custom LLM](/agents/build/custom-llm) requests. |
@@ -142,54 +144,48 @@ Unknown fields (top-level or inside `overrides`) are rejected with `422`.
 
 ## Overrides
 
-`overrides` replaces parts of the agent's published configuration for one session:
-
-| Field                  | Type                                     | Effect for this session                                                                                                                                                                                           |
-| ---------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `first_message`        | string, up to 10,000 characters          | The agent opens with exactly this text, spoken verbatim, whatever first-message mode the configuration sets. `{{placeholders}}` render inside it.                                                                |
-| `first_message_prompt` | string, up to 10,000 characters          | Instructions the agent generates its opener from, replacing the configured first-message behavior. `{{placeholders}}` render inside it. Mutually exclusive with `first_message`: sending both is `422`.          |
-| `first_message_start`  | `agent_first` or `wait_for_caller`       | When the first message starts for this session, in place of the agent's `prompt.first_message_start`. See [When the first message starts](/agents/build/configuration#when-the-first-message-starts). |
-| `first_message_max_wait_ms` | integer, 1000–5000                 | How long the agent waits for the caller before speaking anyway, in place of the agent's `prompt.first_message_max_wait_ms`. Only applies with `wait_for_caller`. |
-| `first_message_interruptible` | boolean or `null`               | Whether the caller can interrupt the first message in this session, in place of the agent's `prompt.first_message_interruptible`. `true` or `false` changes it for this session, and `false` plays it to the end. Omitted or `null` keeps the agent's own setting. See [Interrupting the first message](/agents/build/configuration#interrupting-the-first-message). |
-| `system_prompt`        | string, up to 64,000 tokens (32,000 on `google/gemma-4-26b-a4b-it`) | Replaces the configured system prompt entirely, under the cap of the agent's model. `{{placeholders}}` render inside it. |
-| `voice_id`             | string                                   | The voice the agent speaks with: any [voice model id](/agents/build/voice-language#use-any-voice-model) from the Voice Library. Voices bias pronunciation toward their own language, so pair it with `language`. |
-| `language`             | the code of one of the [52 supported languages](/agents/build/voice-language#speaking-language) | Pins
- the conversation language, taking precedence over the configured [speaking language](/agents/build/voice-language#speaking-language).                                                                        |
-| `asr.model`            | one of the [speech recognition models](/agents/build/voice-language#speech-recognition-model) | The model that transcribes the caller, in place of the agent's `asr.model`. Nested like the agent's `asr` configuration: `"asr": { "model": "deepgram:nova-3" }`. |
-| `llm.fallback`         | object, same shape as the agent's [`llm.fallback`](/agents/build/llm-fallback) | Replaces the agent's fallback configuration for this session. Each `custom` entry carries its own `api_key`. Needs an API key session and `llm.fallback` in the agent's `overrides_allowed`. |
-
-`first_message_start`, `first_message_max_wait_ms`, and `first_message_interruptible` share the `first_message` override switch: they are accepted whenever `first_message` is, and there is no separate entry for them. They change only how the first message starts and whether it can be interrupted, not what it says, so they work alongside `first_message`, `first_message_prompt`, or the agent's configured opener. If an override makes the start `wait_for_caller` while the agent's first message is `off`, the request is rejected with `422`.
+`overrides` changes the agent's configuration for one session. The published agent stays the same.
 
 ```json
 {
   "agent_id": "YOUR_AGENT_ID",
   "overrides": {
-    "first_message": "Welcome back, {{name}}, picking up where we left off.",
-    "voice_id": "802e3bc2b27e49c2995d23ef70e6ac89",
-    "language": "ja"
-  }
-}
-```
-
-`llm.fallback` is nested one level deeper. It has the same shape as the agent's own [`llm.fallback`](/agents/build/llm-fallback):
-
-```json
-{
-  "agent_id": "YOUR_AGENT_ID",
-  "overrides": {
-    "llm": {
-      "fallback": {
-        "mode": "manual",
-        "models": [{ "model": "google/gemini-3.8-flash" }]
-      }
+    "prompt": {
+      "first_message": "Welcome back, {{name}}, picking up where we left off."
+    },
+    "voice": {
+      "voice_id": "802e3bc2b27e49c2995d23ef70e6ac89",
+      "speaking_language": "ja"
     }
   }
 }
 ```
 
-On [public agents](/agents/deploy/public-agents), keyless (browser-created) sessions may override only `language` and `voice_id`. The prompt-shaping fields are rejected with `400` regardless of the agent. Create the session from your backend to use them.
+- **Shape**: Fields are nested the same way as in the [agent configuration](/agents/build/configuration#config-sections). Send only the fields you want to change.
+- **Fields**: For the full list, see [Update draft config](/api-reference/endpoint/agent/update-draft-config).
+- **Inbound calls**: The [inbound call webhook](/agents/monitor/webhooks#response) can return the same object.
+- **Reading it back**: The session returns what it overrode. See [Session overrides](/agents/monitor/conversation-history#session-overrides).
 
-Everything else on the request is not an override: `dynamic_variables`, `timezone`, `record_audio`, and `tool_events` are separate top-level fields. Session length is not settable per session: `max_duration_seconds` comes from the agent's [conversation configuration](/agents/build/configuration#call-duration).
+### What you can override
+
+- **Can override**: `prompt`, `voice`, `asr`, `llm`, `conversation`, `guardrails`, `context`, and `tools.system_tools`.
+- **Cannot override**: `variables`, `analysis`, `webhooks`, `knowledge_base`, and the other `tools` fields. These are rejected with `422`.
+- **Needs the `agents:write` scope**: `llm.custom`, `llm.fallback`, and `conversation.transfer_destinations`. A key without it gets `403`.
+
+### Null values
+
+`null` works the same way as in a config update.
+
+- **Most fields**: `null` is the same as leaving the field out. The session keeps the agent's value.
+- **Fields that reset on `null`**: Some fields take `null` as "back to the default". For example, `llm.custom: null` runs the session on a [platform model](/agents/build/custom-llm), and `voice.background_sound: null` turns the [background sound](/agents/build/background-sound-voice-effect) off.
+
+### Public sessions
+
+Sessions created without an API key on a [public agent](/agents/deploy/public-agents) can override less.
+
+- **Can override**: `voice.voice_id` when the agent's `overrides_allowed` includes `voice_id`, and `voice.speaking_language` when it includes `language`.
+- **Cannot override**: Everything else. The request is rejected with `400`. Create the session from your backend to use other overrides.
+- **Timezone and context**: Send these as the top-level `timezone` and `context` fields.
 
 ## Response
 
@@ -246,10 +242,10 @@ Session creation fails with standard HTTP statuses; the SDK surfaces them as a `
 
 | Status | Meaning                                                                                                                                       |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | A keyless (public-agent) request sent an override [public sessions don't accept](#overrides), or a `name`.                                    |
+| `400`  | A keyless (public-agent) request sent an override [public sessions don't accept](#public-sessions), or a `name`, `record_audio`, or `llm_extra_body`. |
 | `401`  | Invalid API key. A request with no `Authorization` header at all is treated as a public-agent request instead.                                |
 | `402`  | Quota exceeded.                                                                                                                               |
-| `403`  | Public-agent request rejected: the agent is not public, or the page's `Origin` is not on the allow-list.                                      |
+| `403`  | Public-agent request rejected: the agent is not public, or the page's `Origin` is not on the allow-list. With an API key: an [override](#what-you-can-override) that needs the `agents:write` scope. |
 | `409`  | Conflict: most commonly the agent has no published version yet. [Publish](/agents/deploy/versions-publishing) to resolve.                    |
 | `422`  | The request body failed validation: an unknown field, an unsupported `language` code, an invalid `timezone`, or an invalid dynamic variable. |
 | `429`  | Every [concurrent line](/agents/pricing#concurrent-calls) of the team is in use (the code `concurrency_limit_exceeded`, with `retry_after`), or a public-agent request exceeded the per-agent or per-IP rate limit. |
