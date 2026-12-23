@@ -13,7 +13,7 @@ import { AudioTranscript } from '/snippets/audio-transcript.jsx';
 
 [LiveKit Agents](https://github.com/livekit/agents) is an open source framework for building real-time voice and multimodal AI agents. It handles streaming audio pipelines, turn detection, interruptions, and LLM orchestration so you can focus on your agent's behavior.
 
-Fish Audio integrates with LiveKit through the `fishaudio` plugin, providing text-to-speech synthesis with support for both chunked and real-time WebSocket streaming modes. The Python plugin also has speech to text: `STT()` in `AgentSession(stt=...)`, on `transcribe-stream-2` by default (`transcribe-stream-1` in 1.9.0 and earlier).
+Fish Audio integrates with LiveKit through the `fishaudio` plugin, providing text-to-speech synthesis with support for both chunked and real-time WebSocket streaming modes. The Python plugin also has speech to text: `STT()` in `AgentSession(stt=...)`, on `transcribe-stream-2` by default since 1.9.1.
 
 ## Prerequisites
 
@@ -56,7 +56,7 @@ tts = TTS(
 | Parameter | Description |
 |-----------|-------------|
 | `api_key` | Your Fish Audio API key (or use `FISH_API_KEY` env var) |
-| `model` | TTS model/backend to use (default: `s3-pro` in plugin releases after 1.9.0, `s2.1-pro` in 1.9.0 and earlier) |
+| `model` | TTS model/backend to use (default since 1.9.1: `s3-pro`) |
 | `voice_id` | Voice model ID from the [Fish Audio library](https://fish.audio/discovery/) (the API calls it `reference_id`) |
 | `output_format` | Audio format: `pcm`, `mp3`, `wav`, or `opus` (default: `wav`) |
 | `sample_rate` | Audio sample rate in Hz (default: `24000` for `wav` and `pcm`, `32000` for `mp3`, `48000` for `opus`) |
@@ -65,14 +65,36 @@ tts = TTS(
 
 ### Streaming modes
 
-The plugin supports two synthesis modes:
+In an agent, pass `tts` to `AgentSession(tts=tts)`, which streams for you. In your own script, the plugin has two synthesis modes:
 
 ```python
-# Chunked (non-streaming) synthesis
-stream = tts.synthesize("Hello, world!")
+import asyncio
 
-# Real-time WebSocket streaming
-stream = tts.stream()
+from livekit.agents import utils
+from livekit.plugins.fishaudio import TTS
+
+
+async def main():
+    # Outside a LiveKit agent, open the HTTP session yourself
+    async with utils.http_context.open():
+        tts = TTS(voice_id="933563129e564b19a115bedd57b7406a")
+
+        # Chunked: the whole text in one request
+        async for audio in tts.synthesize("Hello, world!"):
+            print("chunked:", audio.frame.duration)
+
+        # WebSocket: send text as you get it
+        async with tts.stream() as stream:
+            stream.push_text("Hello, ")
+            stream.push_text("world!")
+            stream.end_input()
+            async for audio in stream:
+                print("streamed:", audio.frame.duration)
+
+        await tts.aclose()
+
+
+asyncio.run(main())
 ```
 
 ## Realtime model
@@ -88,7 +110,7 @@ import { voice } from "@livekit/agents";
 import { realtime } from "@livekit/agents-plugin-fishaudio";
 
 const session = new voice.AgentSession({
-  llm: new realtime.RealtimeModel({ voice: "your_voice_model_id" }),
+  llm: new realtime.RealtimeModel({ voice: "933563129e564b19a115bedd57b7406a" }),
 });
 ```
 
@@ -101,7 +123,7 @@ from livekit.agents import AgentSession
 from livekit.plugins.fishaudio import realtime
 
 session = AgentSession(
-    llm=realtime.RealtimeModel(voice="your_voice_model_id"),
+    llm=realtime.RealtimeModel(voice="933563129e564b19a115bedd57b7406a"),
 )
 ```
 
