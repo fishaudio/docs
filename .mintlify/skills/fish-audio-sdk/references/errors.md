@@ -10,7 +10,7 @@ From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudi
 | -------------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
 | `APIError`                 | base for error responses and refused handshakes         | `.status`, `.message`, `.body`, `.headers`             |
 | `BadRequestError`          | 400 (bad parameter, unknown `reference_id`); 1.10.0+    | (APIError)                                             |
-| `AuthenticationError`      | 401 (bad/missing key)                                   | (APIError)                                             |
+| `AuthenticationError`      | 401 (bad key; a missing key raises `ValueError` when the client is made) | (APIError)                                             |
 | `PaymentRequiredError`     | 402 (no API credit); 1.10.0+                            | (APIError)                                             |
 | `PermissionError`          | 403                                                     | (APIError)                                             |
 | `NotFoundError`            | 404 (e.g. `voices.get()` with an unknown id)            | (APIError)                                             |
@@ -23,6 +23,7 @@ From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudi
 | `WebSocketError`           | the server ended or closed a realtime TTS stream early  | —                                                      |
 | `WebSocketConnectionError` | a realtime stream lost its connection; 1.10.0+          | subclass of `WebSocketError` and `APIConnectionError`  |
 | `ASRRealtimeError`         | a realtime STT session ended with an error              | `.error_type`, `.code`, `.request_id`, `.close_code`   |
+| `TTSStreamError`           | a timestamps TTS stream failed after its headers; 1.21.0+ | `.kind`: `server_error`, `malformed_event`, `incomplete`, `closed` |
 | `DependencyError`          | missing system tool (e.g. ffmpeg for `play()`)          | `.dependency`, `.install_command`                      |
 
 Before 1.10.0: 400/402/422 were plain `APIError`; connection failures and timeouts raised httpx errors (`httpx.ConnectError`, `httpx.ReadTimeout`, ...); a refused `tts.stream_websocket` handshake raised `httpx_ws.WebSocketUpgradeError`. Those catches still work on 1.10.0 but are deprecated. A recoverable realtime STT error is not raised: it is an `error` event and the session continues.
