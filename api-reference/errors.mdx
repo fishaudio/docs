@@ -149,7 +149,7 @@ for attempt in range(5):
 
 ## Handling errors in the SDKs
 
-The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0.17.0 (JavaScript) and `fish-audio-go` v1.12.0 (Go).
+The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0.21.0 (JavaScript) and `fish-audio-go` v1.12.0 (Go).
 
 <Tabs>
   <Tab title="Python">
@@ -181,8 +181,8 @@ The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0
     | `422` | `UnprocessableEntityError` |
     | `429` | `TooManyRequestsError` |
     | `5xx` | `ServerError` |
-    | Any other status | `FishAudioError` (`425`: `TooEarlyError`) |
-    | Base of the classes above | `FishAudioError` |
+    | Any other status | `APIError` (`425`: `TooEarlyError`) |
+    | Base of the classes above | `APIError`, a `FishAudioError` |
     | Connection failure on any HTTP method | `FishAudioConnectionError`, a `FishAudioError` with no `statusCode` |
     | Timeout before headers or while reading a successful, buffered response | `FishAudioTimeoutError`, a `FishAudioError` with no `statusCode` |
     | Timeout while reading an HTTP error body | The status error with `FishAudioTimeoutError` as `cause` |
@@ -278,7 +278,8 @@ Every status error carries what the API sent besides the status. For a refused W
     | What | Attribute |
     |---|---|
     | Response headers | `e.headers` |
-    | `x-fish-error-code` | `e.error_code` |
+    | Machine code: `x-fish-error-code`, else body `reason` or `code` | `e.error_code` |
+    | `x-fish-trace-id` | `e.trace_id` |
     | Body `reason`, else `code` | `e.reason` |
     | Wait asked for, in seconds | `e.retry_after` |
     | Request ID | `e.request_id` |
@@ -288,7 +289,8 @@ Every status error carries what the API sent besides the status. For a refused W
     | What | Property |
     |---|---|
     | Response headers | `err.rawResponse?.headers` |
-    | `x-fish-error-code` | `headers.get("x-fish-error-code")` |
+    | Machine code: `x-fish-error-code`, else body `reason` or `code` | `err.errorCode` |
+    | `x-fish-trace-id` | `err.traceId` |
     | Body `reason`, else `code` | `err.reason` |
     | Wait asked for, in seconds | `err.retryAfter` |
     | Request ID | `err.requestId` |
@@ -298,7 +300,8 @@ Every status error carries what the API sent besides the status. For a refused W
     | What | Field of `*APIError` |
     |---|---|
     | Response headers | `Header` |
-    | `x-fish-error-code` | `Header.Get("x-fish-error-code")` |
+    | Machine code: `x-fish-error-code`, else body `reason` or `code` | `ErrorCode` |
+    | `x-fish-trace-id` | `TraceID` |
     | Body `reason`, else `code` | `Reason` |
     | Wait asked for | `RetryAfter.Get()`, a `time.Duration` |
     | Request ID | `RequestID` |
@@ -324,17 +327,15 @@ except APIError as e:
 
 {/* example: expects-api-error 401 */}
 ```javascript JavaScript
-import { FishAudioClient, FishAudioError } from "fish-audio";
+import { APIError, FishAudioClient } from "fish-audio";
 
 const client = new FishAudioClient({ apiKey: "not-a-valid-key" });
 
 try {
   await client.textToSpeech.convert({ text: "Hello!" });
 } catch (err) {
-  if (!(err instanceof FishAudioError)) throw err;
-  const headers = err.rawResponse?.headers;
-  // 401 invalid_api_key 4bf92f35...
-  console.log(err.statusCode, headers?.get("x-fish-error-code"), headers?.get("x-fish-trace-id"));
+  if (!(err instanceof APIError)) throw err;
+  console.log(err.statusCode, err.errorCode, err.traceId); // 401 invalid_api_key 4bf92f35...
 }
 ```
 
@@ -359,8 +360,7 @@ func main() {
 	if !errors.As(err, &apiErr) {
 		log.Fatal(err)
 	}
-	// 401 invalid_api_key 4bf92f35...
-	fmt.Println(apiErr.StatusCode, apiErr.Header.Get("x-fish-error-code"), apiErr.Header.Get("x-fish-trace-id"))
+	fmt.Println(apiErr.StatusCode, apiErr.ErrorCode, apiErr.TraceID) // 401 invalid_api_key 4bf92f35...
 }
 ```
 </CodeGroup>

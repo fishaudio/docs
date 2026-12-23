@@ -115,7 +115,7 @@ What the JS client actually throws for ordinary HTTP requests (`convert`, `voice
 | `ConflictError`                                       | 409 (0.11.0+)                                                                                |
 | `TooEarlyError`                                       | 425, not retried (0.6.0+)                                                                    |
 | `TooManyRequestsError` / `ServerError`                | 429 / 500–599, after the SDK's own retries (0.6.0+)                                         |
-| `FishAudioError`                                      | any other non-2xx status; base of every class here; read `.statusCode`, `.body`, `.rawResponse` |
+| `APIError` (extends `FishAudioError`)                 | any other non-2xx status (0.21.0+; before, a plain `FishAudioError`); base of the status classes above; read `.statusCode`, `.errorCode`, `.traceId`, `.body`, `.rawResponse` |
 | `FishAudioTimeoutError` (extends `FishAudioError`)    | `timeoutInSeconds` ran out before the response arrived; no `statusCode` (0.6.0+). From 0.11.0 it also covers reading a body that is read whole (`voices.*`, `speechToText.convert`, `user.*`); for `textToSpeech.convert`, which returns a stream, it ends at the response headers. An error response whose body stalls still throws the error for its status, with the timeout as `cause` |
 | `FishAudioError` with no `statusCode`                 | no usable response: the network failed, or your `abortSignal` aborted the request           |
 
