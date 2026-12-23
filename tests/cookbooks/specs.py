@@ -181,10 +181,8 @@ SPECS = [
         "cases": [
             # The recipe strips transcribe-2-pro speaker markers before the LLM call.
             {"name": "asr -> reply -> tts (sync)", "block": 0, "file": ("reply.mp3", "mp3"),
-             "subs": {'"<voice-id>"': f'"{PUBLIC_VOICE}"'},
              "postamble": "assert '<|speaker' not in reply, reply"},
-            {"name": "asr -> reply -> tts (async)", "block": 1, "file": ("reply.mp3", "mp3"),
-             "subs": {'"<voice-id>"': f'"{PUBLIC_VOICE}"'}},
+            {"name": "asr -> reply -> tts (async)", "block": 1, "file": ("reply.mp3", "mp3")},
         ],
     },
     # Realtime speech to text (WebSocket). The recipes are scripts: the postamble runs
