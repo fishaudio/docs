@@ -57,7 +57,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 | --- | --- | --- | --- |
 | `text` | string | — (required) | The text to synthesize. Use speaker tags `<\|speaker:0\|>`, `<\|speaker:1\|>` for multi-speaker. |
 | `reference_id` | string \| string[] \| null | null | Voice model ID. Array = multi-speaker (`s3-pro`, `s2-pro`, the S2.1-Pro family, and `drama-3`). |
-| `references` | ReferenceAudio[] \| ReferenceAudio[][] \| null | null | Inline zero-shot cloning samples. **Requires `application/msgpack`** because `audio` is raw bytes. 2D array for multi-speaker. |
+| `references` | ReferenceAudio[] \| ReferenceAudio[][] \| null | null | Inline zero-shot cloning samples. Send with `application/msgpack`: `audio` is raw bytes, and a base64 string in JSON gets a `400`. 2D array for multi-speaker. |
 | `temperature` | number 0–1 | 0.7 | Expressiveness. |
 | `top_p` | number 0–1 | 0.7 | Nucleus sampling. |
 | `prosody.speed` | number 0.5–2 | 1 | Playback speed. |
@@ -82,7 +82,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 ### Voice source rules
 
 1. **Library / custom voice model** → set `reference_id` to the model `_id`. Simplest path.
-2. **Zero-shot from audio** → set `references` (array of `{audio, text}`) and use **MessagePack** body. JSON cannot carry raw audio bytes.
+2. **Zero-shot from audio** → set `references` (array of `{audio, text}`) and use a **MessagePack** body: `audio` is raw bytes, and a base64 string in JSON gets a `400`.
 3. **Multi-speaker dialogue (`s3-pro`, `s2-pro`, the S2.1-Pro family, and `drama-3`)** → `reference_id: [id0, id1, ...]` and embed `<|speaker:0|>` / `<|speaker:1|>` markers inside `text`. For zero-shot multi-speaker, `references` is an array-of-arrays, one inner array per speaker.
 
 ### Single-speaker curl
