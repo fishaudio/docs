@@ -20,7 +20,7 @@ This file condenses those into rules an agent can apply directly. For terminal c
 - Optional distributed tracing for inference APIs: see `https://docs.fish.audio/api-reference/observability`.
 - Get API keys: `https://fish.audio/app/api-keys`
 - Never hardcode keys. Read from an env var like `FISH_API_KEY`.
-- Errors are JSON with at least `{status, message}` (for example 401 / 402 / 404 / 429). Speech-to-text errors from `transcribe-1-pro` and `transcribe-2-pro` also carry `code` and `request_id`. Errors from the network edge in front of the API (some 413 and 5xx responses) may not be JSON. `422` validation errors from the endpoints in this skill can add an `errors` array (up to 20 entries) of `{field, in, code, message}` to `status` and `message`; some `422`s have no `errors`, so check for it and fall back to `message`. The Voice Agents API (`/v1/agent/*`) uses the same shape: a `422` from field validation is `{status, message, errors}`, each `errors` entry `{field, in, code, message}` (up to 20); other `422`s, such as a refused phone call (`{status, reason, message}`), have no `errors`; see `https://docs.fish.audio/api-reference/agent-errors`.
+- Errors are JSON with at least `{status, message}` (for example 401 / 402 / 404 / 429). Speech-to-text errors from `transcribe-1-pro` and `transcribe-2-pro` also carry `code` and `request_id`. Errors from the network edge in front of the API (some 413 and 5xx responses) may not be JSON. A `422` from `POST /v1/voice-design` has no `status` or `message`: it is `{"detail": [{type, loc, msg, input}]}`. Other `422` validation errors from the endpoints in this skill can add an `errors` array (up to 20 entries) of `{field, in, code, message}` to `status` and `message`; some `422`s have no `errors`, so check for it and fall back to `message`. The Voice Agents API (`/v1/agent/*`) uses the same shape: a `422` from field validation is `{status, message, errors}`, each `errors` entry `{field, in, code, message}` (up to 20); other `422`s, such as a refused phone call (`{status, reason, message}`), have no `errors`; see `https://docs.fish.audio/api-reference/agent-errors`.
 
 ## Endpoint map
 
@@ -57,7 +57,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 | --- | --- | --- | --- |
 | `text` | string | — (required) | The text to synthesize. Use speaker tags `<\|speaker:0\|>`, `<\|speaker:1\|>` for multi-speaker. |
 | `reference_id` | string \| string[] \| null | null | Voice model ID. Array = multi-speaker (`s3-pro`, `s2-pro`, the S2.1-Pro family, and `drama-3`). |
-| `references` | ReferenceAudio[] \| ReferenceAudio[][] \| null | null | Inline zero-shot cloning samples. **Requires `application/msgpack`** because `audio` is raw bytes. 2D array for multi-speaker. |
+| `references` | ReferenceAudio[] \| ReferenceAudio[][] \| null | null | Inline zero-shot cloning samples. Send with `application/msgpack`: `audio` is raw bytes, and a base64 string in JSON gets a `400`. 2D array for multi-speaker. |
 | `temperature` | number 0–1 | 0.7 | Expressiveness. |
 | `top_p` | number 0–1 | 0.7 | Nucleus sampling. |
 | `prosody.speed` | number 0.5–2 | 1 | Playback speed. |
@@ -82,7 +82,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 ### Voice source rules
 
 1. **Library / custom voice model** → set `reference_id` to the model `_id`. Simplest path.
-2. **Zero-shot from audio** → set `references` (array of `{audio, text}`) and use **MessagePack** body. JSON cannot carry raw audio bytes.
+2. **Zero-shot from audio** → set `references` (array of `{audio, text}`) and use a **MessagePack** body: `audio` is raw bytes, and a base64 string in JSON gets a `400`.
 3. **Multi-speaker dialogue (`s3-pro`, `s2-pro`, the S2.1-Pro family, and `drama-3`)** → `reference_id: [id0, id1, ...]` and embed `<|speaker:0|>` / `<|speaker:1|>` markers inside `text`. For zero-shot multi-speaker, `references` is an array-of-arrays, one inner array per speaker.
 
 ### Single-speaker curl
