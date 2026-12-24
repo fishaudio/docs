@@ -11,7 +11,8 @@ The Agent part of the Python, TypeScript and Go SDKs is generated from here.
 None of it is a page of the docs: .mintignore keeps these files out of the site.
 
   npm ci --prefix scripts/sdk
-  npm run check --prefix scripts/sdk      every operation is covered
+  npm run check --prefix scripts/sdk      every operation is covered, and no
+                                          released name is lost
   npm test --prefix scripts/sdk           the check catches what it must
   npm run generate --prefix scripts/sdk -- python <fish-audio-python checkout>
   npm run generate --prefix scripts/sdk -- typescript <fish-audio-typescript checkout>
@@ -19,6 +20,33 @@ None of it is a page of the docs: .mintignore keeps these files out of the site.
 
 The API has a new operation: the check names it. Give it a name in overlay.yaml
 and a row in sdk.yaml, then generate the three SDKs. A name is public once released.
+
+A released name stays, marked deprecated, until the next major version of the
+SDKs, as long as the API accepts it. The API leaves a field it deprecates out of
+openapi.json, so a schema sync can take a released name away. The check, and
+generate, compare what they would write with the last release of each SDK, and
+list every name that is gone or changed:
+  a field            put it back in overlay.yaml with deprecated: true, a $ref to
+                     the field that replaced it, and a description that ends in a
+                     paragraph "Deprecated: use `...`."
+  a type             x-former-names: [Old] on the schema that has its fields now
+  a value            x-former-values: [value] on the enum
+  a method that      query_added: true in its row of sdk.yaml: Go keeps the
+  gained a query     method and adds one WithParams, TypeScript takes both forms
+  a response field   the SDKs have to follow: an entry under breaks in sdk.yaml.
+  that can now be    Name it in the release notes
+  null or missing
+  a field the API    keep it, and say so in its description. To remove it, or
+  refuses now        anything else on purpose: an entry under breaks
+An entry under breaks allows one change of one name, in the next major version
+only. A type that goes and each field that had it are entries of their own.
+Delete an entry once it is released: the check refuses one that matches no change.
+
+The check needs GitHub, Go and Python 3: it reads the release tags on the main
+branch of each SDK, with the parser of its language (released.mjs,
+released-names.go, released-names.py; typescript is here for its parser).
+Its limit: it sees no loss when a release is wrong itself, with a file left out
+of generated.sha256 or its tag on an old commit of main.
 
 x-sensitive (a signed URL, a token, a secret, or a map of header values): the
 SDKs keep the value for the caller and mask it in the object's text form; in

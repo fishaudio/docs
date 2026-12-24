@@ -431,6 +431,10 @@ const CASES = {
     },
     /agents\.tools\.get: tool-id cannot be the name of an argument/,
   ],
+  "query_added on a method without a query": [
+    ({ rows }) => (rows["agents.campaigns.get_report"].query_added = true),
+    /agents\.campaigns\.get_report: query_added is for a query/,
+  ],
   "a list without its items": [
     ({ rows }) => delete rows["agents.sessions.list"].items,
     /agents\.sessions\.list: a list needs `items`/,
