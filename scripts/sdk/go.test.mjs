@@ -28,7 +28,9 @@ test("a doc comment keeps a code span's text without its backticks", () => {
     plainCode("in the shape of `PATCH\n/v1/agent/agents/{agent_id}/config`. Then `llm.custom`."),
     "in the shape of PATCH\n/v1/agent/agents/{agent_id}/config. Then llm.custom."
   );
-  assert.equal(plainCode("a ` b\n\nc ` d"), "a ` b\n\nc ` d");
+  for (const gap of ["\n\n", "\n \n", "\n\t\n", "\r\n\r\n"]) {
+    assert.equal(plainCode(`a \` b${gap}c \` d`), `a \` b${gap}c \` d`);
+  }
   // Text without a closing backtick and fenced blocks stay as written.
   assert.equal(plainCode("a ` b"), "a ` b");
   const fenced = "Before `x`.\n\n```go\nv := `raw`\n```\n\nAfter `y`.";

@@ -73,12 +73,14 @@ const words = name => name.match(/[A-Z]+(?![a-z])|[A-Z][a-z0-9]*/g) ?? [name];
 // `GET /v1/agent/templates`, so the text keeps only what is inside them.
 // A fenced block, if a description had one, is left as it is. A span may run
 // over a line break of its paragraph, as the API wraps its text, but not over
-// an empty line.
+// an empty line or one of spaces only: there `comment` starts a new paragraph.
 export const plainCode = text =>
   text
     .split(/(^```[^\n]*\n[\s\S]*?^```[^\n]*$)/m)
     .map((part, i) =>
-      i % 2 ? part : part.replace(/`([^`\n]+(?:\n[^`\n]+)*)`/g, "$1")
+      i % 2
+        ? part
+        : part.replace(/`([^`\n]+(?:\n(?!\s*\n)[^`\n]+)*)`/g, "$1")
     )
     .join("");
 
