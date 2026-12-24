@@ -1,36 +1,44 @@
 ---
 title: "Talk to Fish Realtime in a browser"
 sidebarTitle: "Realtime in a browser"
-description: "One page and one small server: speak into your microphone, hear realtime-1-mini answer and, with headphones on, talk over it."
+description: "Speak into your microphone and hear the agent answer, on a page you run yourself."
 icon: "microphone-lines"
 ---
 
-**No code:** in the [console](https://fish.ai/app/agents), create an agent, [pick **Realtime**](/agents/build/realtime-mode#turn-it-on) and click [**Test call**](/agents/test/preview-calls). You are talking to the same model, `realtime-1-mini`.
+**No code?** In the [console](https://fish.ai/app/agents), create an agent, [pick **Realtime**](/agents/build/realtime-mode#turn-it-on), then click [**Test call** and **Start call**](/agents/test/preview-calls).
 
-**With code:** the two files below put that conversation on a page of your own.
+<div className="rb-flow" aria-hidden="true">
+  <div className="rb-strip">
+    <div className="rb-box">Your server</div>
+    <div className="rb-wires">
+      <span className="rb-out">one-time token</span>
+    </div>
+    <div className="rb-box">Your page</div>
+    <div className="rb-wires">
+      <span className="rb-out">your voice</span>
+      <span className="rb-in">the agent's voice</span>
+      <span className="rb-in">stop: you're talking</span>
+    </div>
+    <div className="rb-box rb-fish">Fish Audio</div>
+  </div>
+  <p className="rb-key">
+    <span className="rb-key-fish">Fish Audio runs it</span>
+    <span className="rb-key-you">You run it</span>
+  </p>
+</div>
 
-```mermaid
-flowchart TB
-    S["Your server"] -- "one-time token" --> B["Browser"]
-    B -- "your voice" --> F["Fish Audio"]
-    F -- "the agent's voice" --> B
-    F -- "you started talking:<br/>stop playing" --> B
-    classDef you fill:transparent,stroke:#8b8b99,stroke-dasharray:4 4
-    classDef fish fill:#b1a7ff4d,stroke:#8f84f0
-    class S,B you
-    class F fish
-```
-
-Filled: Fish Audio runs it. Dashed: you run it.
+1. **Your server** swaps your API key for a one-time token, good for one connection, and hands it to your page.
+2. **Your page** sends your voice to **Fish Audio**, which runs the agent (`realtime-1-mini`). The agent's voice comes back on the same connection.
+3. With headphones on, you can talk over the agent: Fish Audio signals it and your page stops playing.
 
 ## Before you start
 
-- [Node.js](https://nodejs.org) 20 or later. There is nothing to install with npm.
-- A **Scoped** API key with the scopes `tokens:mint` and `realtime:write`, created on [fish.audio](https://fish.audio/app/api-keys/). A Classic key, or a key from the fish.ai console, does not work here.
+- [Node.js](https://nodejs.org) 20.6 or later. There is nothing to install with npm.
+- A **Scoped** API key. On [fish.audio](https://fish.audio/app/api-keys/), click **Create API key**, keep **Scoped**, choose **Custom**, and turn on **Full Duplex** (`realtime:write`) and **Mint Client Tokens** (`tokens:mint`). The fish.ai console does not offer them.
 
 ## 1. The server: swap your key for a one-time token
 
-Your API key must not reach the browser. The server keeps it and hands the page a [token](/developer-guide/getting-started/ephemeral-tokens) that opens one connection. Save this as `server.mjs`:
+Your API key must not reach the browser, so it stays here. Save this as `server.mjs`:
 
 {/* example: skip starts a server for a browser page */}
 
@@ -40,16 +48,17 @@ import { createServer } from "node:http";
 
 // The address you open in the browser
 const ORIGIN = "http://localhost:3000";
-const { hostname, port } = new URL(ORIGIN);
+const TOKENS = "https://api.fish.audio/v1/auth/tokens";
+const JSON_TYPE = "application/json";
 
 // Swaps your API key for a token that opens one
 // connection, from ORIGIN only.
-async function mintToken() {
-  const minted = await fetch("https://api.fish.audio/v1/auth/tokens", {
+function mintToken() {
+  return fetch(TOKENS, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${process.env.FISH_API_KEY}`,
-      "Content-Type": "application/json",
+      "Content-Type": JSON_TYPE,
     },
     body: JSON.stringify({
       scopes: ["realtime:write"],
@@ -58,33 +67,42 @@ async function mintToken() {
       max_session_duration_seconds: 600, // up to 14400
     }),
   });
-  return { status: minted.status, body: await minted.text() };
 }
 
-createServer(async (req, res) => {
+function reply(res, status, type, body) {
+  res.writeHead(status, { "Content-Type": type });
+  res.end(body);
+}
+
+const server = createServer(async (req, res) => {
+  const route = `${req.method} ${req.url}`;
   try {
-    if (req.method === "POST" && req.url === "/api/fish-token") {
-      const { status, body } = await mintToken();
-      res.writeHead(status, { "Content-Type": "application/json" }).end(body);
-    } else if (req.method === "GET" && req.url === "/") {
-      const page = await readFile(new URL("index.html", import.meta.url));
-      res.writeHead(200, { "Content-Type": "text/html" }).end(page);
+    if (route === "POST /api/fish-token") {
+      const minted = await mintToken();
+      const body = await minted.text();
+      reply(res, minted.status, JSON_TYPE, body);
+    } else if (route === "GET /") {
+      const file = new URL("index.html", import.meta.url);
+      reply(res, 200, "text/html", await readFile(file));
     } else {
-      res.writeHead(404).end();
+      reply(res, 404, "text/plain", "Not found");
     }
   } catch (err) {
     console.error(err);
-    res.writeHead(500, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ message: "The server failed: see its log." }));
+    const message = "The server failed: see its log.";
+    reply(res, 500, JSON_TYPE, JSON.stringify({ message }));
   }
-}).listen(port, hostname, () => console.log(`Open ${ORIGIN}`));
+});
+
+const { hostname, port } = new URL(ORIGIN);
+server.listen(port, hostname, () => {
+  console.log(`Open ${ORIGIN}`);
+});
 ```
 
 ## 2. The page: microphone up, voice down
 
-The page sends the microphone all the time, silence included: the model listens to decide when to speak. When the model hears you start, it sends `input_audio_buffer.speech_started`, and the page drops the audio it has not played yet.
-
-Save this as `index.html` in the same folder:
+The page sends the microphone all the time, silence included: the model listens to decide when to speak. Save this as `index.html` in the same folder:
 
 ```html index.html expandable
 <!doctype html>
@@ -103,8 +121,8 @@ Save this as `index.html` in the same folder:
     </label>
     <p id="status">Press Start and allow the microphone.</p>
     <p id="error"></p>
-    <p>What the agent heard you say:</p>
-    <div id="heard"></div>
+    <p>Transcript of what you said:</p>
+    <div id="transcript"></div>
 
     <script type="module">
       const URL_WS = "wss://api.fish.audio/v1/realtime?model=realtime-1-mini";
@@ -161,8 +179,9 @@ Save this as `index.html` in the same folder:
       function sendMicrophone({ data: pcm }) {
         if (ws?.readyState !== WebSocket.OPEN) return;
         // On loudspeakers the microphone hears the agent: send silence until
-        // its last sound has played, or it answers itself.
-        const agentIsHeard = ctx.currentTime < playUntil + 0.3;
+        // half a second after its last sound, or it answers itself.
+        const delay = (ctx.outputLatency || 0) + 0.5;
+        const agentIsHeard = ctx.currentTime < playUntil + delay;
         if (agentIsHeard && !$("headphones").checked) pcm.fill(0);
         const bytes = new Uint8Array(pcm.buffer);
         ws.send(
@@ -176,7 +195,7 @@ Save this as `index.html` in the same folder:
       function handleEvent(event) {
         switch (event.type) {
           case "session.updated":
-            $("status").textContent = "Connected. Talk to the agent.";
+            $("status").textContent = "Connected. The agent speaks first.";
             $("stop").disabled = false;
             break;
           case "response.output_audio.delta":
@@ -186,7 +205,10 @@ Save this as `index.html` in the same folder:
             stopPlaying(); // you started talking: the agent goes quiet
             break;
           case "conversation.item.input_audio_transcription.completed":
-            $("heard").append(event.transcript, document.createElement("br"));
+            $("transcript").append(
+              event.transcript,
+              document.createElement("br")
+            );
             break;
           case "error":
             $("error").textContent = event.error.message;
@@ -227,7 +249,8 @@ Save this as `index.html` in the same folder:
                 audio: {
                   input: {
                     format: { type: "audio/pcm", rate: ctx.sampleRate },
-                    transcription: {}, // shows what the agent heard
+                    // a transcript for this page; the agent hears the audio itself
+                    transcription: {},
                   },
                   output: { format: { type: "audio/pcm", rate: AGENT_RATE } },
                 },
@@ -257,6 +280,7 @@ Save this as `index.html` in the same folder:
         $("start").disabled = true;
         $("status").textContent = "Connecting...";
         $("error").textContent = "";
+        $("transcript").textContent = "";
         try {
           await start();
         } catch (err) {
@@ -271,9 +295,14 @@ Save this as `index.html` in the same folder:
 
 ## 3. Run it
 
+Put your key in a file named `.env` next to them, and keep that file out of git:
+
+```bash .env
+FISH_API_KEY=your_scoped_api_key
+```
+
 ```bash
-export FISH_API_KEY="your_scoped_api_key"
-node server.mjs
+node --env-file=.env server.mjs
 ```
 
 Open `http://localhost:3000` and check three things:
@@ -284,30 +313,101 @@ Open `http://localhost:3000` and check three things:
 | When it has finished, ask a question               | A spoken answer, and your words on the page |
 | Put on headphones, tick the box, talk over a reply | The agent goes quiet and listens            |
 
+Speak English for this check: the model has been [evaluated on English calls only](/api-reference/endpoint/websocket/realtime#language).
+
 If the page shows something else:
 
-| Status on the page                                 | What to do                                                                           |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `Classic API keys cannot mint ephemeral tokens...` | Create a Scoped key with both scopes                                                 |
-| `Permission denied`                                | Allow the microphone for this page                                                   |
-| `Closed (1006).`                                   | The connection was refused or lost. Open the page at exactly the address in `ORIGIN` |
-| `Closed (4008).`                                   | The conversation reached `max_session_duration_seconds`. Press **Start** again       |
+| On the page                                        | What to do                                                              |
+| -------------------------------------------------- | ----------------------------------------------------------------------- |
+| `This endpoint requires a Fish Audio API key.`     | Put your key in `.env` and restart the server                           |
+| `Classic API keys cannot mint ephemeral tokens...` | Create a Scoped key, as above                                           |
+| A message about permission                         | Allow the microphone for this page                                      |
+| `Closed (1006).`                                   | Refused or lost. Press **Start** again; if it repeats, see below        |
+| `Closed (4008).`                                   | The time in `max_session_duration_seconds` is up. Press **Start** again |
 
-## On loudspeakers, the agent can hear itself
+A browser does not say why a connection was refused. It can be our service, your credit, your concurrency limit, or a page address that is not `ORIGIN`: see [every reason and close code](/api-reference/endpoint/websocket/realtime#connect).
 
-Until you tick the headphones box, the page sends silence while the agent talks. The agent cannot answer its own echo, but you cannot interrupt it either: what you say over it is lost.
+## Headphones or loudspeakers
 
-We tested this in Chromium 158 with a simulated echo, the agent's voice fed back into the microphone. With the silence it answered only the user; without it, it interrupted and answered itself.
+On loudspeakers, the microphone hears the agent too. Until you tick the box, the page sends silence while the agent talks.
 
-We have not measured how well a browser's own `echoCancellation` removes a voice that arrives over a WebSocket. Before you let people interrupt on loudspeakers, run [the three-step echo check](/developer-guide/best-practices/echo-cancellation#check-that-it-works) in each browser you support.
+| You listen on | Box        | Can you talk over the agent?                       |
+| ------------- | ---------- | -------------------------------------------------- |
+| Headphones    | Ticked     | Yes                                                |
+| Loudspeakers  | Not ticked | No: wait until it finishes, or your words are lost |
+
+Without that silence, the agent can interrupt and answer itself (tested with a simulated echo in Chromium 158).
+
+We have not measured how well a browser's own `echoCancellation` removes a voice that arrives over a WebSocket. Before you tick the box on loudspeakers, [check that the echo is gone](/developer-guide/best-practices/echo-cancellation#check-that-the-echo-is-gone) in each browser you support.
+
+## Change the voice, the language, or add a tool
+
+In `index.html`, replace `session` with this one. It sets a [voice ID](/features/manage-voices), the [language the agent speaks](/api-reference/endpoint/websocket/realtime#language), and a tool that looks up opening hours:
+
+{/* example: skip part of the page above */}
+
+```javascript
+session: {
+  type: "realtime",
+  instructions:
+    "You are a receptionist who speaks Spanish. " +
+    "Say hello first. Keep your replies short.",
+  fish: { language: "es-MX" },
+  tools: [
+    {
+      type: "function",
+      name: "get_hours",
+      description: "Opening hours on a day of the week.",
+      parameters: {
+        type: "object",
+        properties: { day: { type: "string" } },
+        required: ["day"],
+      },
+    },
+  ],
+  audio: {
+    input: {
+      format: { type: "audio/pcm", rate: ctx.sampleRate },
+      transcription: {},
+    },
+    output: {
+      format: { type: "audio/pcm", rate: AGENT_RATE },
+      voice: "802e3bc2b27e49c2995d23ef70e6ac89",
+    },
+  },
+},
+```
+
+Then answer the tool call, or the agent keeps waiting. Add this case to `handleEvent`:
+
+{/* example: skip part of the page above */}
+
+```javascript
+case "response.function_call_arguments.done": {
+  // With several tools, check event.name
+  const { day } = JSON.parse(event.arguments);
+  const hours = { day, open: "09:00", close: "17:00" };
+  ws.send(
+    JSON.stringify({
+      type: "conversation.item.create",
+      item: {
+        type: "function_call_output",
+        call_id: event.call_id,
+        output: JSON.stringify(hours),
+      },
+    })
+  );
+  break;
+}
+```
+
+The agent then goes on by itself. All settings: [Session configuration](/api-reference/endpoint/websocket/realtime#session-configuration) and [Tool calls](/api-reference/endpoint/websocket/realtime#tool-calls).
 
 ## Before you put it online
 
 - Serve the page over HTTPS: browsers open the microphone only there and on `localhost`.
 - Set `ORIGIN` to your site's address, and give `listen()` your server's own host and port.
 - Let only signed-in users call `/api/fish-token`. Every token opens a conversation billed to your key, [\$1.20 per hour connected](/api-reference/endpoint/websocket/realtime#pricing).
+- Users can read and change everything in `index.html`. Keep secrets out of `instructions`, and check every tool call that reaches your server.
 
-## Next
-
-- Change the agent in `session.update`: `instructions`, `tools`, the voice (`audio.output.voice`, a [voice ID](/features/manage-voices)) and the language (`fish.language`). See [Session configuration](/api-reference/endpoint/websocket/realtime#session-configuration).
-- Bring your own LLM: the [Duplex API](/features/duplex-api) connects from your server, not from the browser.
+To bring your own LLM, use the [Duplex API](/features/duplex-api): it connects from your server, not from the browser.
