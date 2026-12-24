@@ -1,6 +1,6 @@
 ---
 title: "LiveKit"
-description: "Build real-time voice AI agents with Fish Audio and LiveKit"
+description: "Use Fish Audio in LiveKit Agents: which class does what, which settings conflict, and a complete agent you can run and talk to"
 icon: "/images/livekit-logo.jpeg"
 ---
 import { AudioTranscript } from '/snippets/audio-transcript.jsx';
@@ -11,9 +11,129 @@ import { AudioTranscript } from '/snippets/audio-transcript.jsx';
 </Visibility>
 
 
-[LiveKit Agents](https://github.com/livekit/agents) is an open source framework for building real-time voice and multimodal AI agents. It handles streaming audio pipelines, turn detection, interruptions, and LLM orchestration so you can focus on your agent's behavior.
+<div className="va-grid lk-paths" tabIndex={0} role="region" aria-label="Four ways to use Fish Audio in LiveKit Agents: who listens, decides the turn, thinks and speaks">
+  <table aria-label="Who runs each part of a LiveKit agent">
+    <thead>
+      <tr>
+        <th scope="col">You write</th>
+        <th scope="col">Listen</th>
+        <th scope="col">Decide the turn</th>
+        <th scope="col">Think</th>
+        <th scope="col">Speak</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">
+          `RealtimeModel()`
+          <small>[Fish Realtime](/features/fish-realtime)</small>
+          <small>Python, Node.js</small>
+          <span className="va-stages" aria-hidden="true"><span>Listen</span><span>Decide the turn</span><span>Think</span><span>Speak</span></span>
+        </th>
+        <td className="va-grid-fish" colSpan={4}>Fish Audio: one speech-to-speech model</td>
+      </tr>
+      <tr>
+        <th scope="row">
+          `ConverseModel()`
+          <small>[Duplex API](/features/duplex-api)</small>
+          <small>Python</small>
+          <span className="va-stages" aria-hidden="true"><span>Listen</span><span>Decide the turn</span><span>Think</span><span>Speak</span></span>
+        </th>
+        <td className="va-grid-fish" colSpan={2}>Fish Audio</td>
+        <td>Your LLM</td>
+        <td className="va-grid-fish">Fish Audio</td>
+      </tr>
+      <tr>
+        <th scope="row">
+          `STT()` + `TTS()`
+          <small>[Your own pipeline](/developer-guide/sdk-guide/cookbook/realtime-voice-agent)</small>
+          <small>Python</small>
+          <span className="va-stages" aria-hidden="true"><span>Listen</span><span>Decide the turn</span><span>Think</span><span>Speak</span></span>
+        </th>
+        <td className="va-grid-fish">Fish Audio</td>
+        <td>LiveKit, or [Fish Audio](#who-ends-the-turn)</td>
+        <td>Your LLM</td>
+        <td className="va-grid-fish">Fish Audio</td>
+      </tr>
+      <tr>
+        <th scope="row">
+          `TTS()`
+          <small>[Text to speech](/features/text-to-speech/realtime) only</small>
+          <small>Python, Node.js</small>
+          <span className="va-stages" aria-hidden="true"><span>Listen</span><span>Decide the turn</span><span>Think</span><span>Speak</span></span>
+        </th>
+        <td>Your STT</td>
+        <td>LiveKit</td>
+        <td>Your LLM</td>
+        <td className="va-grid-fish">Fish Audio</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
 
-Fish Audio integrates with LiveKit through the `fishaudio` plugin, providing text-to-speech synthesis with support for both chunked and real-time WebSocket streaming modes. The Python plugin also has speech to text: `STT()` in `AgentSession(stt=...)`, on `transcribe-stream-2` by default since 1.9.1. To choose between them in your own pipeline, the Duplex API and Fish Realtime, see [Choose how to build a voice agent](/features/choose-voice-agent).
+Filled: Fish Audio runs it. Dashed: you or [LiveKit Agents](https://github.com/livekit/agents) run it. Not sure which row? [Choose how to build a voice agent](/features/choose-voice-agent).
+
+## Settings that conflict
+
+Some jobs can be done twice, once by LiveKit's `AgentSession` and once by the Fish Audio plugin. Let one do each.
+
+| Set in both places | Do this |
+| --- | --- |
+| `noise_cancellation` in LiveKit's `AudioInputOptions` and in `ConverseModel()` | Use one. Only the plugin's is on by default; set it to `False` to use LiveKit's |
+| LiveKit's `min_delay` and Fish Audio's own end of turn, when `turn_detection` is `"stt"` | Keep the default, 0.5 s. LiveKit counts it from the caller's last word, so it is not added on top |
+| `"stt"` as LiveKit's `turn_detection`, and `"manual"` as `turn_detection_mode` in `STT()` | Drop one: each waits for the other to end the turn. `"manual"` is for push-to-talk |
+| A LiveKit `TurnDetector` and `RealtimeModel()`, which ends turns itself | Leave out LiveKit's, or it takes over the turns |
+| `{"enabled": False}` as `interruption` in `turn_handling`, and `RealtimeModel()` or `ConverseModel()` | Leave it out: the session fails to start with a `ValueError` |
+| Sample rates | Nothing to match: LiveKit and the plugin convert them |
+
+## Who ends the turn
+
+| You write | Who ends the turn |
+| --- | --- |
+| `RealtimeModel()` | Fish Audio. To change it: `eagerness` |
+| `ConverseModel()` | Fish Audio, always |
+| `STT()` | LiveKit's turn detector. To change it: `min_delay` |
+| `STT()`, and `turn_detection` is `"stt"` | Fish Audio, from what was said. For a fixed silence: `turn_detection_mode` `"vad"` and `silence_timeout_ms` in `STT()` |
+
+LiveKit's `turn_detection` and `min_delay` go in `turn_handling`. This is the version where Fish Audio ends the turn:
+
+```python
+from livekit.agents import (
+    AgentSession,
+    TurnHandlingOptions,
+)
+from livekit.plugins import fishaudio, openai
+
+session = AgentSession(
+    stt=fishaudio.STT(),
+    llm=openai.LLM(model="gpt-6.1-terra"),
+    tts=fishaudio.TTS(),
+    turn_handling=TurnHandlingOptions(
+        # Leave out turn_detection for LiveKit's turn detector
+        turn_detection="stt",
+        endpointing={"min_delay": 0.5},  # seconds
+    ),
+)
+```
+
+`RealtimeModel` has its own `turn_detection`. `"low"` waits longer for callers who pause:
+
+```python
+from livekit.agents import AgentSession
+from livekit.plugins import fishaudio
+from openai.types.realtime import (
+    realtime_audio_input_turn_detection as turns,
+)
+
+session = AgentSession(
+    llm=fishaudio.realtime.RealtimeModel(
+        turn_detection=turns.SemanticVad(
+            type="semantic_vad",
+            eagerness="low",
+        ),
+    ),
+)
+```
 
 ## Prerequisites
 
@@ -35,6 +155,107 @@ Set your Fish Audio API key as an environment variable:
 ```bash
 export FISH_API_KEY=your_api_key_here
 ```
+
+## Run a complete agent
+
+This agent greets you, listens and answers. It needs only your Fish Audio key: no LiveKit account, no LLM key. Save it as `agent.py` (`livekit-plugins-fishaudio` 1.9.3 or later):
+
+```python agent.py
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    JobContext,
+    cli,
+)
+from livekit.plugins import fishaudio
+
+server = AgentServer()
+
+
+@server.rtc_session()
+async def entrypoint(ctx: JobContext):
+    session = AgentSession(
+        llm=fishaudio.realtime.RealtimeModel(language="en"),
+    )
+    agent = Agent(
+        instructions="You are a friendly assistant. "
+        "Answer in one or two short sentences.",
+    )
+
+    await session.start(agent=agent, room=ctx.room)
+    await session.generate_reply(
+        instructions="Greet the user and offer your help.",
+    )
+
+
+if __name__ == "__main__":
+    cli.run_app(server)
+```
+
+Put on headphones and run it:
+
+```bash
+python agent.py console         # talk
+python agent.py console --text  # type
+```
+
+The warning `using the local turn detector` is normal without a LiveKit account. LiveKit is moving this command to its [CLI](https://docs.livekit.io/agents/server/startup-modes#console-mode), as `lk agent console`. For calls from a browser, an app or a phone, connect the same file [to a LiveKit server](https://docs.livekit.io/agents/server/startup-modes).
+
+### Use your own LLM
+
+In `agent.py`, replace the `fishaudio` import and `session`. Both versions read your LLM key from `OPENAI_API_KEY`. The `openai` plugin came with the `fishaudio` one; use any model it supports.
+
+<CodeGroup>
+
+```python Duplex API
+from livekit.plugins import fishaudio, openai
+
+    session = AgentSession(
+        llm=fishaudio.realtime.ConverseModel(
+            llm=openai.LLM(model="gpt-6.1-terra"),
+        ),
+    )
+```
+
+```python Your own pipeline
+from livekit.plugins import fishaudio, openai
+
+    session = AgentSession(
+        stt=fishaudio.STT(),  # transcribe-stream-2, from plugin 1.9.1
+        llm=openai.LLM(model="gpt-6.1-terra"),
+        tts=fishaudio.TTS(),  # s3-pro, from plugin 1.9.1
+    )
+```
+
+</CodeGroup>
+
+## Check it by voice
+
+<Steps>
+  <Step title="Pause in the middle of a sentence">
+    Say "I would like to book a table for", wait a moment, then "four people". You should get one answer, to the whole sentence.
+
+    `ConverseModel` may say its own "mm-hm" while you pause. That is not an answer.
+  </Step>
+  <Step title="Say “mm-hm” while it talks">
+    With `RealtimeModel` and `ConverseModel` it should talk on. With `STT()`, LiveKit decides: see the next table.
+  </Step>
+  <Step title="Talk over a long answer">
+    It should stop and answer you.
+  </Step>
+</Steps>
+
+## When a call goes wrong
+
+| What you notice | Change this |
+| --- | --- |
+| [It cuts people off](/api-reference/fix-a-bad-call#it-cuts-people-off) | `RealtimeModel`: [`eagerness` `"low"`](#who-ends-the-turn). `STT()` with LiveKit's turn detector: raise `min_delay` |
+| [It stops at "mm-hm"](/api-reference/fix-a-bad-call#it-stops-when-the-caller-says-mm-hm) | `STT()`: [adaptive interruption](https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling) in `turn_handling`. It needs `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` |
+| [It answers itself](/api-reference/fix-a-bad-call#it-answers-or-interrupts-itself) | Try headphones. If that helps, keep echo cancellation on in your app |
+| It ignores you while it says its first words | LiveKit mutes the caller for 3 seconds while echo cancellation starts. To shorten it: `aec_warmup_duration=1.0` in `AgentSession()` |
+| [It takes too long to answer](/api-reference/fix-a-bad-call#it-takes-too-long-to-answer) | Keep the defaults: `eager_eot=True` in `STT()`, `eager_turns=True` in `ConverseModel()` |
+| [It does not connect](/api-reference/errors#find-your-error) | Look up the status, such as `401`, `402` or `403` |
 
 ## Basic usage
 
@@ -132,6 +353,8 @@ To have your own LLM write the replies, pass `llm=realtime.ConverseModel(llm=...
 ## Resources
 
 - [LiveKit Agents Documentation](https://docs.livekit.io/agents/)
+- LiveKit's pages on this plugin, with every option: [speech to text](https://docs.livekit.io/agents/models/stt/fishaudio), [text to speech](https://docs.livekit.io/agents/models/tts/fishaudio), [Fish Realtime](https://docs.livekit.io/agents/models/realtime/fishaudio)
+- [Tune turns and interruptions in LiveKit](https://docs.livekit.io/agents/logic/turns/tuning)
 - [LiveKit GitHub](https://github.com/livekit/agents)
 - [Fish Audio Plugin Reference](https://docs.livekit.io/reference/python/v1/livekit/plugins/fishaudio/index.html)
 - [Fish Audio plugin for Node.js](https://github.com/livekit/agents-js/tree/main/plugins/fishaudio)
