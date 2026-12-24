@@ -100,7 +100,7 @@ connection.on(RealtimeEvents.ERROR, err => {
   failed = true; // CLOSE follows
   if (err instanceof RealtimeTTSError) {
     // failed after connecting: server error ("Reference not found") or early close (closeCode)
-    console.error(err.message, err.closeCode, err.rawResponse?.headers.get("x-fish-trace-id"));
+    console.error(err.message, err.closeCode, err.traceId); // traceId: fish-audio 0.21.0+
   } else if (err instanceof FishAudioError) {
     console.error("refused:", err.statusCode, err.message); // e.g. 401 invalid key
   } else {
