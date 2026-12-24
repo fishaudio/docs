@@ -1,21 +1,21 @@
 ---
 title: "Choose how to build a voice agent"
 sidebarTitle: "Choose a voice agent"
-description: "Four ways to build an AI agent that talks with callers, from Fish Audio running all of it to you connecting each part: who runs what, what you can replace, languages, price, and code."
+description: "Four ways to build an AI agent that talks with callers: from Fish Audio running all of it to you assembling each part yourself."
 icon: "signs-post"
 ---
 
 <CardGroup cols={2}>
   <Card title="Agent Platform" icon="robot" href="/agents/overview">
-    No server of your own yet, or you need a phone number: Fish Audio runs the agent and every call.
+    Nothing built yet, or you need a phone number: Fish Audio runs the agent and every call.
   </Card>
 
   <Card title="Fish Realtime" icon="headset" href="/features/fish-realtime">
-    The agent should hear how the caller sounds (tone, hesitation, sighs): one AI model listens, answers and speaks.
+    The agent should hear how the caller sounds (tone, hesitation, sighs): one AI model hears the voice itself, answers and speaks.
   </Card>
 
   <Card title="Duplex API" icon="arrows-left-right" href="/features/duplex-api">
-    Your own AI model (LLM) writes the replies; Fish Audio listens, speaks, and knows when to talk or stop.
+    Your own chatbot or AI model (LLM) writes the replies; Fish Audio listens, speaks, and knows when to talk or stop.
   </Card>
 
   <Card title="Your own pipeline" icon="diagram-project" href="/developer-guide/sdk-guide/cookbook/realtime-voice-agent">
@@ -67,7 +67,7 @@ icon: "signs-post"
       </tr>
     </tbody>
   </table>
-  <p className="va-key"><span className="va-key-f">Fish Audio runs it</span> <span className="va-key-fy">Fish Audio or you</span> <span className="va-key-y">You run it</span></p>
+  <p className="va-key"><span className="va-sr-only">Key: </span><span className="va-key-f">Fish Audio runs it</span><span className="va-sr-only">,</span> <span className="va-key-fy">Fish Audio or you</span><span className="va-sr-only">,</span> <span className="va-key-y">You run it</span></p>
 </div>
 
 ## Compare
@@ -128,7 +128,7 @@ icon: "signs-post"
 
     ```python wrap
     from fishaudio import FishAudio  # fish-audio-sdk 1.13.0 or later
-    session = FishAudio().agents.sessions.create(agent_id=agent_id)
+    session = FishAudio().agents.sessions.create(agent_id=agent_id)  # FishAudio() reads FISH_API_KEY
     ```
   </Tab>
   <Tab title="JavaScript">
@@ -136,7 +136,7 @@ icon: "signs-post"
 
     ```javascript wrap
     import { FishAudioClient } from "fish-audio"; // 0.11.0 or later
-    const session = await new FishAudioClient().agents.sessions.create({ agent_id });
+    const session = await new FishAudioClient().agents.sessions.create({ agent_id }); // reads FISH_API_KEY
     ```
   </Tab>
   <Tab title="Go">
@@ -144,13 +144,13 @@ icon: "signs-post"
 
     ```go wrap
     import fishaudio "github.com/fishaudio/fish-audio-go" // v1.8.0 or later
-    client := fishaudio.NewClient()
+    client := fishaudio.NewClient() // reads FISH_API_KEY
     session, err := client.Agents.Sessions.Create(ctx, &fishaudio.AgentSessionCreatePayload{AgentID: agentID}) // session.LivekitURL, session.Token
     ```
   </Tab>
 </Tabs>
 
-- **LiveKit, Pipecat:** not needed; Fish Audio runs the call.
+- **LiveKit Agents, Pipecat:** not needed; Fish Audio runs the call.
 - **Price:** phone calls add a surcharge ([Agents pricing](/agents/pricing)).
 - [Agents quickstart →](/agents/quickstart)
 
@@ -197,7 +197,7 @@ icon: "signs-post"
 
 Live 3 (`live-3`) is the model, which the Agent Platform runs too; the Duplex API is the product, `wss://api.fish.audio/v1/duplex/converse` its endpoint, and `ConverseModel` its LiveKit class.
 
-- **Call:** your code answers each `turn.committed` event with `reply_text` (`replyText`, `ReplyText`). With `turns.transcription: false`, Fish Audio marks each turn in the audio instead of transcribing it, for your own recognizer or an LLM that reads audio (Python 1.18.0, JavaScript 0.17.0, Go v1.12.0 or later).
+- **Audio-only turns:** with `turns.transcription: false`, Fish Audio marks each turn in the audio instead of transcribing it, for your own recognizer or an LLM that reads audio (Python 1.18.0, JavaScript 0.17.0, Go v1.12.0 or later).
 
 <Tabs>
   <Tab title="Python">
@@ -206,7 +206,9 @@ Live 3 (`live-3`) is the model, which the Agent Platform runs too; the Duplex AP
     ```python wrap
     from fishaudio import DuplexAudioConfig, FishAudio  # fish-audio-sdk 1.16.0 or later
     with FishAudio().duplex.converse(audio_stream, audio=DuplexAudioConfig(encoding="pcm_s16le", sample_rate=16000)) as call:
-        for event in call: ...
+        for event in call:
+            if event.type == "turn.committed":
+                call.reply_text(f"r-{event.turn_id}", reply, last=True)
     ```
   </Tab>
   <Tab title="JavaScript">
@@ -215,6 +217,7 @@ Live 3 (`live-3`) is the model, which the Agent Platform runs too; the Duplex AP
     ```javascript wrap
     import { FishAudioClient } from "fish-audio"; // 0.15.0 or later, Node.js only
     const call = new FishAudioClient().duplex.converse({ audio: { encoding: "pcm_s16le", sample_rate: 16000 } }, audioStream);
+    for await (const event of call) if (event.type === "turn.committed") call.replyText(`r-${event.turn_id}`, reply, { last: true }).catch(console.error);
     ```
   </Tab>
   <Tab title="Go">
@@ -224,6 +227,7 @@ Live 3 (`live-3`) is the model, which the Agent Platform runs too; the Duplex AP
     import fishaudio "github.com/fishaudio/fish-audio-go" // v1.10.0 or later
     client := fishaudio.NewClient()
     stream, err := client.Duplex.Converse(ctx, audio, &fishaudio.DuplexParams{Audio: fishaudio.DuplexAudioConfig{Encoding: fishaudio.DuplexEncodingPCMS16LE, SampleRate: 16000}}, nil)
+    for stream.Next() { if e, ok := stream.Event().(*fishaudio.DuplexTurnCommittedEvent); ok { err = stream.ReplyText("r-"+e.TurnID, reply, &fishaudio.DuplexReplyTextOptions{Last: true}) } }
     ```
   </Tab>
 </Tabs>
