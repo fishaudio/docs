@@ -254,6 +254,40 @@ actions:
       description: "Rename the source and/or replace its content by uploading a new file in\n`source` (multipart). Replacing content increments `revision_number` while\nthe id stays stable, and every attached agent's draft picks it up\nimmediately; published versions pin the revision they were published with,\nso republish each affected agent to put the new content live \u2014 that\ntwo-step (sync content, republish) is the nightly content-sync recipe.\nSend `folder_id` to move the source into a knowledge folder, or\n`folder_id=root` to take it out of its folder; a move alone does not create\na revision. Works the same for a private knowledge source, except that it\ncannot be put in a folder. Uploading the bytes the current revision already\nholds does not create a new revision.\n\nA source imported from a web page (`source_url` is set) can be renamed and\nmoved, but not given a file: sending `source` returns 400. Its content\nchanges through {{sdk:agents.knowledge.sources.refresh}}, or by itself when\n`refresh_frequency` is `daily` or `weekly`."
 
   - description: >-
+      Campaign outcomes: a change of them sorts only calls never sorted before.
+      The paid call sorts the others again, and its answer has the type of the
+      report's `outdated`.
+    target: $.components.schemas.CampaignUpdatePayload.properties.outcomes
+    update:
+      description: "Replaced whole. The calls answered before the change that were never sorted are sorted now, as far as their content is still kept. A call that was sorted keeps its outcome until you call {{sdk:agents.campaigns.rejudge_outcomes}}."
+  - target: "$..[?@.outcomes && @.outcomes_judging]"
+    update:
+      outcomes_judging:
+        description: "Calls answered earlier are being sorted: the ones never sorted, after `outcomes` changed, or the ones {{sdk:agents.campaigns.rejudge_outcomes}} sorts again. The report moves until it is false."
+  - target: "$.paths['/v1/agent/campaigns/{campaign_id}/outcomes/rejudge'].post"
+    update:
+      description: "Sort the campaign's earlier calls again under its outcomes as they are now,\nand charge for each of them. These are the calls that kept their outcome\nwhen the campaign's outcomes changed: `outcomes.outdated` of\n{{sdk:agents.campaigns.get_report}} has their number and price beforehand.\n\nReturns how many calls it sorts again in `calls` and what was charged for them\nin `amount_usd`. With no such call, `calls` is 0 and nothing is charged. The\ncalls are sorted after the answer: the campaign's `outcomes_judging` is true\nuntil that is done. Asked again for the same outcomes, it charges nothing\nmore. 402 `insufficient_credit` when the balance does not cover it, 409\n`outcomes_changed` when the outcomes changed while it ran, with nothing\ncharged."
+  - target: "$..[?@.title == 'CampaignOutcomesOutdated']"
+    update:
+      description: "Calls sorted under other outcomes than the campaign holds now. In a report:\nthe ones that can be sorted again, and what that would cost. From\n{{sdk:agents.campaigns.rejudge_outcomes}}: the ones it sorts again, and what\nit charged."
+      properties:
+        calls:
+          description: "The number of these calls, at most one for each contact. 0 when there is none, once you had them sorted again, and once the outcomes are put back as they were when the calls were sorted."
+        amount_usd:
+          description: "In a report, `calls` times `rate_usd`. From {{sdk:agents.campaigns.rejudge_outcomes}}, what was charged."
+  - target: $.components.schemas.CampaignOutcomeCounts.properties.outdated
+    update:
+      description: "The calls sorted under other outcomes than the campaign holds now. {{sdk:agents.campaigns.rejudge_outcomes}} sorts them again."
+  - target: "$..[?@.call_results && @.calls_by_attempt && @.calls_by_hour]"
+    update:
+      call_results:
+        description: "The calls by what they reached. A result no call has is left out."
+      calls_by_attempt:
+        description: "The calls by which call to their contact they were. Calls with no result yet are left out."
+      calls_by_hour:
+        description: "The calls by the hour they started in. Calls with no result yet, and hours with no call, are left out."
+
+  - description: >-
       Component names that carry the backend's own layering. The title is the
       SDK type name; the component keeps its name.
     target: $.components.schemas
