@@ -199,7 +199,8 @@ fa asr --live meeting.mp3 --use-api-key --jsonl
 
 - Run `fa models --json`. Select `items[]` by `task` (`tts` or `asr`), `supported_by_cli` and ASR `mode` (`file` or `live`). Prefer `is_default` and skip entries marked `deprecated` for new work. Pass `id` to `--model`. Inspect an engine with `fa models get ID --json`. Entries from `source: "cli"` have no catalog metadata. Agent language models use `fa agent list-llm-models --json`.
 - For `--voice`, use a speaker ID from `fa voice list --json`. Filter public voices by `--author-id AUTHOR_ID` from `items[].author.id`. For workspace voices use `--mine` on list and get. Keep the same workspace and credentials throughout.
-- Save a signed design with `fa voice create --from-design design.json --title "Narrator" --wait --json`, or replace `--from-design design.json` with `--audio sample.wav` for an authorized recording. Use the returned `id`. If waiting fails, read `error.voice_id` from stderr and run `fa voice wait VOICE_ID --json`. Check `fa voice list --mine` before repeating any uncertain write.
+- Save a signed design with `fa voice create --from-design design.json --title "Narrator" --wait --json`, or replace `--from-design design.json` with `--audio sample.wav` for an authorized recording. Use the returned `id`.
+- After a timeout or connection error, use `error.voice_id` from stderr to resume with `fa voice wait VOICE_ID --json`. If the ID is missing, check `fa voice list --mine` first. For `error.code: "training_failed"`, stop polling and check the recording and transcript. Never repeat creation automatically.
 - Voices are private by default. Get approval before making a voice accessible by link with `--visibility unlist`. On `fa voice update`, `--tag` replaces all tags, `--clear-tags` removes them, and omitting both preserves them.
 
 ### Outbound campaigns
