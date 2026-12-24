@@ -22,24 +22,24 @@ Stop your voice agent from hearing itself through the loudspeaker, then interrup
       <tr>
         <th scope="row">Without echo cancellation</th>
         <td>
-          <span className="aec-user">User</span> +{" "}
-          <span className="aec-agent">agent's voice</span>
+          <span className="aec-user">User</span>{" "}
+          <span className="aec-agent">+ agent's voice</span>
         </td>
         <td>Sends it all</td>
         <td className="aec-fish">
-          <span className="aec-user">User</span> +{" "}
-          <span className="aec-agent">agent's voice</span>
+          <span className="aec-user">User</span>{" "}
+          <span className="aec-agent">+ agent's voice</span>
         </td>
       </tr>
       <tr>
         <th scope="row">With echo cancellation</th>
         <td>
-          <span className="aec-user">User</span> +{" "}
-          <span className="aec-agent">agent's voice</span>
+          <span className="aec-user">User</span>{" "}
+          <span className="aec-agent">+ agent's voice</span>
         </td>
         <td>Removes the agent's voice</td>
         <td className="aec-fish">
-          <span className="aec-user">User</span> only
+          <span className="aec-user">Only the user</span>
         </td>
       </tr>
     </tbody>
@@ -93,7 +93,7 @@ export async function startAgentAudio() {
   let leftover = new Uint8Array(0);
   let endsAt = -1;
 
-  // pcm: ArrayBuffer of 16-bit mono PCM; rate: its rate, such as 24000
+  // pcm: ArrayBuffer of 16-bit mono PCM; rate: such as 24000
   function play(pcm, rate) {
     const bytes = new Uint8Array(leftover.length + pcm.byteLength);
     bytes.set(leftover);
@@ -212,7 +212,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 
-private const val RATE = 16000 // microphone and agent, 16-bit mono PCM
+private const val RATE = 16000 // microphone and agent, mono
 private const val PCM16 = AudioFormat.ENCODING_PCM_16BIT
 
 class VoiceAudio(private val manager: AudioManager) {
@@ -252,13 +252,13 @@ class VoiceAudio(private val manager: AudioManager) {
         agent.play()
     }
 
-    // A headset if there is one, else the loudspeaker, not the earpiece.
-    // Call it again from an AudioDeviceCallback. Needs Android 12 (API 31).
+    // A headset if there is one, else the loudspeaker (not the earpiece).
+    // Call it again from an AudioDeviceCallback. Needs API 31.
     fun chooseOutput() {
         val devices = manager.availableCommunicationDevices
         val speaker = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
         val earpiece = AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-        val output = devices.find { it.type != speaker && it.type != earpiece }
+        val output = devices.find { it.type !in setOf(speaker, earpiece) }
             ?: devices.find { it.type == speaker }
         if (output != null) manager.setCommunicationDevice(output)
     }
@@ -296,7 +296,7 @@ from livekit import rtc
 RATE = 16000  # 16-bit mono PCM, for the microphone and the agent
 FRAME = RATE // 100  # 10 ms, the step the echo canceller works in
 SIZE = FRAME * 2  # bytes in 10 ms
-MUTE_WHILE_PLAYING = False  # True: silence the user while the agent talks
+MUTE_WHILE_PLAYING = False  # True: mute while the agent talks
 
 canceller = rtc.AudioProcessingModule(echo_cancellation=True)
 agent_audio = bytearray()
@@ -311,7 +311,7 @@ def on_audio(mic, speaker, frames, time, status):
     playing = bytes(agent_audio[:ready]).ljust(SIZE, b"\0")
     del agent_audio[:ready]
     speaker[:] = playing
-    # Tell the canceller what plays, and how much later the mic hears it
+    # Tell the canceller what plays, and when the mic hears it
     canceller.process_reverse_stream(
         rtc.AudioFrame(playing, RATE, 1, FRAME)
     )
@@ -320,7 +320,7 @@ def on_audio(mic, speaker, frames, time, status):
     # Remove it from the microphone
     heard = rtc.AudioFrame(bytes(mic), RATE, 1, FRAME)
     canceller.process_stream(heard)
-    # Muted, if you chose that, until 0.5 s after the agent's last sound
+    # If you chose to mute: until 0.5 s after the last sound
     quiet_frames = 0 if ready else quiet_frames + 1
     muted = MUTE_WHILE_PLAYING and quiet_frames < 50
     clean_mic.put(bytes(SIZE) if muted else bytes(heard.data))
@@ -332,7 +332,7 @@ def play(pcm):
 
 
 def stop():
-    """Drop what has not played yet. Call it when the user interrupts."""
+    """Call when the user interrupts: drops what is left to play."""
     agent_audio.clear()
 
 
