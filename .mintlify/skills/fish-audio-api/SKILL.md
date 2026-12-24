@@ -461,7 +461,7 @@ Returns `{total, items: ModelEntity[]}`.
 
 Required: `type=tts`, `title`, `train_mode=fast`, `voices` (one or more audio file uploads).
 
-Optional: `visibility` (`public` | `unlist` | `private`, default `public`; `cover_image` is required if `public`), `description`, `cover_image`, `texts` (transcripts matching each voice; if omitted, ASR is run on the audio), `tags` (string or array), `enhance_audio_quality` (bool, default `false`).
+Optional: `visibility` (`private` | `unlist` | `public`; the API default is `private`, and `public` is stored as `private`), `description`, `cover_image`, `texts` (transcripts matching each voice; if omitted, ASR is run on the audio), `tags` (string or array), `enhance_audio_quality` (bool, default `true`).
 
 ```bash
 curl --request POST https://api.fish.audio/model \
