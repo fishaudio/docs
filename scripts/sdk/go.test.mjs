@@ -23,6 +23,12 @@ test("a doc comment keeps a code span's text without its backticks", () => {
     comment(`${"word ".repeat(14)}\`POST /v1/agent/agents/{agent_id}/config\` here`),
     `// ${"word ".repeat(13)}word POST\n// /v1/agent/agents/{agent_id}/config here\n`
   );
+  // A span the API's own text wraps is one span; an empty line ends it.
+  assert.equal(
+    plainCode("in the shape of `PATCH\n/v1/agent/agents/{agent_id}/config`. Then `llm.custom`."),
+    "in the shape of PATCH\n/v1/agent/agents/{agent_id}/config. Then llm.custom."
+  );
+  assert.equal(plainCode("a ` b\n\nc ` d"), "a ` b\n\nc ` d");
   // Text without a closing backtick and fenced blocks stay as written.
   assert.equal(plainCode("a ` b"), "a ` b");
   const fenced = "Before `x`.\n\n```go\nv := `raw`\n```\n\nAfter `y`.";

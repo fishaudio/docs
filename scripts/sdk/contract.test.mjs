@@ -586,7 +586,8 @@ test("campaign export accepts text/csv as text", () => {
 
 test("TypeScript requests campaign export as a string", () => {
   const source = typescript(today()).get("src/agents/Campaigns.ts");
-  assert.match(source, /export\(.*\): ResponsePromise<string>/);
+  // The export takes a query, so its signature is on several lines.
+  assert.match(source, /export\([^)]*\): ResponsePromise<string>/);
   assert.match(source, /\/export",[^)]*text: true/);
 });
 
@@ -816,7 +817,7 @@ test("TypeScript names each query-only operation's own query fields for the clie
   const model = today();
   const files = [...typescript(model).values()];
   const ops = model.operations.filter(o => o.query.length && !o.body);
-  assert.equal(ops.length, 21);
+  assert.equal(ops.length, 22);
   for (const op of ops) {
     const file = files.find(f => f.includes(`path: "${op.path}"`) && f.includes(`method: "${op.method}"`));
     const at = file.indexOf(`method: "${op.method}",\n${" ".repeat(16)}path: "${op.path}",`);

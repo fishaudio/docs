@@ -71,11 +71,15 @@ const words = name => name.match(/[A-Z]+(?![a-z])|[A-Z][a-z0-9]*/g) ?? [name];
 
 // Go doc comments have no code spans: pkg.go.dev would show the backticks of
 // `GET /v1/agent/templates`, so the text keeps only what is inside them.
-// A fenced block, if a description had one, is left as it is.
+// A fenced block, if a description had one, is left as it is. A span may run
+// over a line break of its paragraph, as the API wraps its text, but not over
+// an empty line.
 export const plainCode = text =>
   text
     .split(/(^```[^\n]*\n[\s\S]*?^```[^\n]*$)/m)
-    .map((part, i) => (i % 2 ? part : part.replace(/`([^`\n]+)`/g, "$1")))
+    .map((part, i) =>
+      i % 2 ? part : part.replace(/`([^`\n]+(?:\n[^`\n]+)*)`/g, "$1")
+    )
     .join("");
 
 export function comment(text, indent = "") {
