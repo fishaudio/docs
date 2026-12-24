@@ -314,6 +314,19 @@ test("the tools the check runs are fixed versions", () => {
   assert.ok(devDependencies?.typescript);
 });
 
+test("the overlay says why each field it deprecates is deprecated", () => {
+  const flags = [];
+  const walk = (node, path) => {
+    if (typeof node !== "object" || node === null) return;
+    if (node.deprecated === true) flags.push([path, node.description]);
+    for (const [key, value] of Object.entries(node)) walk(value, `${path}.${key}`);
+  };
+  for (const { target, update } of YAML.parse(FILES[1]).actions) walk(update, target);
+  assert.ok(flags.length);
+  const silent = flags.filter(([, text]) => !/^Deprecated: \S/m.test(text ?? ""));
+  assert.deepEqual(silent.map(([path]) => path), [], 'a deprecated field needs a description with "Deprecated: <why, or what to use>"');
+});
+
 test("a field put back is sent where it was", () => {
   const fields = today.operations.find(o => o.name === "agents.sessions.create").body.fields.map(f => f.name);
   assert.deepEqual(

@@ -245,8 +245,8 @@ function unhonoured(spec) {
 const quiet = () => {};
 const isMap = type =>
   type.kind === "map" || (type.kind === "union" && type.of.some(isMap));
-// The backend's own pattern for a header that carries a credential
-// (apps/agents/public/tools.py), and any field named for headers.
+// The backend's own pattern for a header that carries a credential, and any
+// field named for headers.
 const CREDENTIAL_NAME =
   /auth|token|secret|passw|pwd|cookie|signature|credential|bearer|jwt|api[-_]?key|(?:^|[-_])key(?:$|[-_])|header/i;
 // An object of names to strings, such as a map of headers.
