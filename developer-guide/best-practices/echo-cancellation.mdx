@@ -13,7 +13,7 @@ Stop your voice agent from hearing itself through the loudspeaker, then interrup
         <th scope="col">
           <span className="va-sr-only">Setup</span>
         </th>
-        <th scope="col">Microphone picks up</th>
+        <th scope="col">Microphone hears</th>
         <th scope="col">Your app</th>
         <th scope="col">Fish Audio hears</th>
       </tr>
@@ -23,19 +23,19 @@ Stop your voice agent from hearing itself through the loudspeaker, then interrup
         <th scope="row">Without echo cancellation</th>
         <td>
           <span className="aec-user">User</span>{" "}
-          <span className="aec-agent">+ agent's voice</span>
+          <span className="aec-agent">+ agent</span>
         </td>
         <td>Sends it all</td>
         <td className="aec-fish">
           <span className="aec-user">User</span>{" "}
-          <span className="aec-agent">+ agent's voice</span>
+          <span className="aec-agent">+ agent</span>
         </td>
       </tr>
       <tr>
         <th scope="row">With echo cancellation</th>
         <td>
           <span className="aec-user">User</span>{" "}
-          <span className="aec-agent">+ agent's voice</span>
+          <span className="aec-agent">+ agent</span>
         </td>
         <td>Removes the agent's voice</td>
         <td className="aec-fish">
@@ -52,7 +52,7 @@ Echo cancellation runs on the device that records and plays, before the audio is
 
 | Where you record the user                                                                                                                                       | Do this                                                                  |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| [Browser](#cancel-echo-in-a-browser)                                                                                                                            | Turn on `echoCancellation`; play in the same page                        |
+| [Browser](#cancel-echo-in-a-browser)                                                                                                                            | Turn on `echoCancellation`, play in the same page, test                  |
 | [iOS app](#cancel-echo-on-ios)                                                                                                                                  | Turn on voice processing                                                 |
 | [Android app](#cancel-echo-on-android)                                                                                                                          | Record with `VOICE_COMMUNICATION`                                        |
 | [Python on a laptop, kiosk or robot](#cancel-echo-in-python)                                                                                                    | Add one file, `echo_free_audio.py`                                       |
@@ -75,7 +75,7 @@ On the Agent Platform, [Echo guard](/agents/build/configuration#echo-guard) (`co
 
 ## Cancel echo in a browser
 
-This file opens the microphone with echo cancellation and plays the agent in the same page. Call `startAgentAudio()` from a click, on an `https://` page.
+This file opens the microphone with echo cancellation and plays the agent in the same page. Call `startAgentAudio()` from a click, on an `https://` page or `localhost`.
 
 {/* example: skip needs a browser and a microphone */}
 
@@ -89,6 +89,7 @@ export async function startAgentAudio() {
     console.warn("No echo cancellation: use headphones or mute");
 
   const context = new AudioContext(); // no sampleRate, see below
+  await context.resume();
   const playing = new Set();
   let leftover = new Uint8Array(0);
   let endsAt = -1;
@@ -129,7 +130,7 @@ export async function startAgentAudio() {
   // True until half a second after the agent's last sound
   const isPlaying = () => context.currentTime < endsAt + 0.5;
 
-  return { mic, play, stop, isPlaying };
+  return { mic, context, play, stop, isPlaying };
 }
 ```
 
@@ -252,14 +253,16 @@ class VoiceAudio(private val manager: AudioManager) {
         agent.play()
     }
 
-    // A headset if there is one, else the loudspeaker (not the earpiece).
+    // A headset if there is one, else the loudspeaker, not the ear.
     // Call it again from an AudioDeviceCallback. Needs API 31.
     fun chooseOutput() {
         val devices = manager.availableCommunicationDevices
         val speaker = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
         val earpiece = AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-        val output = devices.find { it.type !in setOf(speaker, earpiece) }
-            ?: devices.find { it.type == speaker }
+        val headset = devices.find {
+            it.type != speaker && it.type != earpiece
+        }
+        val output = headset ?: devices.find { it.type == speaker }
         if (output != null) manager.setCommunicationDevice(output)
     }
 
@@ -282,6 +285,8 @@ Use this on the computer that has the microphone and the loudspeaker. The `livek
 ```bash
 pip install livekit sounddevice fish-audio-sdk
 ```
+
+On Linux, also install PortAudio with your package manager (`libportaudio2` on Debian and Ubuntu).
 
 Save this file, and use it for both your microphone and your playback.
 
@@ -349,7 +354,10 @@ def microphone():
             yield clean_mic.get() + clean_mic.get()
 ```
 
-This program uses the file and tests it: the agent talks, and whatever Fish Audio takes for a user turn is printed. Stay silent, and nothing should print.
+This program uses the file and tests it. Set `FISH_API_KEY` to your [API key](/developer-guide/getting-started/api-key) first.
+
+1. Run it and stay silent. You should hear the agent to the end, and nothing should print.
+2. Run it again and talk over the agent. It should stop, and your words should print.
 
 {/* example: skip needs a microphone and a loudspeaker */}
 
@@ -362,12 +370,15 @@ from fishaudio.types import TTSConfig
 import echo_free_audio as audio
 
 client = FishAudio()  # reads FISH_API_KEY
+interrupted = threading.Event()
 
 
 def speak():
     text = "I am your agent, and I should not hear my own voice. " * 6
     config = TTSConfig(format="pcm", sample_rate=audio.RATE)
     for chunk in client.tts.stream(text=text, config=config):
+        if interrupted.is_set():
+            break  # drop the rest of this reply
         audio.play(chunk)
 
 
@@ -379,13 +390,16 @@ for event in client.asr.stream_websocket(
     sample_rate=audio.RATE,
     diarize=False,
 ):
-    if event.type == "committed" and event.user_turn:
+    if event.type == "user_turn_taken":  # the user interrupts
+        interrupted.set()
+        audio.stop()
+    elif event.type == "committed" and event.user_turn:
         print("Heard a user:", event.text)
 ```
 
 Ask for the agent's speech at 16 kHz, as `TTSConfig` does here. At another rate it plays too slow or too fast.
 
-In your own agent, replace the code that records with `microphone()` and the code that plays with `play()`. In `asyncio` code, get each chunk with `await asyncio.to_thread(next, mic)`, where `mic = audio.microphone()`.
+In your own agent, replace the code that records with `microphone()`, the code that plays with `play()`, and stop as this program does. In `asyncio` code, get each chunk with `await asyncio.to_thread(next, mic)`, where `mic = audio.microphone()`.
 
 ## Check that the echo is gone
 
@@ -398,7 +412,9 @@ In your own agent, replace the code that records with `microphone()` and the cod
   </Step>
   <Step title="Take them off, play a long reply loudly and stay silent">
     The agent should finish, and none of its words should appear as a user turn.
-    If they do, check that the same page, engine or file both records and plays.
+    If they do, check that the same page, engine or file both records and plays;
+    if echo still remains, [mute the
+    microphone](#mute-the-microphone-if-echo-remains).
   </Step>
   <Step title="Talk over the agent">
     It should stop, and the transcript should hold all your words, the first
