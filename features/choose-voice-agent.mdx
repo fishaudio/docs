@@ -1,0 +1,139 @@
+---
+title: "Choose how to build a voice agent"
+sidebarTitle: "Choose a voice agent"
+description: "Four ways to build a voice agent with Fish Audio, from fully hosted to your own pipeline: who runs each part, what you can swap, languages, price, and the call for each."
+icon: "signs-post"
+---
+
+Fish Audio can run the whole voice agent for you, or only the parts you choose.
+
+<CardGroup cols={2}>
+  <Card title="Agent Platform" icon="robot" href="/agents/overview">
+    No backend yet, or you need a phone number: Fish Audio hosts the agent and runs every call.
+  </Card>
+
+  <Card title="Fish Realtime" icon="headset" href="/features/fish-realtime">
+    You want one model that hears how the caller sounds, with the fewest parts.
+  </Card>
+
+  <Card title="Duplex API" icon="arrows-left-right" href="/features/duplex-api">
+    You already have an LLM app and want natural turn-taking and interruptions around it.
+  </Card>
+
+  <Card title="Your own pipeline" icon="diagram-project" href="/developer-guide/sdk-guide/cookbook/realtime-voice-agent">
+    You need to choose or fine-tune each part: speech recognition, LLM, voice.
+  </Card>
+</CardGroup>
+
+## Compare the four ways
+
+<div className="va-compare">
+
+|                                                             | Agent Platform                                | Fish Realtime                     | Duplex API                                  | Your own pipeline                                                            |
+| ----------------------------------------------------------- | --------------------------------------------- | --------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------- |
+| Listens                                                     | Fish Audio                                    | Realtime1-Mini                    | Fish Audio (Live 3)                         | Fish Speech to Text (`transcribe-stream-2`)                                  |
+| Decides the caller has finished <small>turn detection</small> | Fish Audio                                    | Realtime1-Mini                    | Fish Audio (Live 3)                         | Fish Speech to Text, or your framework                                       |
+| Writes the reply                                            | A hosted LLM, or your own                     | Realtime1-Mini                    | Your LLM                                    | Your LLM                                                                     |
+| Speaks                                                      | Fish Audio                                    | Realtime1-Mini                    | Fish Audio (Live 3)                         | Fish Text to Speech (`s3-pro`)                                               |
+| Phone line and hosting                                      | Fish Audio                                    | You                               | You                                         | You                                                                          |
+| The reply comes from                                        | A transcript; the caller's audio in realtime mode | The caller's audio, tone included | A transcript, or the audio for your own model | A transcript                                                                 |
+| You can swap                                                | LLM, voice, speech recognition                | Voice                             | LLM, voice, speech recognition              | Every part                                                                   |
+| Languages                                                   | 52                                            | Evaluated on English calls only | 8                                           | 52 language hints for speech to text, 68 for text to speech                  |
+| Price                                                       | \$0.035 / min through Dec 31, 2026, then \$0.07 | \$1.20 / session hour             | \$1.00 / session hour                       | \$0.12 / session hour speech to text through Dec 31, 2026 (then \$0.26), \$15.00 / M UTF-8 bytes text to speech, plus your LLM |
+
+</div>
+
+## Agent Platform
+
+Fish Audio hosts the whole agent: listening, turn-taking, the LLM, the voice and the phone line. You build it in the console or over the API.
+
+- **Pick it when:** you have no backend, or you need phone numbers, tests and call history in one place.
+- **Call:** `POST /v1/agent/sessions` creates the join token for one call from your web or mobile app.
+
+<Tabs>
+  <Tab title="Python">
+    `FishAudio().agents.sessions.create(agent_id=...)`, `fish-audio-sdk` 1.13.0 or later
+  </Tab>
+  <Tab title="JavaScript">
+    `new FishAudioClient().agents.sessions.create({ agent_id })`, `fish-audio` 0.11.0 or later
+  </Tab>
+  <Tab title="Go">
+    `client.Agents.Sessions.Create(ctx, &fishaudio.AgentSessionCreatePayload{AgentID: id})`, `fish-audio-go` 1.8.0 or later
+  </Tab>
+</Tabs>
+
+- **LiveKit, Pipecat:** not needed; Fish Audio runs the call.
+- **Price:** per minute of conversation; phone calls add a surcharge. See [Agents pricing](/agents/pricing).
+- [Agents quickstart →](/agents/quickstart)
+
+## Fish Realtime
+
+One speech-to-speech model, Realtime1-Mini (`realtime-1-mini`), hears the caller, decides when to answer, calls your tools and speaks in a Fish Audio voice.
+
+- **Pick it when:** the agent should hear how the caller sounds (tone, hesitation, sighs), and you want the fewest parts.
+- **Call:** `wss://api.fish.audio/v1/realtime?model=realtime-1-mini` on the OpenAI Realtime protocol, or `POST /v1/chat/completions` when your app takes the turns. The Fish Audio SDKs have no client for it; use the OpenAI SDK with the base URL `https://api.fish.audio/v1`:
+
+<Tabs>
+  <Tab title="Python">
+    `client.realtime.connect(model="realtime-1-mini")` on `AsyncOpenAI`
+  </Tab>
+  <Tab title="JavaScript">
+    `OpenAIRealtimeWS.create(client, { model: "realtime-1-mini" })` from `openai/realtime/ws`
+  </Tab>
+  <Tab title="Go">
+    `client.Realtime.Connect(ctx, realtime.RealtimeConnectionOptions{}, option.WithQuery("model", "realtime-1-mini"))` in `openai-go` v3
+  </Tab>
+</Tabs>
+
+- **LiveKit:** `AgentSession(llm="fishaudio/realtime-1-mini")` through LiveKit Inference, with your LiveKit credentials and no Fish Audio key (Python, `livekit-agents` 1.9.4 or later). With your Fish Audio key: `AgentSession(llm=fishaudio.realtime.RealtimeModel())` (`livekit-plugins-fishaudio` 1.9.3 or later; Node.js: `@livekit/agents-plugin-fishaudio` 1.12.1 or later).
+- **Pipecat:** not available in Pipecat yet.
+- **Price:** billed per second while connected; Chat Completions is billed by tokens instead. See [Fish Realtime pricing](/developer-guide/models-pricing/pricing-and-rate-limits#fish-realtime).
+- [Quickstart →](/api-reference/endpoint/websocket/realtime#quickstart)
+
+## Duplex API
+
+Fish Audio listens, takes turns, handles interruptions and speaks; your LLM writes the words. Duplex API, Live 3 (`live-3`), `/v1/duplex/converse` and LiveKit's `ConverseModel` are the same thing.
+
+- **Pick it when:** you have an LLM app (an agent framework, your prompts and tools) and want natural turn-taking around it.
+- **Call:** `wss://api.fish.audio/v1/duplex/converse`. With `turns.transcription: false`, Fish Audio skips transcription and marks where each turn is in the audio, for your own speech recognizer or an LLM that reads audio.
+
+<Tabs>
+  <Tab title="Python">
+    `client.duplex.converse(audio, ...)`, `fish-audio-sdk` 1.16.0 or later (1.18.0 for `turns.transcription: false`)
+  </Tab>
+  <Tab title="JavaScript">
+    `fishAudio.duplex.converse(request, audio)`, `fish-audio` 0.15.0 or later (0.17.0 for `turns.transcription: false`), Node.js only
+  </Tab>
+  <Tab title="Go">
+    `client.Duplex.Converse(ctx, audio, params, nil)`, `fish-audio-go` 1.10.0 or later (1.12.0 for `turns.transcription: false`)
+  </Tab>
+</Tabs>
+
+- **LiveKit:** `AgentSession(llm=fishaudio.realtime.ConverseModel(llm=...))`, with your Fish Audio key (Python, `livekit-plugins-fishaudio` 1.9.2 or later). It always transcribes the caller: your LLM gets text.
+- **Pipecat:** not available in Pipecat yet.
+- **Price:** billed per second while connected. See [Duplex API pricing](/developer-guide/models-pricing/pricing-and-rate-limits#duplex-api).
+- [Quickstart →](/features/duplex-api#connect-with-an-sdk)
+
+## Your own pipeline
+
+Three parts you connect: Fish Speech to Text, your LLM, Fish Text to Speech. This is the cascade.
+
+- **Pick it when:** you need a fine-tuned or other speech recognizer or voice model, a fallback for each part, or text logs of every step.
+- **Call:** speech to text on `wss://api.fish.audio/v1/asr/realtime` (`transcribe-stream-2`), text to speech on `wss://api.fish.audio/v1/tts/live` (`s3-pro`).
+
+<Tabs>
+  <Tab title="Python">
+    `client.asr.stream_websocket()` and `client.tts.stream_websocket()`
+  </Tab>
+  <Tab title="JavaScript">
+    `fishAudio.speechToText.convertRealtime()` and `fishAudio.textToSpeech.convertRealtime()`, Node.js only
+  </Tab>
+  <Tab title="Go">
+    `client.ASR.StreamWebSocket()` and `client.TTS.StreamWebSocket()`
+  </Tab>
+</Tabs>
+
+- **LiveKit:** `AgentSession(stt="fishaudio/transcribe-stream-2", llm=..., tts="fishaudio/s3-pro")` through LiveKit Inference, with no Fish Audio key (Python, `livekit-agents` 1.9.4 or later). With your Fish Audio key: `fishaudio.STT()` (Python only) and `fishaudio.TTS()`, which default to these models from `livekit-plugins-fishaudio` 1.9.1.
+- **Pipecat:** `FishAudioTTSService` speaks (`pipecat-ai[fish]`, `s3-pro` by default from 1.19.0). Fish Speech to Text is not available in Pipecat yet.
+- **Price:** each API is billed on its own. See [Pricing](/developer-guide/models-pricing/pricing-and-rate-limits).
+- [Quickstart →](/developer-guide/sdk-guide/cookbook/realtime-voice-agent)
