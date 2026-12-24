@@ -20,6 +20,7 @@ import { slice } from "./emit.mjs";
 import * as fixtures from "./fixtures.mjs";
 import { go } from "./go.mjs";
 import { python } from "./python.mjs";
+import { lost, release } from "./released.mjs";
 import { typescript } from "./typescript.mjs";
 
 const EMITTERS = { python, typescript, go };
@@ -69,10 +70,21 @@ if (only && existsSync(at(fixturesPath))) {
     process.exit(1);
   }
 }
-const files = EMITTERS[language](part, { taken: goNames() }).set(
+const last = await release(language);
+const options = { taken: goNames(), released: last.shapes };
+const files = EMITTERS[language](part, options).set(
   fixturesPath,
   fixtures.fixtures(part)
 );
+// Of the whole contract, also when --only writes a part of it.
+const whole = only ? EMITTERS[language](model, options) : files;
+const gone = await lost(language, last, whole, model.breaks);
+if (gone.length) {
+  console.error(`${gone.join("\n")}\nNothing was changed.`);
+  process.exit(1);
+}
+const major = model.breaks.find(b => b.sdk === language && b.major > last.major)?.major;
+if (major) console.log(`Release this as version ${major}: it has breaks that sdk.yaml allows only there.`);
 if (language === "python") layOut(files);
 if (language === "go") gofmt(files);
 
