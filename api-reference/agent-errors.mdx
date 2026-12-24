@@ -1,7 +1,7 @@
 ---
 title: "Voice Agents API Errors"
 sidebarTitle: "Agents API Errors"
-description: "Status codes, error shapes, and recovery guidance for every /v1/agent endpoint"
+description: "Status codes, error shapes, and recovery guidance for the /v1/agent endpoints"
 icon: "triangle-exclamation"
 ---
 
@@ -11,9 +11,9 @@ Errors from `/v1/agent/*` come back as JSON with a `status` and a `message`:
 { "status": 404, "message": "Agent not found" }
 ```
 
-The exceptions to that shape:
+Some errors differ from that shape:
 
-- **Validation failures** (`422` when a field fails validation) add an `errors` list, one entry per problem (up to 20), each with the `field` as you sent it, where it was (`in`, such as `body` or `query`), a `code` and a `message`. The top-level `message` repeats the first problem and counts the rest. Offending input values are never echoed back, so write-only credentials stay out of the response:
+- **Validation failures** (`422` when a field fails validation) add an `errors` list, one entry per problem (up to 20), each with the `field` as you sent it, where it was (`in`, such as `body` or `query`), a `code` and a `message`. The top-level `message` repeats the first problem and counts the rest. Write-only credentials are never echoed back:
 
   ```json
   {
@@ -36,25 +36,28 @@ The exceptions to that shape:
   }
   ```
 
-- **Phone-call creation** ([`POST /v1/agent/phone-calls`](/api-reference/endpoint/agent/create-phone-call)) adds a machine-readable `reason` field to its errors; see [Outbound calls](/agents/telephony/outbound-calls#errors) for the full list.
-- **A reached [limit](/agents/pricing#limits)** is named in a machine-readable field. A phone number over the limit returns `403` with the reason `phone_number_limit_reached` next to `status` and `message`. Session creation with every line in use returns `429` with `code`, `message`, and `retry_after`, and no `status`.
-- A request body that isn't valid JSON returns `400` with `"Malformed JSON"`; a missing body or wrong `Content-Type` returns a bare `415`.
-- A missing or malformed `Authorization` header returns a bare `401` with a `WWW-Authenticate: Bearer` header; a present-but-bad credential returns the JSON shape (`"Invalid token"`, `"Token expired"`).
+- **Business-rule refusals can add a machine-readable `reason`.** Most of those of [`POST /v1/agent/phone-calls`](/api-reference/endpoint/agent/create-phone-call) do; see [Outbound calls](/agents/telephony/outbound-calls#errors).
+- **These refusals have a `code` and a `message`, and no `status`:**
+  - `403` `api_key_scope_forbidden`: the API key lacks a scope. The body adds `required_scope` and `required_scopes`.
+  - `401` `ephemeral_token_not_allowed`: an `ek-fish-` token was sent instead of an API key.
+  - `422` `voice_unavailable` on session creation: the agent's voice is gone, or `overrides.voice.voice_id` names one the workspace cannot use. Select another voice.
+  - `429` `concurrency_limit_exceeded` on session creation. The body adds `retry_after`.
 
 ## Status codes
 
 | Status | Meaning                                                                  | What to do                                                                                                       |
 | ------ | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `400`  | The request is well-formed JSON but semantically wrong                   | Read the `message`; it names the field or rule.                                                                 |
-| `401`  | Missing, invalid, or expired API key                                     | Send `Authorization: Bearer <key>`; check it on [API Keys](https://fish.audio/app/api-keys).                     |
-| `402`  | Out of API credit                                                        | Top up. A `402` never leaves a partial charge: session creation only checks the balance, and a phone-number purchase is refused before the number is bought. |
+| `400`  | The body isn't valid JSON, or the request is semantically wrong          | Read the `message`: it is `Request body is not valid JSON`, or it names the field or rule. Endpoints whose body is optional, such as [publish](/api-reference/endpoint/agent/publish-agent), answer invalid JSON with `422` instead. |
+| `401`  | Missing, invalid, or expired API key                                     | Send `Authorization: Bearer <key>`; check it on [API Keys](https://fish.audio/app/api-keys). The `message` is `Unauthorized` when the header is missing or malformed, and says what is wrong with the key otherwise (`Invalid token`, `Token expired`). Session creation treats a missing or malformed header as anonymous instead, but a wrong or expired key still gets `401`. The widget endpoint takes no key. |
+| `402`  | Out of API credit                                                        | Top up. See [Billing and rate limits](#billing-and-rate-limits).                                                 |
 | `403`  | The action is not allowed for this caller                                | See [403 causes](#403-what-was-refused) below.                                                                   |
 | `404`  | The resource doesn't exist, or isn't yours                              | Cross-team access returns the same `404` as a missing id, so treat both identically.                             |
 | `409`  | A state conflict blocks the action                                       | See [409 conflicts](#409-conflicts) below.                                                                       |
-| `415`  | Missing body or wrong `Content-Type`                                     | JSON endpoints need `application/json`; knowledge-source uploads need `multipart/form-data`.                     |
-| `422`  | Field-level validation failed                                            | Fix the fields listed in `errors`. A `422` without `errors`, such as a refused [phone call](/agents/telephony/outbound-calls#errors), explains itself in `message` and `reason`. |
-| `429`  | A [limit](/agents/pricing#limits) was reached, or public session creation is rate limited | Retry after the `retry_after` delay when the response carries one. See [Billing and rate limits](#billing-and-rate-limits). |
-| `502`  | An upstream dependency (conversation gateway, telephony provider) failed | Retry; for a failed phone-number purchase the row stays visible with status `error` and is safe to release.      |
+| `410`  | The session's content was deleted, by your team or under the agent's data retention policy | It can't be recovered. Returned for the [recording](/api-reference/endpoint/agent/get-agent-session-recording) and an [analysis rerun](/api-reference/endpoint/agent/rerun-session-analysis). |
+| `415`  | Missing or wrong `Content-Type` (`Unsupported Media Type`)               | JSON endpoints need `application/json`; knowledge-source uploads need `multipart/form-data`.                     |
+| `422`  | Field-level validation failed, or a business rule refused the request    | Fix the fields listed in `errors`. Without `errors`, read the `message`.                                         |
+| `429`  | A [limit](/agents/pricing#limits) or a per-minute rate limit was reached | Retry after the `retry_after` delay when the response carries one. See [Billing and rate limits](#billing-and-rate-limits). |
+| `502`  | An upstream dependency (conversation gateway, telephony provider) failed | Check before you retry a write. See [5xx](#5xx) below.                                                           |
 
 ## 400 vs 422
 
@@ -62,8 +65,8 @@ The exceptions to that shape:
 
 Two quirks worth coding around:
 
-- **Explicit `null` is not a reliable way to clear a field.** On [Update Agent](/api-reference/endpoint/agent/update-agent) and [Update Draft Config](/api-reference/endpoint/agent/update-draft-config) it is accepted on almost every field: some fields treat it like omission and keep their value, others reset to their default. Omit a field to keep its value, send `""` to clear a text field. Write-only secrets (`llm.custom.api_key`, webhook `secret`) treat `null` like omission and keep the stored value.
-- **Path-parameter validation renders `404`, not `422`**: a non-integer `{version_number}` looks like a missing version.
+- **Explicit `null` is not a reliable way to clear a field.** On [Update Agent](/api-reference/endpoint/agent/update-agent) and [Update Draft Config](/api-reference/endpoint/agent/update-draft-config) it is accepted on almost every field: some fields treat it like omission and keep their value, others reset to their default. Omitting a field usually keeps its value; one exception is `knowledge_base.enabled`, which becomes `true` when you omit it alongside a non-empty `knowledge_source_ids`. Send `""` to clear a text field. Write-only secrets (`llm.custom.api_key`, webhook `secret`) treat `null` like omission and keep the stored value, a webhook `secret` only while its `url` stays the same.
+- **Path-parameter validation renders `404`, not `422`**: a non-integer `{version_number}` returns `Not Found`.
 
 ## 403: what was refused
 
@@ -72,7 +75,7 @@ Two quirks worth coding around:
 | `Agent is not public`                                                                  | Anonymous session/widget request against an agent whose public switch is off.                                         |
 | `Origin header is required for public agents`                                          | Anonymous request without an `Origin` header to an agent that restricts origins. Browsers send it automatically, curl must set it.                      |
 | `Origin not allowed`                                                                   | The agent [restricts origins](/agents/deploy/public-agents#restrict-origins) and the page's origin is not on the list. |
-| `Agent is unavailable`                                                                 | The agent's owner can't serve public sessions right now for a reason other than credit (that is `402`); visitors deliberately can't tell why. |
+| `This API key is missing required scope: …`                                            | The key is scoped and lacks the scope the endpoint needs. Add it to the key; see [scopes](/developer-guide/getting-started/api-keys-and-scopes). |
 | `Phone number limit reached for this team (N)`                                         | The team holds as many numbers as it may, which is one on a free account. The body also carries the reason `phone_number_limit_reached`. Add API credit to end the free account limit, or release a number. See [Limits](/agents/pricing#phone-numbers). |
 
 ## 404: anti-enumeration
@@ -93,7 +96,7 @@ The recording endpoint adds one more meaning: `Recording not found` on a real se
 
 ## Billing and rate limits
 
-[`POST /v1/agent/sessions`](/api-reference/endpoint/agent/create-agent-session) (API-key and anonymous public callers alike) checks the balance and returns `402 Out of API credit` when it is used up. It charges nothing: the session is [charged when it ends](/agents/pricing#billing). [`POST /v1/agent/phone-numbers`](/api-reference/endpoint/agent/purchase-phone-number) with `provider: "twilio"` charges the first rental day before it buys the number, and returns the same `402` when that charge fails. A `sip` import rents nothing and is not charged. A public session whose agent owner is out of credit gets the same `402`, which the [Web SDK](/agents/deploy/web-sdk#errors) reports as `insufficient_credit`. Usage is settled after each call and never fails a request.
+[`POST /v1/agent/sessions`](/api-reference/endpoint/agent/create-agent-session) (API-key and anonymous public callers alike) checks the balance and returns `402 Out of API credit` when it is used up. It charges nothing: the session is [charged when it ends](/agents/pricing#billing). [`POST /v1/agent/phone-numbers`](/api-reference/endpoint/agent/purchase-phone-number) with `provider: "twilio"` charges the first month's rental before it buys the number, and returns the same `402`, with nothing charged or bought, when the balance doesn't cover it. A `sip` import rents nothing and is not charged. A public session whose agent owner is out of credit gets the same `402`, which the [Web SDK](/agents/deploy/web-sdk#errors) reports as `insufficient_credit`. Usage is settled after each call and never fails a request.
 
 `429` means a limit was reached. The first two are described under [Limits](/agents/pricing#limits).
 
@@ -102,12 +105,19 @@ The recording endpoint adds one more meaning: `Recording not found` on a real se
 | Every concurrent line of the team is in use              | Session creation, outbound calls                                            | `code` or `reason` is `concurrency_limit_exceeded`, with `retry_after` |
 | Outbound calls started faster than the team's dial rate  | Outbound calls                                                              | `reason` is `cps_limit_exceeded`, with `retry_after`                   |
 | The fixed per-minute windows per agent and per client IP | Anonymous session creation on [public agents](/agents/deploy/public-agents) | `status` and `message`                                                 |
+| 30 calls per team per minute, counted for each endpoint  | [Test custom LLM](/api-reference/endpoint/agent/test-custom-llm), [test tool](/api-reference/endpoint/agent/test-tool), [analysis rerun](/api-reference/endpoint/agent/rerun-session-analysis), creating an integration connection or replacing its credentials | `status` and `message` |
+| 120 web page reads per team per minute                   | [Importing](/api-reference/endpoint/agent/create-knowledge-source) a web page and [refreshing](/api-reference/endpoint/agent/refresh-knowledge-source) it | `status` and `message` |
+| 15 requests per session and 60 per team per minute, or 4 listeners already on the session | [Listening to a live session](/api-reference/endpoint/agent/listen-agent-session) | `status` and `message` |
 
 Apart from these, API-key traffic is not rate limited on this surface.
 
 ## 5xx
 
-`502` names the failing upstream in the message: the conversation gateway (`Agent gateway is unreachable`) or the telephony provider (`Twilio refused the request: …`). Retrying is safe. A failed phone-number purchase leaves the row visible with status `error`, refunds the day charge, and can be released; a failed release keeps the number live so releasing again retries.
+`502` means an upstream service failed, for example the conversation gateway (`Agent gateway is unreachable`) or the telephony provider (`Twilio refused the request: …`). The request may still have taken effect, so check before you repeat a write:
+
+- **Outbound call**: the call may already be dialing. Retry only with the same [`Idempotency-Key`](/agents/telephony/outbound-calls#retry-safely-with-an-idempotency-key) and the same body. If you sent no key, look for the call in [your sessions](/api-reference/endpoint/agent/list-agent-sessions) first.
+- **Phone-number purchase or import**: check your phone numbers before you try again, because the message alone does not tell you whether the purchase went through. If the number is not in the list, nothing was added: pick another number, or correct the trunk settings. If it is there with status `error`, [release it](/api-reference/endpoint/agent/release-phone-number) to clean up.
+- **Phone-number release**: the number stays in your list. Release it again.
 
 ## Going further
 

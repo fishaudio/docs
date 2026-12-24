@@ -42,7 +42,7 @@ Try real-time streaming instantly:
 
 Stream text as it's being written:
 
-Install the Python SDK first: `pip install fish-audio-sdk`.
+Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`.
 
 <Tabs>
   <Tab title="Python">
@@ -72,10 +72,12 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
   </Tab>
   <Tab title="JavaScript">
     ```javascript
+    // Save as stream.mjs: import needs an ES module
     import { FishAudioClient, RealtimeEvents } from "fish-audio";
     import { writeFile } from "fs/promises";
     import path from "path";
 
+    const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
 
     async function* makeTextStream() {
       const chunks = [
@@ -90,8 +92,6 @@ Install the Python SDK first: `pip install fish-audio-sdk`.
     }
 
     async function main() {
-      const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
-
       // For realtime, set text to "" and stream content via makeTextStream.
       // Add reference_id to speak in a voice from the Voice Library or your clone.
       const request = {
@@ -199,27 +199,33 @@ Stream responses as they're generated:
   <Tab title="Python">
     ```python
     def chatbot_response(user_input):
-        # Get AI response (streaming)
+        # Get AI response (streaming): your function, yielding text chunks
         ai_text = get_ai_response(user_input)
 
-        # Convert to speech in real-time
+        # Convert to speech in real-time: one stream for the whole reply
         audio_stream = client.tts.stream_websocket(ai_text)
         for audio_chunk in audio_stream:
-            play_audio(audio_chunk)
+            play_audio(audio_chunk)  # your player
     ```
   </Tab>
   <Tab title="JavaScript">
     ```javascript
+    // client: a FishAudioClient, as in the first example
     async function chatbotResponse(userInput) {
-      // Get AI response (streaming)
-      const aiTextStream = getAiResponse(userInput); // async iterable of strings
+      // Get AI response (streaming): your function, an async iterable of strings
+      const aiTextStream = getAiResponse(userInput);
 
-      // Convert to speech in real-time
-      for await (const textChunk of aiTextStream) {
-        for await (const audioChunk of ttsStream(textChunk)) {
-          playAudio(audioChunk);
-        }
-      }
+      // Convert to speech in real-time: one stream for the whole reply
+      const connection = await client.textToSpeech.convertRealtime(
+        { text: "" },
+        aiTextStream
+      );
+      connection.on(RealtimeEvents.AUDIO_CHUNK, (audioChunk) => {
+        playAudio(audioChunk); // your player
+      });
+      connection.on(RealtimeEvents.ERROR, (err) => console.error(err));
+      // Wait until the whole reply has arrived
+      await new Promise((done) => connection.on(RealtimeEvents.CLOSE, done));
     }
     ```
   </Tab>
@@ -232,7 +238,8 @@ Translate and speak simultaneously:
 <Tabs>
   <Tab title="Python">
     ```python
-    def live_translate(source_audio):
+    def live_translate(source_audio, target_language):
+        # transcribe, translate and play_audio are your functions
         # Transcribe source audio
         text = transcribe(source_audio)
         
@@ -240,13 +247,15 @@ Translate and speak simultaneously:
         translated = translate(text, target_language)
         
         # Stream translated speech
-        for chunk in stream_text(translated):
-            generate_speech(chunk)
+        for chunk in client.tts.stream(text=translated):
+            play_audio(chunk)
     ```
   </Tab>
   <Tab title="JavaScript">
     ```javascript
-    async function liveTranslate(sourceAudio) {
+    // client: a FishAudioClient, as in the first example
+    async function liveTranslate(sourceAudio, targetLanguage) {
+      // transcribe, translate and playAudio are your functions
       // Transcribe source audio
       const text = await transcribe(sourceAudio);
 
@@ -254,8 +263,9 @@ Translate and speak simultaneously:
       const translated = await translate(text, targetLanguage);
 
       // Stream translated speech
-      for await (const chunk of streamText(translated)) {
-        generateSpeech(chunk);
+      const audio = await client.textToSpeech.convert({ text: translated });
+      for await (const chunk of audio) {
+        playAudio(chunk);
       }
     }
     ```

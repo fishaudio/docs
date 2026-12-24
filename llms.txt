@@ -16,9 +16,9 @@
 - [Fish Audio CLI](https://docs.fish.audio/cli/quickstart.md): Install `fa` (`fishaudio`) and create an MP3 from a personal terminal, script, or coding agent.
 - [Install and update the CLI](https://docs.fish.audio/cli/installation.md): Install with the release script (`FISHAUDIO_INSTALL_ROOT`), Homebrew, APT, or PowerShell, and update standalone vs package-managed installs.
 - [Authentication and teams](https://docs.fish.audio/cli/authentication.md): Browser sign-in vs `FISH_API_KEY` (`--use-api-key`), RBAC scopes, daily API usage, billing plan/top-ups, ephemeral `ek-fish-` token minting, key revocation, and audit logs.
-- [Generate and play speech](https://docs.fish.audio/cli/tts.md): Select a model and voice, stream text, save audio or subtitles, read TTS receipts, compare recordings offline (`fa play --compare`), apply pronunciation dictionaries, edit spans, and run full-duplex conversations.
+- [Generate and play speech](https://docs.fish.audio/cli/tts.md): Choose an engine with `fa models`, select a speaker with `fa voice list`, stream text, save audio or subtitles, read TTS receipts, compare recordings offline (`fa play --compare`), apply pronunciation dictionaries, edit spans, and run full-duplex conversations.
 - [Transcribe audio](https://docs.fish.audio/cli/asr.md): Batch (`transcribe-2-pro`) and live WebSocket (`transcribe-stream-2`) transcripts, timestamps in seconds, and `--jsonl` streaming.
-- [Find, design, and clone voices](https://docs.fish.audio/cli/voices.md): Public voice search by source, signed Voice Design receipt import, voice cloning, and choosing between `fa voice` (workspace voices) and `fa model` (`/model` CRUD with `--wait`).
+- [Find, design, and clone voices](https://docs.fish.audio/cli/voices.md): Use `fa voice` to search public speakers, save signed designs, clone recordings, wait for training, and manage workspace voices.
 - [Manage Voice Agents](https://docs.fish.audio/cli/agents.md): Pull and push the 8-key `agent.json` draft, inject `$env` secrets, diff, run tests, publish, roll back, manage phone numbers and calls, and preview session deletion.
 - [Run Voice Agent tests in CI](https://docs.fish.audio/cli/ci.md): Gate a GitHub Actions job on attached draft tests, publish only the tested revision, and resume an existing batch ID.
 - [CLI command reference](https://docs.fish.audio/cli/reference.md): Full `fa` subcommand index, offline API-to-CLI mapping (`fa api list`, `fa api protocols`, `fa api show --schema`), and headless confirmation flags (`--yes`, `--confirm-name`).
@@ -26,12 +26,12 @@
 
 ## API Specs
 
-- [OpenAPI](https://docs.fish.audio/api-reference/openapi.json): REST API schema for text-to-speech, speech-to-text, wallet, and voice model endpoints.
+- [OpenAPI](https://docs.fish.audio/api-reference/openapi.json): Machine-readable schema of the HTTP API, the Voice Agents API included. It also has the messages of two WebSockets, `/v1/asr/realtime` and `/v1/tts/live/with-timestamp` (`x-fish-websocket`). Not in it: `/v1/tts/live` and `/v1/duplex/converse` (the `.md` of each page ends with its AsyncAPI definition), Fish Realtime (OpenAI Realtime events, listed on its page), Chat Completions, and the OpenAI- and ElevenLabs-compatible endpoints under `/compat` (https://docs.fish.audio/developer-guide/compat/capabilities.md).
 
 ## Core REST API
 
 - [API Introduction](https://docs.fish.audio/api-reference/introduction.md): How to use the Fish Audio API.
-- [Text to Speech Endpoint](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech.md): Convert text to speech.
+- [Text to Speech Endpoint](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech.md): POST /v1/tts reference: JSON or MessagePack body, model header (default s3-pro), reference_id, prosody, latency, and MP3, WAV, PCM, or Opus output.
 - [Speech to Text Endpoint](https://docs.fish.audio/api-reference/endpoint/openapi-v1/speech-to-text.md): Transcribe audio with transcribe-2-pro (recommended; select it with the model header) or transcribe-1-pro; request fields, timestamps, speaker turns, text format, verbatim, key terms, limits, formats and errors.
 - [Audio Infill Endpoint](https://docs.fish.audio/api-reference/endpoint/openapi-v1/audio-infill.md): Regenerate part of a recording with drama-3 (POST /v1/audio/infill) and get the whole take back; request shapes, positions, length of the new span, response and stream events.
 - [Voice Design Endpoint](https://docs.fish.audio/api-reference/endpoint/openapi-v1/voice-design.md): Generate candidate voices from a prompt.
@@ -45,20 +45,24 @@
 - [Revoke Exposed API Keys](https://docs.fish.audio/api-reference/endpoint/apikey/revoke-api-keys.md): Revoke exposed Fish Audio API keys without signing in; for secret scanners, partners, and key owners.
 - [Get Billing Usage](https://docs.fish.audio/api-reference/endpoint/billing/get-billing-usage.md): Retrieve account-wide daily UTC usage costs in USD dollars broken down by model and SKU via GET /v1/billing/usage (`billing:read` scope); discounts, credit splits, restatements, filters, limits, and errors.
 - [List Audit Events](https://docs.fish.audio/api-reference/endpoint/audit-logs/list-audit-events.md): Pull team audit events into a SIEM with a read-only SIEM key (GET /v1/audit-logs); cursor polling, ordering and delivery, filters, limits and errors.
-- [Text to Speech Stream with Timestamps](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech-stream-with-timestamps.md): Stream generated speech over SSE with word-level alignment snapshots (POST /v1/tts/stream/with-timestamp); in Python use tts.convert_with_timestamps() or tts.stream_with_timestamps() (fish-audio-sdk 1.6.0+).
+- [Text to Speech Stream with Timestamps](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech-stream-with-timestamps.md): Stream generated speech over SSE with word-level alignment snapshots (POST /v1/tts/stream/with-timestamp); the SDKs parse it: tts.convert_with_timestamps() in Python (fish-audio-sdk 1.6.0+), textToSpeech.convertWithTimestamps() in JavaScript (fish-audio 0.20.0+), TTS.ConvertWithTimestamps() in Go (v1.15.0+).
 - [WebSocket TTS Streaming](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live.md): Real-time text-to-speech streaming via WebSocket.
 - [WebSocket Duplex API Converse](https://docs.fish.audio/api-reference/endpoint/websocket/duplex-api-converse.md): Full-duplex voice conversation WebSocket (`wss://api.fish.audio/v1/duplex/converse`, `live-3`) over binary MessagePack frames with server-side turn detection (transcribed by default, or audio-only via `turns.transcription: false` and `turns.eagerness` with `audio_start_ms`/`audio_end_ms`), backchannels, interruption handling, and `heard_text` receipts.
 - [WebSocket Fish Realtime](https://docs.fish.audio/api-reference/endpoint/websocket/realtime.md): Speech-to-speech voice agent WebSocket (`wss://api.fish.audio/v1/realtime?model=realtime-1-mini`, Realtime1-Mini, $1.20 / session hour) on the OpenAI Realtime API protocol (GA event names, JSON events, base64 audio); session configuration, turn detection, interruptions, tool calls, errors and limits.
+- [Chat Completions (Realtime1-Mini)](https://docs.fish.audio/api-reference/endpoint/openapi-v1/chat-completions.md): The same speech-to-speech model over `POST https://api.fish.audio/v1/chat/completions` in the OpenAI Chat Completions format (`model: realtime-1-mini`, any OpenAI SDK with base URL `https://api.fish.audio/v1`); one request per turn, your own turn-taking, WAV audio in, text or 24 kHz PCM16/WAV speech out, function tools, per-token pricing with prefix caching.
 - [WebSocket Realtime Speech to Text](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime.md): Stream audio to wss://api.fish.audio/v1/asr/realtime (transcribe-stream-2, recommended, selected with the model header, ?model= query parameter, or ["model", "<name>"] WebSocket subprotocol; transcribe-stream-1 without it) and receive transcripts per turn; every client and server message, turn detection modes, errors, close codes and limits.
+- [Errors](https://docs.fish.audio/api-reference/errors.md): Open when a request fails or a WebSocket closes with an error: what each HTTP status, `x-fish-error-code` machine code and WebSocket close code means, what to do, which errors to retry, and how the Python, JavaScript and Go SDKs report them.
 
 ## SDKs
 
-- [SDK Quickstart](https://docs.fish.audio/developer-guide/sdk-guide/quickstart.md): Install the Python SDK (pip install fish-audio-sdk) or the JavaScript SDK (npm install fish-audio), authenticate with the FISH_API_KEY environment variable, and generate your first audio.
+- [SDK Quickstart](https://docs.fish.audio/developer-guide/sdk-guide/quickstart.md): Install the Python SDK (pip install fish-audio-sdk), the JavaScript SDK (npm install fish-audio) or the Go SDK (go get github.com/fishaudio/fish-audio-go), authenticate with the FISH_API_KEY environment variable, and generate your first audio.
 - [Python SDK Overview](https://docs.fish.audio/api-reference/sdk/python/overview.md): Official Python SDK overview and setup.
+- [Python Errors & Retries](https://docs.fish.audio/developer-guide/sdk-guide/python/errors.md): Open when the Python SDK raises: the exception class for each status and failure, how to catch them, the trace ID for support, built-in retries, and timeouts.
 - [Python Authentication](https://docs.fish.audio/developer-guide/sdk-guide/python/authentication.md): Configure API authentication for the Fish Audio Python SDK.
-- [JavaScript SDK Reference](https://docs.fish.audio/api-reference/sdk/javascript/api-reference.md): Reference for the Fish Audio JavaScript SDK (fish-audio on npm, Node.js 20+), covering client setup with an API key, text to speech, realtime TTS streaming over WebSocket, speech to text with model selection, realtime speech to text with speechToText.convertRealtime(), voice model creation with voices.ivc.create(), and upgrade notes from 0.1.0.
+- [JavaScript SDK Reference](https://docs.fish.audio/api-reference/sdk/javascript/api-reference.md): Reference for the Fish Audio JavaScript SDK (fish-audio on npm, Node.js 20+), covering client setup with an API key, text to speech, word timestamps with convertWithTimestamps(), realtime TTS streaming over WebSocket, speech to text with model selection, realtime speech to text with speechToText.convertRealtime(), voice model creation with voices.ivc.create(), errors (APIError, traceId, errorCode), and upgrade notes from 0.1.0.
 - [Go SDK Reference](https://docs.fish.audio/api-reference/sdk/go/client.md): Reference for the Fish Audio Go SDK (github.com/fishaudio/fish-audio-go, Go 1.22+), covering client options, text to speech, streaming and WebSocket TTS, speech to text, voices and account.
 - [Go SDK Agents Reference](https://docs.fish.audio/api-reference/sdk/go/agents.md): The Agent API in the Go SDK (client.Agents and its services), with its types on https://docs.fish.audio/api-reference/sdk/go/agent-types.md and webhook verification on https://docs.fish.audio/api-reference/sdk/go/webhooks.md.
+- [Go SDK Errors](https://docs.fish.audio/api-reference/sdk/go/errors.md): Open when a Go SDK call returns an error: the error types and their fields (`APIError`, a type per status such as `RateLimitError`, and the errors of realtime text to speech and speech to text). Example: https://docs.fish.audio/api-reference/errors.md#read-the-machine-code
 - [Get Your API Key](https://docs.fish.audio/developer-guide/getting-started/api-key.md): Create a Fish Audio account, generate an API key, and make your first request.
 - [API Key Types, Scopes, and Spend Limits](https://docs.fish.audio/developer-guide/getting-started/api-keys-and-scopes.md): Classic vs Scoped API keys, all 12 RBAC scopes, editable scopes, per-key USD spend caps, and error handling.
 - [One-Time Ephemeral Tokens](https://docs.fish.audio/developer-guide/getting-started/ephemeral-tokens.md): Mint single-use ek-fish- tokens on your backend and connect directly from browsers, mobile, and desktop apps over WebSocket (selecting models with ?model= or ["bearer", token, "model", "<name>"]) or HTTP with CORS.
@@ -73,17 +77,19 @@
 
 ## Product Guides
 
-- [Text to Speech Guide](https://docs.fish.audio/features/text-to-speech.md): Generate natural speech from text, with Python SDK, JavaScript SDK, and curl examples, plus voice selection, output formats, speed, latency settings, and word timestamps in the Python SDK.
+- [Text to Speech Guide](https://docs.fish.audio/features/text-to-speech.md): Generate speech with s3-pro (68 languages) or drama-3, with a quick start in curl, Python SDK, JavaScript SDK, and Go SDK; voice selection, output formats, speed, latency settings, instant voice cloning, and word timestamps are shown with the Python SDK, most also with curl.
 - [Drama 3](https://docs.fish.audio/features/text-to-speech/drama-3.md): Text-to-speech model (drama-3) directed with plain-language directions in square brackets, sounds and pauses, paired tags for specific words, and multi-speaker dialogue.
 - [Audio Infill](https://docs.fish.audio/features/text-to-speech/audio-infill.md): Apply a script change to an existing recording with drama-3: send the take, the full revised transcript and the span to replace, and get the whole take back.
 - [Speech to Text Guide](https://docs.fish.audio/features/speech-to-text.md): Transcribe audio with transcribe-2-pro (recommended) or transcribe-1-pro, including multi-speaker conversations with speaker turns, long recordings and inline emotion cues.
 - [Streaming Speech to Text](https://docs.fish.audio/features/speech-to-text/realtime.md): Transcribe live audio turn by turn with transcribe-stream-2 (recommended) or transcribe-stream-1: turn detection, eager end of turn, backchannel detection and conversation context for voice agents.
+- [Choose how to build a voice agent](https://docs.fish.audio/features/choose-voice-agent.md): Four ways compared (Agent Platform, Fish Realtime realtime-1-mini, Duplex API live-3, your own pipeline of transcribe-stream-2 + your LLM + s3-pro): who listens, takes turns, writes the reply and speaks, transcript or caller audio, what you can swap, languages, price, and for each the endpoint, Python/JavaScript/Go SDK call, LiveKit AgentSession line and Pipecat class.
 - [Duplex API](https://docs.fish.audio/features/duplex-api.md): Build your own full-duplex voice agent with live-3 ($1.00 / session hour, 8 languages, 12 preset voices plus Voice Library voices) over wss://api.fish.audio/v1/duplex/converse with continuous audio, eager turns (transcribed or audio-only `turns.transcription: false` for audio-in LLMs), backchannels, interruption receipts, and your own LLM and tools.
+- [Fish Realtime](https://docs.fish.audio/features/fish-realtime.md): Realtime1-Mini (`realtime-1-mini`), one speech-to-speech model that hears the caller, takes turns, calls tools and speaks, in two ways: the Realtime WebSocket (`wss://api.fish.audio/v1/realtime`, OpenAI Realtime protocol, $1.20 / session hour) or Chat Completions (`POST /v1/chat/completions`, billed by tokens) with the OpenAI SDKs.
 - [Transcribe a Live Audio Stream](https://docs.fish.audio/developer-guide/sdk-guide/cookbook/realtime-transcription.md): Python and Node.js clients for the Streaming Speech to Text WebSocket (transcribe-stream-2), plus a browser microphone relay.
 - [Build a Realtime Voice Agent](https://docs.fish.audio/developer-guide/sdk-guide/cookbook/realtime-voice-agent.md): Agent loop on Streaming Speech to Text (transcribe-stream-2): eager replies, agent_speaking, barge-in and backchannels.
 - [Voice Design Guide](https://docs.fish.audio/features/voice-design.md): Generate candidate voices from natural-language prompts.
 - [Voice Cloning](https://docs.fish.audio/features/voice-cloning.md): Create a custom voice model from audio samples and speak with it by passing its id as reference_id, with Python SDK, JavaScript SDK, and curl examples, plus instant vs. persistent clones and sample audio requirements.
-- [Streaming Text to Speech](https://docs.fish.audio/features/text-to-speech/realtime.md): Stream text-to-speech audio as it generates for the lowest latency. HTTP streaming for text you already have, with Python SDK, JavaScript SDK, and curl examples, and WebSocket streaming for LLM tokens with the Python SDK.
+- [Streaming Text to Speech](https://docs.fish.audio/features/text-to-speech/realtime.md): Stream text-to-speech audio as it generates for the lowest latency. HTTP streaming for text you already have, with Python SDK, JavaScript SDK, and curl examples, and WebSocket streaming for LLM tokens with the Python and JavaScript SDKs.
 - [Emotion Control](https://docs.fish.audio/developer-guide/core-features/emotions.md): Add natural emotions and expressions to your AI-generated speech.
 - [Fine-grained Control](https://docs.fish.audio/developer-guide/core-features/fine-grained-control.md): Advanced control over speech generation.
 - [Pronunciation Dictionaries](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/pronunciation-dictionaries.md): Create, preview, and publish pronunciation dictionaries in the web app and use them in TTS requests.
@@ -92,6 +98,7 @@
 - [Japanese Phoneme Control](https://docs.fish.audio/developer-guide/core-features/fine-grained-control/japanese.md): Control Japanese pronunciation with romaji phonemes and pitch accent markers.
 - [Voice Cloning Best Practices](https://docs.fish.audio/developer-guide/best-practices/voice-cloning.md): Improve voice cloning quality and consistency.
 - [Real-time Voice Streaming](https://docs.fish.audio/developer-guide/best-practices/real-time-streaming.md): Stream voice generation in real time for interactive applications.
+- [Going to Production](https://docs.fish.audio/developer-guide/best-practices/going-to-production.md): Plan realtime speech-to-text billing, concurrency, retries, session length, tokens and usage.
 
 ## Voice Agents
 
@@ -110,6 +117,7 @@
 - [Client Tools](https://docs.fish.audio/agents/build/client-tools.md): Tools your app executes in the browser through the SDK.
 - [System Tools](https://docs.fish.audio/agents/build/system-tools.md): Built-in capabilities like hanging up the call.
 - [Dynamic Variables](https://docs.fish.audio/agents/build/dynamic-variables.md): Personalize each session with template variables supplied at creation time.
+- [Realtime Mode](https://docs.fish.audio/agents/build/realtime-mode.md): Run an agent's voice calls on `realtime-1-mini` (`mode: realtime`), which hears the caller directly, instead of the default pipeline; what it keeps and does not use, and fallbacks.
 - [Custom LLM](https://docs.fish.audio/agents/build/custom-llm.md): Serve your agent's replies from your own OpenAI-compatible model endpoint.
 - [LLM Fallback](https://docs.fish.audio/agents/build/llm-fallback.md): Retry a reply on another model when the agent's own model fails or is too slow, using the platform's failover chain or your own ordered list of models with timeouts (llm.fallback).
 - [Preview Calls](https://docs.fish.audio/agents/test/preview-calls.md): Test your draft agent by voice inside the Builder.
@@ -140,6 +148,12 @@
 - [Conversation History](https://docs.fish.audio/agents/monitor/conversation-history.md): Query sessions, transcripts, tool timelines, and recordings via the API.
 - [Post-call Analysis](https://docs.fish.audio/agents/monitor/post-call-analysis.md): Automatic summaries, structured data extraction (`analysis.data_fields`), and success criteria after every conversation.
 - [Agent Webhooks](https://docs.fish.audio/agents/monitor/webhooks.md): call.ended, call.analyzed, and phone_call.dial_finished events with HMAC signature verification, plus the inbound call webhook that returns dynamic variables before the agent answers.
+- [Voice Agents API Errors](https://docs.fish.audio/api-reference/agent-errors.md): Open when a `/v1/agent` request fails: status codes, the validation error shape, 400 vs 422, what a 403, 404 or 409 means, billing and rate limits, and how to recover.
+
+## Integrations
+
+- [LiveKit](https://docs.fish.audio/developer-guide/integrations/livekit.md): The `fishaudio` plugin for LiveKit Agents: `TTS()`, `STT()` (Python), `realtime.RealtimeModel` (Fish Realtime) and `realtime.ConverseModel` (Duplex API with your LLM), with minimum plugin versions.
+- [Pipecat](https://docs.fish.audio/developer-guide/integrations/pipecat.md): `FishAudioTTSService` for Pipecat pipelines: settings, `s3-pro` default from Pipecat 1.19.0, and prosody controls.
 
 ## Operational Docs
 

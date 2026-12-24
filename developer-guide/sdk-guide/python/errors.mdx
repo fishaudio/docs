@@ -18,10 +18,11 @@ Since `fish-audio-sdk` 1.10.0, every failure of the API or of the connection rai
 | --- | --- | --- |
 | `APIError` | the API answered with an error status | Base of the status classes below; carries `.status`, `.message`, `.body` and `.headers` |
 | `BadRequestError` | `400` | Invalid parameter, or an unknown `reference_id` in text to speech. Since 1.10.0 |
-| `AuthenticationError` | `401` | Missing or invalid API key |
+| `AuthenticationError` | `401` | Invalid API key. A missing key raises `ValueError` when the client is made |
 | `PaymentRequiredError` | `402` | No API credit left. Since 1.10.0 |
 | `PermissionError` | `403` | Key lacks permission for the resource |
 | `NotFoundError` | `404` | Voice model id not found, for example in `client.voices.get()` |
+| `ConflictError` | `409` | The request conflicts with the current state; `.reason` says with what, such as `draft_changed`. Since 1.13.0 |
 | `UnprocessableEntityError` | `422` | Invalid query parameter, such as `voices.list(page_size=0)`. Since 1.10.0 |
 | `RateLimitError` | `429` | Rate limit or concurrency limit reached |
 | `ServerError` | `5xx` | Transient server-side failure |
@@ -29,10 +30,11 @@ Since `fish-audio-sdk` 1.10.0, every failure of the API or of the connection rai
 | `APITimeoutError` | an HTTP request or a WebSocket handshake timed out | Subclass of `APIConnectionError`. Since 1.10.0 |
 | `WebSocketError` | the server ended a text-to-speech WebSocket stream with an error, such as `Reference not found`, or closed it before it finished | Start a new stream rather than retrying the same one |
 | `WebSocketConnectionError` | a WebSocket stream lost its connection, also when the server stops answering keepalive pings | Subclass of both `WebSocketError` and `APIConnectionError`. Since 1.10.0 |
+| `TTSStreamError` | `tts.stream_with_timestamps()` or `tts.convert_with_timestamps()` failed after its response headers arrived | Check `.kind`, not the message: `server_error`, `malformed_event`, `incomplete` or `closed`. Since 1.21.0 |
 | `ASRRealtimeError` | a realtime speech-to-text session ended with an error | Subclass of `WebSocketError`; carries `.error_type`, `.code`, `.request_id`, and `.close_code`, each `None` when not sent. A recoverable error does not raise: it arrives as an `error` event and the session goes on |
 | `DependencyError` | a required system tool is missing (e.g. ffmpeg for `play()`) | Carries `.dependency` and `.install_command` |
 
-Every `FishAudioError` has `e.trace_id` and `e.error_code` (either can be `None`) since 1.10.0. An error inside a realtime session carries the trace id of that session.
+Every `FishAudioError` has `e.trace_id` and `e.error_code` (either can be `None`) since 1.10.0. An error inside a realtime session carries the trace id of that session. `e.error_code` is the `x-fish-error-code` header, and since 1.22.0 else the body's `reason`, else its `code`, so unreadable audio gives `invalid_audio`.
 
 <Note>
   Before 1.10.0, `400`, `402` and `422` raised a plain `APIError`; a
@@ -51,8 +53,9 @@ Every `FishAudioError` has `e.trace_id` and `e.error_code` (either can be `None`
   Invalid input fails in one of two places. Values the SDK checks itself, such
   as `TTSConfig(format="bad")` or `TTSConfig(chunk_length=99)`, raise
   pydantic's `ValidationError` before any request is sent; it is not a
-  `FishAudioError`. Values the SDK passes on, such as `format="bad"` given
-  straight to `tts.convert()`, are checked by the API and come back as an
+  `FishAudioError`. A `speed=` outside 0.5 to 2.0 raises a plain `ValueError`
+  since 1.22.0; `except ValueError` catches both. Values the SDK passes on,
+  such as `format="bad"` given straight to `tts.convert()`, are checked by the API and come back as an
   `APIError`: `400` from text to speech (also for a `reference_id` that doesn't
   exist), `422` for an invalid query parameter such as
   `voices.list(page_size=0)`. Catch `APIError`, not
@@ -189,6 +192,8 @@ from fishaudio import FishAudio
 client = FishAudio(timeout=30.0)
 ```
 
+The timeout limits each wait (connect, each read, each write), not the whole call: a long synthesis that keeps sending audio runs past it. For a deadline on the whole call, use `asyncio.timeout()` (Python 3.11 or later) with `AsyncFishAudio`; it raises `TimeoutError`. With `FishAudio`, iterate `tts.stream()` in a `with` block and `break` when the deadline passes; leaving the block closes the connection. That check runs only when audio arrives, so also set `timeout` to the longest silence you accept.
+
 Override headers or timeout for a single request with `request_options`:
 
 ```python
@@ -202,9 +207,10 @@ audio = client.tts.convert(
 ```
 
 <Warning>
-  If you inject your own `httpx_client`, the client-level `timeout` and
-  `base_url` are **not** applied to it. Configure those on the client you pass
-  in. The SDK still adds the `Authorization` header to every request.
+  If you inject your own `httpx_client`, the client-level `timeout` is **not**
+  applied to it: set it on the client you pass in. `base_url` is applied unless
+  your httpx client sets its own (before 1.13.0 it was never applied). The SDK
+  still adds the `Authorization` header to every request.
 </Warning>
 
 ## Related

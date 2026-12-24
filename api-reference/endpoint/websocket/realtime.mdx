@@ -21,10 +21,12 @@ To see how Realtime1-Mini compares with other speech-to-speech models, the [Fish
   detection.
 </Note>
 
+The same model also takes one HTTP request per turn, with your own turn-taking: [Chat Completions](/api-reference/endpoint/openapi-v1/chat-completions). [Fish Realtime](/features/fish-realtime) compares the two.
+
 ## Before you start
 
 - A [Fish Audio API key](/developer-guide/getting-started/api-key) and API credit. A Scoped key needs the `realtime:write` scope; a Classic key includes it. See [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes).
-- Connect from your server. Don't ship your API key in a browser, mobile, or desktop app.
+- Connect from your server. Don't ship your API key in a browser, mobile, or desktop app: there, use a [one-time token](/developer-guide/getting-started/ephemeral-tokens) that your server mints.
 
 ## Connect
 
@@ -44,7 +46,7 @@ If the gateway refuses the connection, it answers the upgrade request with an HT
 | 400    | The request is malformed: for example, the `model` header and `?model=` disagree (`x-fish-error-code: conflicting_model`), or the `model` value is invalid (`invalid_model_parameter`). |
 | 401    | The API key is missing or invalid.                                                                                                                                                      |
 | 402    | Not enough API credit, or the API key reached its spend limit.                                                                                                                          |
-| 403    | The Scoped API key doesn't have the `realtime:write` scope (`x-fish-error-code: insufficient_scope`).                                                                                   |
+| 403    | `insufficient_scope`: the Scoped API key or token doesn't have the `realtime:write` scope. [Grant `realtime:write` on fish.audio](/developer-guide/getting-started/api-keys-and-scopes#which-console-to-create-a-key-in) or mint a token with that scope. `origin_not_allowed`: check the token's `allowed_origins`. |
 | 429    | Your team is at its concurrency limit.                                                                                                                                                  |
 | 503    | The service is temporarily unavailable. Retry later with backoff, and honor `Retry-After` when present.                                                                                 |
 
@@ -575,6 +577,28 @@ func main() {
 
 To listen to the reply, convert it with `ffmpeg -f s16le -ar 24000 -ac 1 -i reply.pcm reply.wav`. For a live call, send the caller's audio with `input_audio_buffer.append` as in the [Quickstart](#quickstart) (`await conn.input_audio_buffer.append(audio=...)` in Python), and answer tool calls as in [Tool calls](#tool-calls).
 
+In a browser, pass a [one-time token](/developer-guide/getting-started/ephemeral-tokens) instead of your API key, and use the SDK's `OpenAIRealtimeWebSocket`. Your server mints the token with the `realtime:write` scope, one per connection.
+
+{/* example: skip runs in a browser and fetches a token from your own backend */}
+```javascript Browser
+import OpenAI from "openai";
+import { OpenAIRealtimeWebSocket } from "openai/realtime/websocket";
+
+const { token } = await fetch("/api/fish-token", { method: "POST" }).then(r =>
+  r.json()
+);
+const client = new OpenAI({
+  apiKey: token,
+  baseURL: "https://api.fish.audio/v1",
+  dangerouslyAllowBrowser: true,
+});
+const rt = new OpenAIRealtimeWebSocket({ model: "realtime-1-mini" }, client);
+rt.socket.addEventListener("open", () => rt.send({ type: "response.create" }));
+rt.on("response.output_audio_transcript.delta", event =>
+  console.log(event.delta)
+);
+```
+
 ## Session configuration
 
 The server sends `session.created` with the defaults when you connect. Send `session.update` with the fields you want to change, before the first audio. Each `session.update` changes only the fields it contains, and the server answers with `session.updated`, which shows the whole session — including the active `fish` settings.
@@ -777,7 +801,7 @@ One caller turn can therefore span several responses, one per round of tool call
 | `input_audio_buffer.append`  | `audio`: base64 audio in the input format. Send it continuously in chunks of 20 to 100 ms.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `input_audio_buffer.commit`  | Manual turns only: ends the caller's turn.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `input_audio_buffer.clear`   | Manual turns only: drops the audio since the previous commit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `conversation.item.create`   | `item` of type `function_call_output` (`call_id`, `output`): a tool result. Or `item` of type `message` with `role` `user`, `system`, or `assistant` and text content (`input_text`, `output_text`, or `text` with `text`; `output_audio` with `transcript`): added at the end of the conversation history (`previous_item_id` is not honoured) without starting an answer. The server answers with `conversation.item.added` and `conversation.item.done`.                                                                                                                                                                            |
+| `conversation.item.create`   | `item` of type `function_call_output` (`call_id`, `output`): a tool result. `item` of type `function_call` (`call_id`, `name`, `arguments`): an earlier tool call, such as one carried into a new connection. Or `item` of type `message` with `role` `user`, `system`, or `assistant` and text content (`input_text`, `output_text`, or `text` with `text`; `output_audio` with `transcript`): added at the end of the conversation history (`previous_item_id` is not honoured) without starting an answer. The server answers with `conversation.item.added` and `conversation.item.done`.                                                                                                                                                                            |
 | `conversation.item.delete`   | `item_id`: removes a completed item from the conversation history (`conversation.item.deleted`). Deleting a `function_call` or its `function_call_output` removes both. An item of a response in progress, or a tool call still waiting for its result, can't be deleted.                                                                                                                                                                                                                                                                                                                                                               |
 | `conversation.item.truncate` | Acknowledged with `conversation.item.truncated`, without effect: the server cuts interrupted turns itself.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `response.create`            | The agent answers now, from the conversation so far: the committed caller turns with manual turns or `create_response: false`, or an opening line before the caller speaks. With manual turns and newly committed audio, an agent that is still talking stops first; otherwise `response.create` is ignored while the agent is talking or waiting for tool results (see [Tool calls](#tool-calls)). Supports per-response `response.instructions`, `response.metadata`, `response.output_modalities` (or `modalities`), `response.tool_choice`, and per-response thinking (`response.fish.thinking` or `response.reasoning.effort`). |
@@ -868,13 +892,13 @@ When an error is caused by a client event that included an `event_id`, `error.ev
 - **240 KiB per server event.** Every JSON event the server sends is at most 240 KiB. `session.updated` repeats your instructions and tools, and `conversation.item.added` repeats your items, so these must fit too: see `session_too_large`, `item_too_large`, and `frame_too_large` in [Errors](#errors).
 - **Tool results within 120 seconds**, see [Tool calls](#tool-calls).
 - **Commits of at least 100 ms** with manual turns.
-- **One conversation per connection.** A conversation can't be resumed after its connection closes.
+- **One conversation per connection.** A conversation can't be resumed after its connection closes. To carry it on in a new connection, send its earlier items, tool calls and their results included, with `conversation.item.create`; the agent answers from them.
 
 ## Differences from OpenAI Realtime
 
 - Automatic turn-taking is built into the model. Of the `turn_detection` fields, only `eagerness`, `create_response`, and `interrupt_response` apply.
 - `tool_choice` supports `"auto"` and `"none"`; `"required"` and named functions are treated as `"auto"`.
-- Function call arguments are generated whole and arrive in one `response.function_call_arguments.delta` followed by `response.function_call_arguments.done`.
+- Function call arguments are generated whole and arrive in one `response.function_call_arguments.delta` followed by `response.function_call_arguments.done`. A tool with no parameters gets the arguments `"{}"`.
 - After tool results, the agent continues by itself, and one caller turn can span several sequential responses. A `response.create` sent by an SDK after tool outputs is accepted without triggering a duplicate reply.
 - `conversation.item.truncate` has no effect: the server cuts interrupted turns itself.
 - Audio deltas arrive at playback pace (`fish.audio_lead_ms` ahead of schedule), not faster than real time. See [Playing the agent's audio](#playing-the-agent’s-audio).
@@ -918,8 +942,8 @@ If your team has zero data retention (ZDR), the Realtime service's call records 
   <Card
     title="LiveKit Agents"
     icon="plug"
-    href="/developer-guide/integrations/livekit#realtime-model-node-js"
+    href="/developer-guide/integrations/livekit#realtime-model"
   >
-    Run Realtime1-Mini as the model of a LiveKit agent (Node.js).
+    Run Realtime1-Mini as the model of a LiveKit agent (Node.js or Python).
   </Card>
 </CardGroup>

@@ -45,7 +45,8 @@ const (
 
     // DefaultTimeout is the time limit of each HTTP request when WithTimeout
     // is not given. It covers the whole request, the response body included,
-    // except for text to speech over HTTP (TTS.Stream, TTS.Convert): there
+    // except for text to speech over HTTP (TTS.Stream, TTS.Convert,
+    // TTS.StreamWithTimestamps, TTS.ConvertWithTimestamps): there
     // the response headers must arrive within DefaultTimeout, and then the
     // SDK cancels the request only when one Read or Close of the audio has
     // not returned within DefaultTimeout. Each read that returns starts a fresh
@@ -56,7 +57,7 @@ const (
     DefaultTimeout = 240 * time.Second
 
     // Version is the SDK version.
-    Version = "1.13.0" // x-release-please-version
+    Version = "1.17.0" // x-release-please-version
 )
 ```
 
@@ -87,13 +88,15 @@ Strings returns a pointer to a slice of the given strings, for optional list set
 <a id="APIConnectionError"></a>
 ## type APIConnectionError
 
-APIConnectionError is returned when a call got no answer from the API because the connection failed: it could not be opened \(refused, host not found, TLS handshake, proxy\), it was lost before the response arrived, or it timed out. It is returned by every service: text to speech and speech to text over HTTP and the opening of their WebSocket streams, voices, account, client.Agents and Client.Request. client.Agents and Client.Request also return it when the connection is lost while they read a 2xx response body, as they read the whole body before they return.
+APIConnectionError is returned when a call got no answer from the API because the connection failed: it could not be opened \(refused, host not found, TLS handshake, proxy\), it was lost before the response arrived, or it timed out. It is returned by every service: text to speech and speech to text over HTTP and the opening of their WebSocket streams, voices, account, client.Agents, client.Auth and Client.Request. The last three also return it when the connection is lost while they read a 2xx response body, as they read the whole body before they return.
 
-It is not returned when the call's context was canceled or its deadline passed. errors.Is then finds ctx.Err\(\) for client.Agents and Client.Request, and both ctx.Err\(\) and context.Cause\(ctx\) for the opening of a WebSocket stream. The other HTTP calls return what net/http returns: from Go 1.23 context.Cause\(ctx\) only, so for a context canceled with a cause \(context.WithCancelCause\) errors.Is finds the cause and not context.Canceled; before Go 1.23, ctx.Err\(\). Nor is it returned for an HTTP error status \(an \*APIError\), or for a failure on a WebSocket stream that has opened.
+It is not returned when the call's context was canceled or its deadline passed. errors.Is then finds ctx.Err\(\) for client.Agents, client.Auth and Client.Request, and both ctx.Err\(\) and context.Cause\(ctx\) for the opening of a WebSocket stream. In the other HTTP calls, canceled before the response arrives, it finds ctx.Err\(\) or, from Go 1.23 and for a context canceled with a cause \(context.WithCancelCause\), sometimes only that cause, depending on the HTTP version and on the moment; canceled while the response is read, it may find neither. So ask the context, not the error: ctx.Err\(\) tells that it was canceled, context.Cause\(ctx\) why.
+
+Nor is it returned for an HTTP error status \(an \*APIError\), or for a failure on a WebSocket stream that has opened.
 
 Find it with errors.As. It may be inside an error of another type, which keeps the type it had before this error existed: the \*url.Error that Voices.Create and Voices.Update return, and the \*WebSocketError of ASR.StreamWebSocket. Unwrap gives the underlying error, so errors.Is and errors.As still find the transport's error, such as syscall.ECONNREFUSED, a \*net.OpError or a \*url.Error.
 
-A failed connection does not tell whether the API received the request: a connection lost after the request went out may have been processed, and the message then says so for a write. client.Agents and Client.Request already send a read again on a failed connection \(see WithMaxRetries\); send a write again only if doing it twice is safe.
+A failed connection does not tell whether the API received the request: a connection lost after the request went out may have been processed, and the message then says so for a write. The voice and account reads, the reads of client.Agents and a GET with Client.Request are already sent again on a failed connection that is not a timeout \(see WithMaxRetries\); send a write again only if doing it twice is safe.
 
 ```go
 type APIConnectionError struct {
@@ -156,6 +159,10 @@ type ASRCommittedEvent struct {
     LanguageCode string    `msgpack:"language_code"`
     AudioStartMS int       `msgpack:"audio_start_ms"`
     AudioEndMS   int       `msgpack:"audio_end_ms"`
+    // SpeakerTurns has one entry per speaker tag in Text, in order, with
+    // Results.SpeakerTurns on, Diarize not false and a commit that is not
+    // Degraded; nil otherwise.
+    SpeakerTurns []ASRCommittedSpeakerTurn `msgpack:"speaker_turns"`
     // Reason is why the turn ended: "eot", "finalize", "silence_timeout",
     // "max_turn_duration" or "audio_done". Treat an unknown value like "eot".
     Reason string `msgpack:"reason"`
@@ -180,6 +187,30 @@ type ASRCommittedEvent struct {
 func (*ASRCommittedEvent) EventType() string
 ```
 
+<a id="ASRCommittedSpeakerTurn"></a>
+## type ASRCommittedSpeakerTurn
+
+ASRCommittedSpeakerTurn is one speaker's part of an ASRCommittedEvent \(with Results.SpeakerTurns on\).
+
+```go
+type ASRCommittedSpeakerTurn struct {
+    // Speaker is the label "speaker:N", as in the "<|speaker:N|>" tag.
+    Speaker string `msgpack:"speaker"`
+    // Text is this speaker's part of the text, without tags.
+    Text string `msgpack:"text"`
+    // Start is the start in seconds. Set only when Results.IgnoreTimestamps
+    // is false and words fall in this part; nil otherwise.
+    Start *float64 `msgpack:"start"`
+    // End is the end in seconds, set together with Start.
+    End *float64 `msgpack:"end"`
+    // Confidence in the speaker label, from 0 to 1. Nil when unscored.
+    Confidence *float64 `msgpack:"confidence"`
+    // New is true the first time this speaker number appears in any text of
+    // the session.
+    New bool `msgpack:"new"`
+}
+```
+
 <a id="ASRConfigureParams"></a>
 ## type ASRConfigureParams
 
@@ -190,11 +221,21 @@ type ASRConfigureParams struct {
     // TurnDetection changes turn detection. Switching Mode without
     // SilenceTimeoutMS resets the timeout to the new mode's default.
     TurnDetection *ASRTurnDetection
-    // Results changes what the server sends back.
+    // Results changes what the server sends back. Verbatim is set when the
+    // session starts: changing it here has no effect on the output and may be
+    // rejected.
     Results *ASRResults
     // Terms replaces the list of terms. nil keeps the current list; an empty,
     // non-nil slice clears it.
     Terms []string
+    // LanguageHints is for transcribe-stream-2 only. It sets the language you
+    // expect from now on, for the turns that open after ASRConfiguredEvent:
+    // Strings("ja") sets it, Strings() clears it and returns to automatic
+    // detection, nil keeps the current hint. An invalid hint changes nothing
+    // (ASRConfiguredEvent.OK is false, with the reason in Message) and the
+    // previous hint stays. ASRConfiguredEvent.Config["language_hints"] shows
+    // the hint in effect ("ja-JP" comes back as "ja").
+    LanguageHints *[]string
 }
 ```
 
@@ -269,6 +310,27 @@ const (
 )
 ```
 
+<a id="ASRDiarizationMode"></a>
+## type ASRDiarizationMode
+
+ASRDiarizationMode selects how transcribe\-stream\-2 tells speakers apart, for ASRResults.DiarizationMode.
+
+```go
+type ASRDiarizationMode string
+```
+
+<a id="ASRDiarizationModeStandard"></a>
+
+```go
+const (
+    // ASRDiarizationModeStandard is the default speaker separation.
+    ASRDiarizationModeStandard ASRDiarizationMode = "standard"
+    // ASRDiarizationModePro is the enhanced speaker separation for several
+    // speakers, a paid add-on.
+    ASRDiarizationModePro ASRDiarizationMode = "pro"
+)
+```
+
 <a id="ASRDraftEvent"></a>
 ## type ASRDraftEvent
 
@@ -283,6 +345,9 @@ type ASRDraftEvent struct {
     // SettledText is the beginning of Text that the server is confident will
     // not change. Often empty.
     SettledText string `msgpack:"settled_text"`
+    // SpeakerTurns has one entry per speaker tag in Text, with
+    // Results.SpeakerTurns on and Diarize not false; nil otherwise.
+    SpeakerTurns []ASRDraftSpeakerTurn `msgpack:"speaker_turns"`
     // Language is the English name of the detected language, if identified.
     Language string `msgpack:"language"`
     // LanguageCode is the ISO 639-1 code of the detected language, if identified.
@@ -300,6 +365,23 @@ type ASRDraftEvent struct {
 
 ```go
 func (*ASRDraftEvent) EventType() string
+```
+
+<a id="ASRDraftSpeakerTurn"></a>
+## type ASRDraftSpeakerTurn
+
+ASRDraftSpeakerTurn is one speaker's part of an ASRDraftEvent \(with Results.SpeakerTurns on\). The k\-th entry belongs to the k\-th speaker tag in the draft's Text.
+
+```go
+type ASRDraftSpeakerTurn struct {
+    // Speaker is the label "speaker:N", as in the "<|speaker:N|>" tag.
+    Speaker string `msgpack:"speaker"`
+    // Confidence in the speaker label, from 0 to 1. Nil when unscored.
+    Confidence *float64 `msgpack:"confidence"`
+    // New is true the first time this speaker number appears in any text of
+    // the session.
+    New bool `msgpack:"new"`
+}
 ```
 
 <a id="ASREOTProbEvent"></a>
@@ -339,6 +421,10 @@ type ASREagerEndOfTurnEvent struct {
     Language     string `msgpack:"language"`
     LanguageCode string `msgpack:"language_code"`
     AudioMS      int    `msgpack:"audio_ms"`
+    // SpeakerTurns is as ASRCommittedEvent will give it, without Start and
+    // End, unless ASRTurnResumedEvent follows. With Results.SpeakerTurns on
+    // and Diarize not false; nil otherwise.
+    SpeakerTurns []ASREagerSpeakerTurn `msgpack:"speaker_turns"`
 }
 ```
 
@@ -347,6 +433,25 @@ type ASREagerEndOfTurnEvent struct {
 
 ```go
 func (*ASREagerEndOfTurnEvent) EventType() string
+```
+
+<a id="ASREagerSpeakerTurn"></a>
+## type ASREagerSpeakerTurn
+
+ASREagerSpeakerTurn is one speaker's part of an ASREagerEndOfTurnEvent \(with Results.SpeakerTurns on\).
+
+```go
+type ASREagerSpeakerTurn struct {
+    // Speaker is the label "speaker:N", as in the "<|speaker:N|>" tag.
+    Speaker string `msgpack:"speaker"`
+    // Text is this speaker's part of the text, without tags.
+    Text string `msgpack:"text"`
+    // Confidence in the speaker label, from 0 to 1. Nil when unscored.
+    Confidence *float64 `msgpack:"confidence"`
+    // New is true the first time this speaker number appears in any text of
+    // the session.
+    New bool `msgpack:"new"`
+}
 ```
 
 <a id="ASRErrorEvent"></a>
@@ -447,7 +552,8 @@ const (
     ASRModelTranscribeStream1 ASRModel = "transcribe-stream-1"
     // ASRModelTranscribeStream2 is the recommended realtime model, and the
     // default of ASRService.StreamWebSocket. It also takes ASRResults.TextFormat,
-    // ASRResults.PrimarySpeaker and ASRRealtimeParams.LanguageHints.
+    // ASRResults.PrimarySpeaker, ASRResults.Verbatim,
+    // ASRResults.DiarizationMode and ASRRealtimeParams.LanguageHints.
     ASRModelTranscribeStream2 ASRModel = "transcribe-stream-2"
 )
 ```
@@ -608,7 +714,7 @@ To end a session normally instead, close the audio channel and keep reading unti
 func (s *ASRRealtimeStream) Configure(params *ASRConfigureParams) error
 ```
 
-Configure changes settings during the session. The server answers with an ASRConfiguredEvent; if any value is invalid, nothing is applied and its OK is false.
+Configure changes settings during the session. The server answers with an ASRConfiguredEvent; if any value is invalid, nothing is applied and its OK is false. ASRResults.Verbatim is set when the session starts: changing it here has no effect on the output and may be rejected.
 
 <a id="ASRRealtimeStream.Done"></a>
 ### func \(\*ASRRealtimeStream\) Done
@@ -746,6 +852,12 @@ type ASRResults struct {
     // TagAudioEvents controls sound tags such as "[laughter]" in the text.
     // Default: true.
     TagAudioEvents *bool `msgpack:"tag_audio_events,omitempty"`
+    // SpeakerTurns set to Bool(true) adds a SpeakerTurns list to
+    // ASRDraftEvent, ASREagerEndOfTurnEvent and ASRCommittedEvent: one entry
+    // per speaker tag in the text, in order. The server includes the list only
+    // when Diarize is not false. Default: false. It can be changed with
+    // Configure.
+    SpeakerTurns *bool `msgpack:"speaker_turns,omitempty"`
     // VADEvents sends ASRVADEvent messages. Default: false.
     VADEvents *bool `msgpack:"vad_events,omitempty"`
     // EOTEvents sends ASREOTProbEvent messages. Default: false.
@@ -753,9 +865,11 @@ type ASRResults struct {
     // TextFormat is for transcribe-stream-2 only. It chooses how numbers,
     // amounts and times are written: ASRTextFormatWritten ("$25 at 3:30 PM",
     // the default) or ASRTextFormatSpoken ("twenty-five dollars at three
-    // thirty PM"). Set it when the session starts: the API defines it for
-    // the whole session. transcribe-stream-1 refuses the field with an
-    // invalid_config error, so leave it empty there.
+    // thirty PM"). It can be changed with Configure, for the turns that
+    // open after ASRConfiguredEvent. transcribe-stream-1 refuses the field,
+    // so leave it empty there: at the start that is an invalid_config error,
+    // and a Configure that carries it changes nothing (ASRConfiguredEvent.OK
+    // is false).
     TextFormat ASRTextFormat `msgpack:"text_format,omitempty"`
     // PrimarySpeaker is for transcribe-stream-2 only. Bool(true) transcribes
     // the person speaking to your agent and leaves out other voices in the
@@ -765,6 +879,27 @@ type ASRResults struct {
     // a Configure that carries it changes nothing (ASRConfiguredEvent.OK is
     // false, with the reason in Message).
     PrimarySpeaker *bool `msgpack:"primary_speaker,omitempty"`
+    // Verbatim is for transcribe-stream-2 only. Bool(false) leaves out fillers
+    // such as "um" and "uh", stutters, accidental repetitions and short false
+    // starts. Default: true. Set it when the session starts; changing it with
+    // Configure has no effect on the output and may be rejected.
+    // transcribe-stream-1 refuses the field, also when it is Bool(true), so
+    // leave it nil there: at the start that is an invalid_config error, and a
+    // Configure that carries it changes nothing (ASRConfiguredEvent.OK is
+    // false, with the reason in Message).
+    Verbatim *bool `msgpack:"verbatim,omitempty"`
+    // DiarizationMode is for transcribe-stream-2 only. ASRDiarizationModePro
+    // separates the speakers of a conversation better than
+    // ASRDiarizationModeStandard, the default, while Diarize is not false.
+    // Pro is a paid add-on: +$0.06 per session hour, billed per second while
+    // it is on; switching back to standard or turning Diarize off during the
+    // session keeps the add-on for the rest of the session. With pro, the speaker numbers in drafts are provisional. It
+    // can be changed with Configure, for the turns that open after
+    // ASRConfiguredEvent. transcribe-stream-1 refuses the field, also
+    // ASRDiarizationModeStandard, so leave it empty there: at the start that
+    // is an invalid_config error, and a Configure that carries it changes
+    // nothing (ASRConfiguredEvent.OK is false).
+    DiarizationMode ASRDiarizationMode `msgpack:"diarization_mode,omitempty"`
 }
 ```
 
@@ -864,24 +999,34 @@ Transcribe converts audio to text.
 Example:
 
 ```go
-audio, _ := os.ReadFile("audio.mp3")
+audio, err := os.ReadFile("audio.mp3")
+if err != nil {
+    return err
+}
 result, err := client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{
     Model:    fishaudio.ASRModelTranscribe2Pro,
     Language: "en",
 })
+if err != nil {
+    return err
+}
 fmt.Println(result.Text)
 ```
 
 A plain transcript on transcribe\-2\-pro, without speaker markers or sound tags:
 
 ```go
-result, err := client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{
+plain, err := client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{
     Model: fishaudio.ASRModelTranscribe2Pro,
     Pro: &fishaudio.ASRProOptions{
         Diarize:        fishaudio.Bool(false),
         TagAudioEvents: fishaudio.Bool(false),
     },
 })
+if err != nil {
+    return err
+}
+fmt.Println(plain.Text)
 ```
 
 <a id="ASRSessionDoneEvent"></a>
@@ -1159,6 +1304,28 @@ type AccountService struct {
 ```
 
 
+<a id="AccountService.GetBillingUsage"></a>
+### func \(\*AccountService\) GetBillingUsage
+
+```go
+func (s *AccountService) GetBillingUsage(ctx context.Context, params *GetBillingUsageParams) (*BillingUsage, error)
+```
+
+GetBillingUsage returns the daily billing usage and cost of the whole team, across all API keys. It needs a key with the billing:read scope, or a Classic key of a team owner, admin or billing member. Days are UTC. Past days can be restated: read the trailing 7 days again and compare LastChangedAt. params may be nil.
+
+Example:
+
+```go
+// The last 30 UTC days up to today; set From and To for another range.
+usage, err := client.Account.GetBillingUsage(ctx, nil)
+if err != nil {
+	return err
+}
+if usage.Summary.CostUSD != nil {
+	fmt.Printf("Total: $%s\n", *usage.Summary.CostUSD)
+}
+```
+
 <a id="AccountService.GetCredits"></a>
 ### func \(\*AccountService\) GetCredits
 
@@ -1172,6 +1339,9 @@ Example:
 
 ```go
 credits, err := client.Account.GetCredits(ctx, nil)
+if err != nil {
+    return err
+}
 fmt.Printf("Available credits: %s\n", credits.Credit)
 ```
 
@@ -1188,6 +1358,9 @@ Example:
 
 ```go
 pkg, err := client.Account.GetPackage(ctx)
+if err != nil {
+    return err
+}
 fmt.Printf("Balance: %d/%d\n", pkg.Balance, pkg.Total)
 ```
 
@@ -1226,20 +1399,32 @@ A stream is read by one goroutine at a time.
 Example:
 
 ```go
-// Stream chunks
-stream, _ := client.TTS.Stream(ctx, params)
+stream, err := client.TTS.Stream(ctx, params)
+if err != nil {
+    return err
+}
 defer stream.Close()
 for stream.Next() {
     chunk := stream.Bytes()
-    // process chunk
+    fmt.Println(len(chunk), "bytes") // process chunk
 }
 if err := stream.Err(); err != nil {
-    // handle error
+    return err
 }
+```
 
-// Or collect all at once
-stream, _ := client.TTS.Stream(ctx, params)
+Or collect all at once:
+
+```go
+stream, err := client.TTS.Stream(ctx, params)
+if err != nil {
+    return err
+}
 audio, err := stream.Collect()
+if err != nil {
+    return err
+}
+fmt.Println(len(audio), "bytes")
 ```
 
 ```go
@@ -1366,6 +1551,163 @@ type Author struct {
 }
 ```
 
+<a id="BillingUsage"></a>
+## type BillingUsage
+
+BillingUsage is the daily billing usage of the whole team, across all API keys. Amounts are exact decimal strings in USD dollars; a nil amount means no data. Invoices are authoritative.
+
+```go
+type BillingUsage struct {
+    SchemaVersion   string `json:"schema_version"`
+    TeamID          string `json:"team_id"`
+    From            string `json:"from"`
+    To              string `json:"to"`
+    Timezone        string `json:"timezone"`
+    InvoiceTimezone string `json:"invoice_timezone"`
+    Currency        string `json:"currency"`
+    AmountUnit      string `json:"amount_unit"`
+    // PricingBasis is nil when the API leaves it out.
+    PricingBasis *BillingUsagePricingBasis `json:"pricing_basis"`
+    AsOf         string                    `json:"as_of"`
+    Summary      BillingUsageSummary       `json:"summary"`
+    Days         []BillingUsageDay         `json:"days"`
+}
+```
+
+<a id="BillingUsage.UnmarshalJSON"></a>
+**func \(\*BillingUsage\) UnmarshalJSON**
+
+```go
+func (u *BillingUsage) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the schema's default for a field the API leaves out. Like the SDK's other decoders, it does not check that required fields are present.
+
+<a id="BillingUsageDay"></a>
+## type BillingUsageDay
+
+BillingUsageDay is the billing usage of one UTC day.
+
+```go
+type BillingUsageDay struct {
+    // Date is the UTC date, YYYY-MM-DD.
+    Date string `json:"date"`
+    // Available is whether data exists for the day; when false the amounts are nil.
+    Available bool `json:"available"`
+    // Source is "ledger" or "legacy_stats" (no funding breakdown); nil when unavailable.
+    Source *string `json:"source"`
+    // IsPartial is true only for the current UTC day.
+    IsPartial bool `json:"is_partial"`
+    // LastChangedAt is when the day last changed; compare it to detect restatements.
+    LastChangedAt       *string `json:"last_changed_at"`
+    CostUSD             *string `json:"cost_usd"`
+    CoveredByCreditsUSD *string `json:"covered_by_credits_usd"`
+    PaidFromBalanceUSD  *string `json:"paid_from_balance_usd"`
+    OverageUSD          *string `json:"overage_usd"`
+    NetOfCreditsUSD     *string `json:"net_of_credits_usd"`
+    // Items is the breakdown by SKU or product; empty on a day with no usage.
+    Items []BillingUsageItem `json:"items"`
+}
+```
+
+<a id="BillingUsageGroupBy"></a>
+## type BillingUsageGroupBy
+
+BillingUsageGroupBy is the breakdown of each day of a billing usage report.
+
+```go
+type BillingUsageGroupBy string
+```
+
+<a id="BillingUsageGroupBySKU"></a>
+
+```go
+const (
+    // BillingUsageGroupBySKU breaks a day down by product, model and SKU (the API's default).
+    BillingUsageGroupBySKU BillingUsageGroupBy = "sku"
+    // BillingUsageGroupByProduct rolls a day up per product and pricing mode.
+    BillingUsageGroupByProduct BillingUsageGroupBy = "product"
+)
+```
+
+<a id="BillingUsageItem"></a>
+## type BillingUsageItem
+
+BillingUsageItem is one product, model or SKU of one day.
+
+```go
+type BillingUsageItem struct {
+    // Product is the product, such as "tts" or "asr".
+    Product string `json:"product"`
+    // Model is the canonical model, such as "s3-pro"; nil with BillingUsageGroupByProduct.
+    Model *string `json:"model"`
+    // Category is nil when the SKU has none.
+    Category *string `json:"category"`
+    // SKU is the SKU, such as "tts:s3-pro"; nil with BillingUsageGroupByProduct.
+    SKU *string `json:"sku"`
+    // Unit is the unit of Quantity, such as "bytes" or "seconds".
+    Unit *string `json:"unit"`
+    // Pricing is "metered", "included_free" or "deferred_to_invoice".
+    Pricing string `json:"pricing"`
+    // Quantity is the refund-adjusted quantity in Unit, an exact decimal
+    // string; nil when unavailable or mixed across units.
+    Quantity            *string `json:"quantity"`
+    CostUSD             string  `json:"cost_usd"`
+    CoveredByCreditsUSD *string `json:"covered_by_credits_usd"`
+    PaidFromBalanceUSD  *string `json:"paid_from_balance_usd"`
+    OverageUSD          *string `json:"overage_usd"`
+    NetOfCreditsUSD     *string `json:"net_of_credits_usd"`
+}
+```
+
+<a id="BillingUsagePricingBasis"></a>
+## type BillingUsagePricingBasis
+
+BillingUsagePricingBasis says how the amounts of a report are valued.
+
+```go
+type BillingUsagePricingBasis struct {
+    // Discounts is "after_discounts": amounts are after refunds and rate discounts.
+    Discounts string `json:"discounts"`
+    // Credits is "broken_out": credit packages are shown in their own fields.
+    Credits string `json:"credits"`
+    // InvoiceAuthoritative is always true: the invoice is authoritative.
+    InvoiceAuthoritative bool `json:"invoice_authoritative"`
+    // Description is the rules above in words; "" when the API leaves it out
+    // (the schema's default text is not copied).
+    Description string `json:"description,omitempty"`
+}
+```
+
+<a id="BillingUsagePricingBasis.UnmarshalJSON"></a>
+**func \(\*BillingUsagePricingBasis\) UnmarshalJSON**
+
+```go
+func (b *BillingUsagePricingBasis) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the schema's default for a field the API leaves out.
+
+<a id="BillingUsageSummary"></a>
+## type BillingUsageSummary
+
+BillingUsageSummary holds the totals over the requested days. A field is nil when no requested day has data; the four funding fields are also nil when an available day in the range has no funding breakdown \(Source "legacy\_stats"\).
+
+```go
+type BillingUsageSummary struct {
+    // CostUSD is the metered usage cost after discounts, before credits or balance.
+    CostUSD *string `json:"cost_usd"`
+    // CoveredByCreditsUSD is the part of CostUSD covered by credit packages.
+    CoveredByCreditsUSD *string `json:"covered_by_credits_usd"`
+    // PaidFromBalanceUSD is the part of CostUSD debited from prepaid balance.
+    PaidFromBalanceUSD *string `json:"paid_from_balance_usd"`
+    // OverageUSD is usage beyond credit packages and prepaid balance.
+    OverageUSD *string `json:"overage_usd"`
+    // NetOfCreditsUSD is PaidFromBalanceUSD + OverageUSD.
+    NetOfCreditsUSD *string `json:"net_of_credits_usd"`
+}
+```
+
 <a id="Client"></a>
 ## type Client
 
@@ -1484,7 +1826,7 @@ In the default case the SDK stops a text\-to\-speech request by canceling its co
 func WithMaxRetries(n int) ClientOption
 ```
 
-WithMaxRetries sets how many times a call of client.Agents, or a GET sent with Client.Request, that may be sent again is sent again, at most: a read, on an \*APIConnectionError that is not a timeout \(no answer, or one lost while it was read\), 408, 429 or 5xx, and the two writes that carry an Idempotency\-Key \(Agents.Calls.Create, Agents.Campaigns.Create\) also on a 409 whose reason is idempotency\_key\_conflict. The default is 2; 0 turns it off. Other writes, and Client.Request with another method, are always sent once. Text to speech, speech to text, voices and account calls are not affected.
+WithMaxRetries sets how many times a call that may be sent again is sent again, at most. A read may: Voices.List, Voices.Get, Account.GetCredits, Account.GetPackage, Account.GetBillingUsage, a read of client.Agents, or a GET sent with Client.Request, on an \*APIConnectionError that is not a timeout, 408, 429 or 5xx. The two writes that carry an Idempotency\-Key \(Agents.Calls.Create, Agents.Campaigns.Create\) may on the same, and also on a 409 whose reason is idempotency\_key\_conflict. Before a retry the SDK waits as the API asks \(Retry\-After, up to 60 seconds; a longer wait is returned as APIError.RetryAfter\) or a short backoff, and a context that ends during the wait ends the call with ctx.Err\(\); a voice or account read whose deadline comes before the end of the wait returns the API's error at once instead. Otherwise the error is that of the last attempt. The default is 2; 0 turns it off. Other writes \(such as Voices.Create, Voices.Update and Voices.Delete\), Client.Request with another method, text to speech and speech to text are always sent once.
 
 <a id="WithTimeout"></a>
 ### func WithTimeout
@@ -1493,7 +1835,7 @@ WithMaxRetries sets how many times a call of client.Agents, or a GET sent with C
 func WithTimeout(timeout time.Duration) ClientOption
 ```
 
-WithTimeout sets the time limit for each HTTP request, including reading the response body, and wins over the Timeout of a client from WithHTTPClient in either order. WithTimeout\(0\) means no limit. Because the limit covers the body, an audio stream from TTS.Stream or TTS.Convert that lasts longer is cut. Without WithTimeout \(and without a client that has its own Timeout\), text to speech has no total limit: each read of the audio must return within DefaultTimeout \(see DefaultTimeout\).
+WithTimeout sets the time limit for each HTTP request, including reading the response body, and wins over the Timeout of a client from WithHTTPClient in either order. WithTimeout\(0\) means no limit. Because the limit covers the body, an audio stream from TTS.Stream, TTS.Convert, TTS.StreamWithTimestamps or TTS.ConvertWithTimestamps that lasts longer is cut. Without WithTimeout \(and without a client that has its own Timeout\), text to speech has no total limit: each read of the audio must return within DefaultTimeout \(see DefaultTimeout\).
 
 <a id="ConvertParams"></a>
 ## type ConvertParams
@@ -2616,6 +2958,35 @@ type File struct {
 }
 ```
 
+<a id="GetBillingUsageParams"></a>
+## type GetBillingUsageParams
+
+GetBillingUsageParams contains parameters for getting billing usage. Every field is optional; a zero field is not sent.
+
+```go
+type GetBillingUsageParams struct {
+    // From is the first UTC date, YYYY-MM-DD. The API's default is 29 days
+    // before To.
+    From string
+    // To is the last UTC date, YYYY-MM-DD. The API's default is today. At
+    // most 90 days in all, and 730 days back.
+    To  string
+    // GroupBy is BillingUsageGroupBySKU (the API's default) or
+    // BillingUsageGroupByProduct.
+    GroupBy BillingUsageGroupBy
+    // Product is a comma-separated product filter, such as "tts,asr".
+    Product string
+    // Model is a comma-separated model filter, such as "s3-pro,s2-pro".
+    Model string
+    // IncludeEmptyDays is whether a day with no usage is returned as a
+    // zero-cost day. Default: true.
+    IncludeEmptyDays *bool
+    // TeamID is an optional team assertion. An API key always reads its own
+    // team; passing a different TeamID returns 403 team_mismatch.
+    TeamID string
+}
+```
+
 <a id="GetCreditsParams"></a>
 ## type GetCreditsParams
 
@@ -2956,6 +3327,20 @@ type StreamParams struct {
 }
 ```
 
+<a id="TTSAlignment"></a>
+## type TTSAlignment
+
+TTSAlignment is the newest timing snapshot of one text chunk, with times from the start of that chunk's audio.
+
+```go
+type TTSAlignment struct {
+    // Segments are the timings produced so far for the chunk.
+    Segments []TTSTimestampSegment `json:"segments"`
+    // AudioDuration is the number of seconds of the chunk's audio rendered so far.
+    AudioDuration float64 `json:"audio_duration"`
+}
+```
+
 <a id="TTSConfig"></a>
 ## type TTSConfig
 
@@ -3019,6 +3404,15 @@ func (s *TTSService) Convert(ctx context.Context, params *ConvertParams) ([]byte
 
 Convert generates speech from text and returns the complete audio. params must not be nil.
 
+<a id="TTSService.ConvertWithTimestamps"></a>
+### func \(\*TTSService\) ConvertWithTimestamps
+
+```go
+func (s *TTSService) ConvertWithTimestamps(ctx context.Context, params *ConvertParams) (*TTSTimestampResult, error)
+```
+
+ConvertWithTimestamps generates speech from text and returns the complete audio with the time each word is spoken, in seconds from the start of the audio, also for long text that is generated in several chunks. It reads the whole stream of StreamWithTimestamps and returns what that call and the stream return; it is sent once, as StreamWithTimestamps is. params must not be nil.
+
 
 <a id="TTSService.Stream"></a>
 ### func \(\*TTSService\) Stream
@@ -3052,6 +3446,256 @@ defer stop()
 ```
 
 A plain Close there would end the stream with Err\(\) == nil, so audio cut short would look complete.
+
+<a id="TTSService.StreamWithTimestamps"></a>
+### func \(\*TTSService\) StreamWithTimestamps
+
+```go
+func (s *TTSService) StreamWithTimestamps(ctx context.Context, params *StreamParams) (*TTSTimestampStream, error)
+```
+
+StreamWithTimestamps generates speech from text and streams the audio together with the time each word is spoken, from POST /v1/tts/stream/with\-timestamp. It takes the same params as Stream and sends the request as Stream does; params must not be nil.
+
+It returns when the response headers arrive. An HTTP error status is returned here as for Stream, as an \*APIError \(such as \*BadRequestError for an unknown ReferenceID\); so is a success status without an event stream, with its StatusCode, TraceID, ErrorCode and Header \(its body is closed unread\). Iterate the stream with Next and Event, and read the timings so far with Segments; or call Collect for the whole result.
+
+Like Stream, it is sent once: the SDK does not send it again on 408, 429, 5xx or a lost connection, whatever WithMaxRetries says. net/http itself follows a 307 or 308 redirect with the same body; to stop that, pass WithHTTPClient a client whose CheckRedirect returns http.ErrUseLastResponse, and the redirect is returned as an \*APIError. Sending it again after the synthesis began can bill it twice.
+
+Close the stream when you stop reading it; cancelling ctx stops it too. Either frees the connection, and no more events arrive after it.
+
+Example:
+
+```go
+func speak(ctx context.Context, client *fishaudio.Client) ([]byte, error) {
+	stream, err := client.TTS.StreamWithTimestamps(ctx, &fishaudio.StreamParams{Text: "Hello, world!"})
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	var audio []byte
+	for stream.Next() {
+		audio = append(audio, stream.Event().Audio...) // or play it here
+		fmt.Println(len(stream.Segments()), "words timed so far")
+	}
+	return audio, stream.Err()
+}
+```
+
+<a id="TTSStreamError"></a>
+## type TTSStreamError
+
+TTSStreamError is returned by a TTSTimestampStream that failed after the response headers arrived; Kind tells why. Find it with errors.As.
+
+```go
+type TTSStreamError struct {
+    // Kind tells why the stream failed; stable, unlike Message.
+    Kind TTSStreamErrorKind
+    // Message is a short English description, for humans.
+    Message string
+    // Header holds the headers of the HTTP response that opened the stream,
+    // for example x-fish-trace-id, to give Fish Audio support.
+    Header http.Header `json:"-"`
+    // Err is the underlying error, if any: why an event cannot be read, the
+    // read error of a broken stream (such as io.ErrUnexpectedEOF), or ctx's
+    // error. errors.Is and errors.As find it.
+    Err error
+    // TraceID is the x-fish-trace-id in Header, by the rule of
+    // APIError.TraceID. Include it when you contact support.
+    TraceID string `json:"-"`
+}
+```
+
+<a id="TTSStreamError.Error"></a>
+### func \(\*TTSStreamError\) Error
+
+```go
+func (e *TTSStreamError) Error() string
+```
+
+
+
+<a id="TTSStreamError.IsFishAudioError"></a>
+### func \(\*TTSStreamError\) IsFishAudioError
+
+```go
+func (e *TTSStreamError) IsFishAudioError()
+```
+
+IsFishAudioError marks it as an error of the SDK.
+
+<a id="TTSStreamError.Unwrap"></a>
+### func \(\*TTSStreamError\) Unwrap
+
+```go
+func (e *TTSStreamError) Unwrap() error
+```
+
+Unwrap returns the underlying error, if any.
+
+<a id="TTSStreamErrorKind"></a>
+## type TTSStreamErrorKind
+
+TTSStreamErrorKind tells why a text\-to\-speech stream with timestamps failed. Compare it with the constants below; the message is for humans and may change.
+
+```go
+type TTSStreamErrorKind string
+```
+
+<a id="TTSStreamServerError"></a>
+
+```go
+const (
+    // TTSStreamServerError: the API reported an error inside the stream (an
+    // error event).
+    TTSStreamServerError TTSStreamErrorKind = "server_error"
+    // TTSStreamMalformedEvent: the API sent an event the SDK cannot read.
+    TTSStreamMalformedEvent TTSStreamErrorKind = "malformed_event"
+    // TTSStreamIncomplete: the stream stopped in the middle of an event, or
+    // reading it failed (a lost connection, a time limit; Err holds the read
+    // error), so the audio is incomplete.
+    TTSStreamIncomplete TTSStreamErrorKind = "incomplete"
+    // TTSStreamClosed: ctx was cancelled or passed its deadline (Err holds
+    // ctx's error), or Collect could not return the whole result because the
+    // stream was closed before its end.
+    TTSStreamClosed TTSStreamErrorKind = "closed"
+)
+```
+
+<a id="TTSTimestampEvent"></a>
+## type TTSTimestampEvent
+
+TTSTimestampEvent is one event of a TTSTimestampStream.
+
+Audio and timing travel together but are not aligned to each other: Audio is the next piece of the audio file, while Alignment is the newest timing snapshot of text chunk ChunkSeq, which replaces the one before it. The stream does this bookkeeping for you: read TTSTimestampStream.Segments.
+
+```go
+type TTSTimestampEvent struct {
+    // Audio is the next audio bytes. Join them in arrival order for the
+    // complete audio. It can be empty.
+    Audio []byte
+    // Content is the text of the chunk that Alignment describes. Long input
+    // is split into several chunks.
+    Content string
+    // Alignment is the newest timing snapshot of chunk ChunkSeq, or nil when
+    // there is none yet or the API cannot time the text.
+    Alignment *TTSAlignment
+    // ChunkSeq is the index of the text chunk that Content and Alignment describe.
+    ChunkSeq int
+    // ChunkAudioOffsetSec is where that chunk starts in the complete audio, in seconds.
+    ChunkAudioOffsetSec float64
+}
+```
+
+<a id="TTSTimestampResult"></a>
+## type TTSTimestampResult
+
+TTSTimestampResult is the complete audio and the timing of its text.
+
+The API cannot always time the text, for example text that is only punctuation or a sound tag such as "\[sigh\]": the audio is complete then too, but Segments is empty and Duration is absent.
+
+```go
+type TTSTimestampResult struct {
+    // Audio is the complete audio.
+    Audio []byte
+    // Segments are the timings (usually words) in speaking order, in seconds
+    // from the start of Audio.
+    Segments []TTSTimestampSegment
+    // Duration is the length of Audio in seconds as the API reports it with
+    // the timings; absent when the end of the audio has no timings. It is
+    // never measured from the audio.
+    Duration Opt[float64]
+    // Header holds the headers of the HTTP response, for example x-fish-trace-id.
+    Header http.Header `json:"-"`
+}
+```
+
+<a id="TTSTimestampSegment"></a>
+## type TTSTimestampSegment
+
+TTSTimestampSegment is the timing of one piece of text, usually a word without punctuation. Languages written without spaces, such as Chinese, come one character per segment.
+
+```go
+type TTSTimestampSegment struct {
+    // Text is the text the segment covers.
+    Text string `json:"text"`
+    // Start is the start time in seconds.
+    Start float64 `json:"start"`
+    // End is the end time in seconds.
+    End float64 `json:"end"`
+}
+```
+
+<a id="TTSTimestampStream"></a>
+## type TTSTimestampStream
+
+TTSTimestampStream is text\-to\-speech audio with word timings, as the API produces them, from TTSService.StreamWithTimestamps.
+
+Next advances to the next event and Event returns it. When Next returns false, Err tells why: nil after the end of the stream or Close; otherwise a \*TTSStreamError with the response's TraceID and Header, whose Kind says what happened \(see TTSStreamErrorKind\). A lost connection is TTSStreamIncomplete and a cancelled ctx TTSStreamClosed; both wrap the cause, so errors.Is\(err, io.ErrUnexpectedEOF\) or errors.Is\(err, context.Canceled\) still hold.
+
+A stream is read by one goroutine at a time. Close may be called from another goroutine: a waiting Next then returns false. Once Close has returned or ctx is done, Next never returns true again, also for events already received, and Err does not change after Close.
+
+```go
+type TTSTimestampStream struct {
+    // Header holds the headers of the HTTP response that opened the stream,
+    // for example x-fish-trace-id. It stays readable after the stream is
+    // closed or has failed.
+    Header http.Header `json:"-"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="TTSTimestampStream.Close"></a>
+### func \(\*TTSTimestampStream\) Close
+
+```go
+func (s *TTSTimestampStream) Close() error
+```
+
+Close cancels the request and closes the connection. It is safe to call more than once and from another goroutine than the one reading: a Next waiting meanwhile returns false at once, also with timeouts disabled. Once Close has returned, Next returns false and Err does not change.
+
+<a id="TTSTimestampStream.Collect"></a>
+### func \(\*TTSTimestampStream\) Collect
+
+```go
+func (s *TTSTimestampStream) Collect() (*TTSTimestampResult, error)
+```
+
+Collect reads the whole stream and returns the complete audio with the final timings, and closes the stream. Call it once, instead of Next: once Next has been called it returns an error, because events already read are no longer available, and leaves the stream open, so close it. While it runs, Next returns false and Collect then returns an error. A stream closed before its end returns a \*TTSStreamError of kind TTSStreamClosed, never part of the audio as a result. On any error it returns no result.
+
+<a id="TTSTimestampStream.Err"></a>
+### func \(\*TTSTimestampStream\) Err
+
+```go
+func (s *TTSTimestampStream) Err() error
+```
+
+Err returns the error that ended the stream, or nil. It is safe to call from any goroutine.
+
+<a id="TTSTimestampStream.Event"></a>
+### func \(\*TTSTimestampStream\) Event
+
+```go
+func (s *TTSTimestampStream) Event() TTSTimestampEvent
+```
+
+Event returns the event that the last successful Next advanced to. It is yours: changing it does not change the stream's timings.
+
+<a id="TTSTimestampStream.Next"></a>
+### func \(\*TTSTimestampStream\) Next
+
+```go
+func (s *TTSTimestampStream) Next() bool
+```
+
+Next advances to the next event. It returns false at the end of the stream, after Close, on an error, and while Collect reads the stream; check Err then.
+
+<a id="TTSTimestampStream.Segments"></a>
+### func \(\*TTSTimestampStream\) Segments
+
+```go
+func (s *TTSTimestampStream) Segments() []TTSTimestampSegment
+```
+
+Segments returns the timings received so far, in speaking order, with times from the start of the complete audio. Later events can still correct the last entries: call it again after each event instead of keeping an earlier copy.
 
 <a id="TrainMode"></a>
 ## type TrainMode
@@ -3358,12 +4002,18 @@ WebSocketOptions configures WebSocket connections.
 
 ```go
 type WebSocketOptions struct {
-    // PingTimeout is not used by text to speech in this version.
-    // DefaultWebSocketOptions sets it to 20 seconds.
+    // PingTimeout is not used. DefaultWebSocketOptions sets it to 20
+    // seconds.
     PingTimeout time.Duration
 
-    // PingInterval is not used by text to speech in this version.
-    // DefaultWebSocketOptions sets it to 20 seconds.
+    // PingInterval is how often ASR.StreamWebSocket sends a WebSocket ping,
+    // which the server counts as activity: the session stays open, and
+    // billed, while the audio channel is idle. The first ping goes out after
+    // one interval, so keep it well below 30 seconds. Zero or less sends no
+    // pings, and the server closes a session after 30 idle seconds; that is
+    // also what WebSocketOptions you build yourself get when you leave it
+    // unset. DefaultWebSocketOptions sets it to 20 seconds. Text to speech
+    // and Duplex do not use it.
     PingInterval time.Duration
 
     // MaxMessageSize is the largest message in bytes the SDK reads from the

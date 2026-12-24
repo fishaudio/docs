@@ -37,7 +37,7 @@ export function applyOverlay(spec, overlay, problems) {
     const nodes = [...jsonpath.query(target, spec)];
     if (!nodes.length) problems.push(`overlay: nothing matches ${target}`);
     if (target === "$.paths") ownNames(spec.paths, update, problems);
-    for (const { value } of nodes) merge(value, structuredClone(update));
+    for (const { value } of nodes) merge(value, structuredClone(update), problems);
   }
 }
 
@@ -66,19 +66,36 @@ function ownNames(paths, update, problems) {
   }
 }
 
-function merge(into, from) {
+// A key that is new goes after the one the update names before it, so that an
+// update can put a field back where it was: the SDKs send fields in this order.
+// `name: {}` only marks that place, so the field has to be there.
+function merge(into, from, problems) {
+  let before;
   for (const [key, value] of Object.entries(from)) {
     const old = into[key];
     if (Array.isArray(old) && Array.isArray(value)) old.push(...value);
-    else if (isObject(old) && isObject(value)) merge(old, value);
-    else into[key] = value;
+    else if (isObject(old) && isObject(value)) merge(old, value, problems);
+    else if (old === undefined && isObject(value) && !Object.keys(value).length) {
+      problems.push(`overlay: "${key}: {}" marks a place, and there is no ${key} in the spec`);
+      continue;
+    } else {
+      const keys = Object.keys(into);
+      const later = before in into && !(key in into) ? keys.slice(keys.indexOf(before) + 1) : [];
+      into[key] = value;
+      for (const k of later) {
+        const moved = into[k];
+        delete into[k];
+        into[k] = moved;
+      }
+    }
+    before = key;
   }
 }
 
 // What a schema may say. Anything else could change what an SDK must send, so it
 // is an error until the generator knows it, and never skipped.
 const NOTES =
-  "title description default examples example deprecated discriminator x-sensitive".split(
+  "title description default examples example deprecated discriminator x-sensitive x-former-names x-former-values".split(
     " "
   );
 const LIMITS =
@@ -92,10 +109,11 @@ const SHAPE =
 const isObject = v => typeof v === "object" && v !== null && !Array.isArray(v);
 const isList = name => /^list(_|$)/.test(name.split(".").at(-1));
 
-export function buildModel(spec, rows, problems) {
+export function buildModel(spec, { breaks = [], ...rows }, problems) {
   const types = new TypeTable(spec, problems);
   const operations = [];
   const seen = new Map();
+  const from = new Map(); // method name -> the operation it calls
 
   for (const [path, methods] of Object.entries(spec.paths)) {
     if (!path.startsWith(PREFIX)) continue;
@@ -113,17 +131,22 @@ export function buildModel(spec, rows, problems) {
       } else if (!rows[name]) {
         problems.push(`${name}: no row in sdk.yaml (${where})`);
       } else {
-        operations.push(
-          operation({
-            name,
-            method,
-            path,
-            op,
-            row: rows[name],
-            types,
-            problems,
-          })
-        );
+        const built = operation({
+          name,
+          method,
+          path,
+          op,
+          row: rows[name],
+          types,
+          problems,
+        });
+        for (const one of split(built, rows[name].methods, problems)) {
+          if (from.has(one.name) || (one.name !== name && rows[one.name])) {
+            problems.push(`method ${one.name} is also an operation`);
+          }
+          operations.push(one);
+          from.set(one.name, name);
+        }
       }
       if (name) seen.set(name, where);
     }
@@ -137,9 +160,11 @@ export function buildModel(spec, rows, problems) {
       }
     }
   }
-  // sdk.yaml groups the operations the way a reader expects them.
+  // sdk.yaml groups the operations the way a reader expects them; the
+  // methods of one operation keep the order of its row.
   const order = Object.keys(rows);
-  operations.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  const at = name => order.indexOf(from.get(name));
+  operations.sort((a, b) => at(a.name) - at(b.name));
 
   const webhooks = Object.entries(spec.webhooks ?? {}).map(([event, item]) => ({
     event,
@@ -176,7 +201,24 @@ export function buildModel(spec, rows, problems) {
   // mark has to end up in an operation's paths: not on a response itself, a
   // paging field, a webhook, a request, or an alias the field does not reach.
   problems.push(...unhonoured(spec));
-  return { operations, webhooks, types: all };
+  // A text names an SDK method as {{sdk:agents.knowledge.sources.refresh}};
+  // each SDK writes it in its own spelling (methodNames).
+  const names = new Set(operations.map(o => o.name));
+  for (const [, name] of JSON.stringify([spec, rows]).matchAll(/\{\{sdk:([\w.]+)\}\}/g)) {
+    if (!names.has(name)) problems.push(`{{sdk:${name}}} names no method`);
+  }
+  for (const entry of breaks) {
+    const { sdk, name, change, reason, major, ...unknown } = entry;
+    if (
+      !["python", "typescript", "go"].includes(sdk) ||
+      ![name, change, reason].every(text => typeof text === "string" && text.trim()) ||
+      !Number.isInteger(major) ||
+      Object.keys(unknown).length
+    ) {
+      problems.push(`sdk.yaml breaks: an entry has sdk, name, change, reason and major, not ${JSON.stringify(entry)}`);
+    }
+  }
+  return { operations, webhooks, types: all, breaks };
 }
 
 function unhonoured(spec) {
@@ -203,8 +245,8 @@ function unhonoured(spec) {
 const quiet = () => {};
 const isMap = type =>
   type.kind === "map" || (type.kind === "union" && type.of.some(isMap));
-// The backend's own pattern for a header that carries a credential
-// (apps/agents/public/tools.py), and any field named for headers.
+// The backend's own pattern for a header that carries a credential, and any
+// field named for headers.
 const CREDENTIAL_NAME =
   /auth|token|secret|passw|pwd|cookie|signature|credential|bearer|jwt|api[-_]?key|(?:^|[-_])key(?:$|[-_])|header/i;
 // An object of names to strings, such as a map of headers.
@@ -258,7 +300,7 @@ const jsonSchema = node => node?.content?.["application/json"]?.schema;
 
 function operation({ name, method, path, op, row, types, problems }) {
   const fail = message => problems.push(`${name}: ${message}`);
-  const { retry, items, timeout, ...unknown } = row;
+  const { retry, items, timeout, methods, query_added, ...unknown } = row;
 
   for (const key of Object.keys(unknown))
     fail(`unknown key ${key} in sdk.yaml`);
@@ -321,6 +363,9 @@ function operation({ name, method, path, op, row, types, problems }) {
   }
   if (joined) fail(`the SDKs repeat ${joined.name} for each value of a list`);
   const body = requestBody(op.requestBody, name, types, fail);
+  if (query_added && (!query.length || query.some(f => f.required) || body)) {
+    fail("query_added is for a query with no required field, and no body");
+  }
 
   const names = [...pathParams, ...query, ...(body?.fields ?? [])].map(
     f => f?.name
@@ -343,7 +388,103 @@ function operation({ name, method, path, op, row, types, problems }) {
     response: response({ name, op, items, types, fail }),
     retry,
     ...(timeout === undefined ? {} : { timeout }),
+    ...(query_added ? { queryAdded: true } : {}),
   };
+}
+
+// One operation as several methods, each with a fixed set of the body's fields
+// (sdk.yaml `methods`): a knowledge source is created from a file or from a
+// web page address, never both. Each method states which of its fields are
+// required; each has a required field no other method sends, so a call names
+// one way; every field of the body is in at least one method.
+function split(operation, methods, problems) {
+  if (methods === undefined) return [operation];
+  const { name, body } = operation;
+  const fail = message => problems.push(`${name}: methods: ${message}`);
+  if (!methods || typeof methods !== "object" || Object.keys(methods).length < 2) {
+    fail("name two methods or more");
+    return [operation];
+  }
+  if (!body || body.variants || body.type || body.encoding !== "multipart" || operation.query.length) {
+    fail("only for a body of one unnamed object (a form), without a query");
+    return [operation];
+  }
+  const namespace = name.slice(0, name.lastIndexOf("."));
+  const byName = new Map(body.fields.map(f => [f.name, f]));
+  const entries = Object.entries(methods);
+  const used = new Set();
+  for (const [method, row] of entries) {
+    const { fields, required, description: given, ...unknown } = row ?? {};
+    const description = typeof given === "string" ? given : "";
+    if (!description.trim()) {
+      fail(`${method}: a description of its own, naming the other methods`);
+    }
+    // {{name}} is another method of the operation, written in each SDK's own
+    // spelling (createFromUrl, create_from_url, CreateFromURL).
+    for (const [, other] of description.matchAll(/\{\{(\w+)\}\}/g)) {
+      if (!entries.some(([m]) => m === `${namespace}.${other}` && m !== method)) {
+        fail(`${method}: {{${other}}} is not another of its methods`);
+      }
+    }
+    for (const key of Object.keys(unknown)) fail(`${method}: unknown key ${key}`);
+    if (method.slice(0, method.lastIndexOf(".")) !== namespace) {
+      fail(`${method} is not in ${namespace}`);
+    }
+    if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(method)) {
+      fail(`${method}: names are snake_case`);
+    }
+    if (!Array.isArray(fields) || !Array.isArray(required)) {
+      fail(`${method}: fields and required are both lists`);
+      return [operation];
+    }
+    for (const f of fields) {
+      if (!byName.has(f)) fail(`${method}: the body has no field ${f}`);
+      used.add(f);
+    }
+    if (new Set(fields).size !== fields.length) fail(`${method}: a field twice`);
+    for (const f of required) {
+      if (!fields.includes(f)) fail(`${method}: ${f} is required, but not one of its fields`);
+    }
+    for (const f of body.fields.filter(f => f.required)) {
+      if (!required.includes(f.name)) {
+        fail(`${method}: ${f.name} is required by the API, so by every method`);
+      }
+    }
+    const others = entries.filter(([m]) => m !== method).flatMap(([, r]) => r?.fields ?? []);
+    if (!required.some(f => !others.includes(f))) {
+      fail(`${method}: no required field of its own, so a call could mean either method`);
+    }
+  }
+  for (const f of body.fields) {
+    if (!used.has(f.name)) fail(`${f.name} is in no method`);
+  }
+  if (!entries.some(([m]) => m === name)) fail(`one method keeps the name ${name}`);
+  return entries.map(([method, { fields, required, description }]) => ({
+    ...operation,
+    name: method,
+    description: typeof description === "string" ? description.trim() : "",
+    // Only these descriptions name a sibling as {{name}}; any other
+    // description keeps its braces as written.
+    siblings: true,
+    body: {
+      ...body,
+      // In the body's order; required as the method states it.
+      fields: body.fields
+        .filter(f => fields.includes(f.name))
+        .map(f => ({ ...f, required: required.includes(f.name) })),
+      // A method added beside the operation's own keeps its promise in the
+      // SDK: its required fields are not blank, and the fields only the
+      // other methods send (refuse) cannot reach the request.
+      ...(method === name
+        ? {}
+        : {
+            only: {
+              require: required,
+              refuse: body.fields.map(f => f.name).filter(f => !fields.includes(f)),
+            },
+          }),
+    },
+  }));
 }
 
 // The fields of the body, flat. A body that is one of several objects (buy or
@@ -540,6 +681,7 @@ class TypeTable {
         description: object.description ?? "",
         in: [],
         fields: [],
+        ...(object["x-former-names"] && { former: object["x-former-names"] }),
       };
       this.types.set(name, type);
     }
@@ -691,9 +833,10 @@ class TypeTable {
     }
     const listed = schema.const === undefined ? schema.enum : [schema.const];
     if (listed) {
-      const values = listed.filter(v => v !== null);
+      const former = schema["x-former-values"];
+      const values = [...listed.filter(v => v !== null), ...(former ?? [])];
       return union([
-        ...(values.length ? [{ kind: "enum", values }] : []),
+        ...(values.length ? [{ kind: "enum", values, ...(former && { former }) }] : []),
         ...(values.length < listed.length ? [{ kind: "null" }] : []),
       ]);
     }
@@ -747,3 +890,4 @@ function canonical(schema) {
 }
 
 export const sha256 = text => createHash("sha256").update(text).digest("hex");
+

@@ -1,0 +1,343 @@
+---
+title: "Choose how to build a voice agent"
+sidebarTitle: "Choose a voice agent"
+description: "Four ways to build an AI agent that talks with callers: from Fish Audio running all of it to you assembling each part yourself."
+icon: "signs-post"
+---
+
+import VoiceAgentChooser from "/snippets/voice-agent-chooser.mdx";
+
+<CardGroup cols={2}>
+  <Card title="Agent Platform" icon="robot" href="/agents/overview">
+    Nothing built yet, or you need a phone number: Fish Audio runs the agent and every call.
+  </Card>
+
+  <Card title="Fish Realtime" icon="headset" href="/features/fish-realtime">
+    The agent should hear how the caller sounds (tone, hesitation, sighs): one AI model hears the voice itself and answers aloud.
+  </Card>
+
+  <Card title="Duplex API" icon="arrows-left-right" href="/features/duplex-api">
+    Your own chatbot or AI model (LLM) writes the replies; Fish Audio listens, speaks, and knows when to talk or stop.
+  </Card>
+
+  <Card title="Your own pipeline" icon="diagram-project" href="/developer-guide/sdk-guide/cookbook/realtime-voice-agent">
+    You pick every part, or bring a model you trained (fine-tuned): speech recognition, LLM, voice.
+  </Card>
+</CardGroup>
+
+## Who runs each part
+
+<VoiceAgentChooser inGuide="true" />
+
+## Compare
+
+<div className="va-compare" role="region" aria-label="The four ways compared: tone of voice, what you can replace, languages, price">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col"><span className="va-sr-only">Compare</span></th>
+        <th scope="col">Agent Platform</th>
+        <th scope="col">Fish Realtime</th>
+        <th scope="col">Duplex API</th>
+        <th scope="col">Your own pipeline</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">Hears tone of voice</th>
+        <td data-label="Agent Platform">Only in realtime mode¹</td>
+        <td data-label="Fish Realtime">Yes (Realtime1-Mini)</td>
+        <td data-label="Duplex API">If your own model reads the audio</td>
+        <td data-label="Your own pipeline">No: a transcript</td>
+      </tr>
+      <tr>
+        <th scope="row">You can replace</th>
+        <td data-label="Agent Platform">LLM¹, voice, speech recognition¹</td>
+        <td data-label="Fish Realtime">Voice</td>
+        <td data-label="Duplex API">LLM, voice, speech recognition</td>
+        <td data-label="Your own pipeline">Every part, turn-taking included</td>
+      </tr>
+      <tr>
+        <th scope="row">Languages</th>
+        <td data-label="Agent Platform">52¹</td>
+        <td data-label="Fish Realtime">Evaluated on English calls only</td>
+        <td data-label="Duplex API">8</td>
+        <td data-label="Your own pipeline">52 language hints for speech to text, 68 for text to speech</td>
+      </tr>
+      <tr>
+        <th scope="row">Price</th>
+        <td data-label="Agent Platform">From <a href="/agents/pricing">\$0.065 / min</a></td>
+        <td data-label="Fish Realtime"><a href="/developer-guide/models-pricing/pricing-and-rate-limits#fish-realtime">\$1.20 / session hour</a></td>
+        <td data-label="Duplex API"><a href="/developer-guide/models-pricing/pricing-and-rate-limits#duplex-api">\$1.00 / session hour</a> + your LLM</td>
+        <td data-label="Your own pipeline"><a href="/developer-guide/models-pricing/pricing-and-rate-limits#api-pricing">\$0.26 / session hour</a> speech to text + text to speech and your LLM</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+¹ Agent Platform: the default, Live 3, listens itself and speaks 8 languages; a text-to-speech voice (the cascade) speaks the others and listens through speech recognition, Deepgram Nova-3 by default. [Realtime mode](/agents/build/realtime-mode) runs Realtime1-Mini alone, without your LLM or speech recognition, evaluated on English calls only; picked as the LLM of a pipeline, it reads the transcript.
+
+## Agent Platform
+
+- **Call:** no code for an inbound call to a bound phone number or a [public agent](/agents/deploy/public-agents) (the widget included); an [outbound call](/agents/telephony/outbound-calls) is `POST /v1/agent/phone-calls`. For a [private agent](/agents/deploy/authenticated-sessions), your server creates a join token per call with `POST /v1/agent/sessions`, and your app joins with its `livekit_url` and `token`:
+
+<Tabs>
+  <Tab title="Python">
+    {/* example: skip call shape: needs an agent of your own; the Agents SDK quickstart runs it in full */}
+
+    ```python
+    # fish-audio-sdk 1.13.0 or later
+    from fishaudio import FishAudio
+
+    client = FishAudio()  # reads FISH_API_KEY
+    session = client.agents.sessions.create(agent_id=agent_id)
+    ```
+  </Tab>
+  <Tab title="JavaScript">
+    {/* example: skip call shape: needs an agent of your own; the Agents SDK quickstart runs it in full */}
+
+    ```javascript
+    // fish-audio 0.11.0 or later
+    import { FishAudioClient } from "fish-audio";
+
+    const client = new FishAudioClient(); // reads FISH_API_KEY
+    const session = await client.agents.sessions.create({
+      agent_id,
+    });
+    ```
+  </Tab>
+  <Tab title="Go">
+    {/* example: skip call shape: needs an agent of your own; the Agents SDK quickstart runs it in full */}
+
+    ```go
+    // fish-audio-go v1.8.0 or later
+    import fishaudio "github.com/fishaudio/fish-audio-go"
+
+    client := fishaudio.NewClient() // reads FISH_API_KEY
+    payload := &fishaudio.AgentSessionCreatePayload{
+    	AgentID: agentID,
+    }
+    session, err := client.Agents.Sessions.Create(ctx, payload)
+    // session.LivekitURL, session.Token
+    ```
+  </Tab>
+</Tabs>
+
+- **Price:** phone calls add a surcharge ([Agents pricing](/agents/pricing)).
+- [Agents quickstart →](/agents/quickstart)
+
+## Fish Realtime
+
+- **Call:** `wss://api.fish.audio/v1/realtime?model=realtime-1-mini` on the OpenAI Realtime protocol, or `POST /v1/chat/completions` when your app takes the turns. No Fish Audio SDK client; use the OpenAI SDK:
+
+<Tabs>
+  <Tab title="Python">
+    {/* example: skip call shape inside your own async code; the Realtime reference runs it in full */}
+
+    ```python
+    # pip install "openai[realtime]"
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(
+        base_url="https://api.fish.audio/v1",
+        api_key=fish_api_key,
+    )
+    model = "realtime-1-mini"
+    async with client.realtime.connect(model=model) as conn:
+        ...
+    ```
+  </Tab>
+  <Tab title="JavaScript">
+    {/* example: skip call shape inside your own async code; the Realtime reference runs it in full */}
+
+    ```javascript
+    // npm install openai ws
+    import OpenAI from "openai";
+    import { OpenAIRealtimeWS } from "openai/realtime/ws";
+
+    const client = new OpenAI({
+      apiKey: fishApiKey,
+      baseURL: "https://api.fish.audio/v1",
+    });
+    const rt = await OpenAIRealtimeWS.create(client, {
+      model: "realtime-1-mini",
+    });
+    ```
+  </Tab>
+  <Tab title="Go">
+    {/* example: skip call shape inside your own async code; the Realtime reference runs it in full */}
+
+    ```go
+    // go get github.com/openai/openai-go/v3
+    import (
+    	"github.com/openai/openai-go/v3"
+    	"github.com/openai/openai-go/v3/option"
+    	"github.com/openai/openai-go/v3/realtime"
+    )
+
+    client := openai.NewClient(
+    	option.WithAPIKey(fishAPIKey),
+    	option.WithBaseURL("https://api.fish.audio/v1"),
+    )
+    conn, err := client.Realtime.Connect(ctx,
+    	realtime.RealtimeConnectionOptions{},
+    	option.WithQuery("model", "realtime-1-mini"),
+    )
+    ```
+  </Tab>
+</Tabs>
+
+- **LiveKit, through LiveKit Inference:** `AgentSession(llm="fishaudio/realtime-1-mini")`, with LiveKit credentials (Python, `livekit-agents` 1.9.4 or later).
+- **LiveKit, with your Fish Audio key:** `AgentSession(llm=fishaudio.realtime.RealtimeModel())` after `from livekit.plugins import fishaudio` (`livekit-plugins-fishaudio` 1.9.3 or later; Node.js: `@livekit/agents-plugin-fishaudio` 1.12.1 or later).
+- **Pipecat:** no Realtime API service; [Chat Completions](/api-reference/endpoint/openapi-v1/chat-completions) works through `OpenAILLMService(base_url="https://api.fish.audio/v1", settings=OpenAILLMService.Settings(model="realtime-1-mini"))` from `pipecat.services.openai.llm` (tested with text replies, `pipecat-ai` 1.19.0).
+- **Price:** Chat Completions is billed by tokens ([Fish Realtime pricing](/developer-guide/models-pricing/pricing-and-rate-limits#fish-realtime)).
+- [Quickstart →](/api-reference/endpoint/websocket/realtime#quickstart)
+
+## Duplex API
+
+Live 3 (`live-3`) is the model, also on the Agent Platform; the Duplex API is the product, `wss://api.fish.audio/v1/duplex/converse` its endpoint, `ConverseModel` its LiveKit class.
+
+<Tabs>
+  <Tab title="Python">
+    {/* example: skip call shape: needs your caller's audio stream; the Duplex API page runs it in full */}
+
+    ```python
+    # fish-audio-sdk 1.16.0 or later
+    from fishaudio import DuplexAudioConfig, FishAudio
+
+    cfg = DuplexAudioConfig(
+        encoding="pcm_s16le", sample_rate=16000
+    )
+    duplex = FishAudio().duplex
+    with duplex.converse(audio_stream, audio=cfg) as call:
+        for event in call:
+            if (
+                event.type == "turn.committed"
+                and event.kind == "turn"
+            ):
+                call.reply_text(
+                    f"r-{event.turn_id}", reply, last=True
+                )
+    ```
+  </Tab>
+  <Tab title="JavaScript">
+    {/* example: skip call shape: needs your caller's audio stream; the Duplex API page runs it in full */}
+
+    ```javascript
+    // fish-audio 0.15.0 or later, Node.js only
+    import { FishAudioClient } from "fish-audio";
+
+    const call = new FishAudioClient().duplex.converse(
+      { audio: { encoding: "pcm_s16le", sample_rate: 16000 } },
+      audioStream,
+    );
+    for await (const event of call) {
+      if (
+        event.type === "turn.committed" &&
+        event.kind === "turn"
+      ) {
+        const id = `r-${event.turn_id}`;
+        call.replyText(id, reply, { last: true })
+          .catch(console.error);
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Go">
+    {/* example: skip call shape: needs your caller's audio stream; the Duplex API page runs it in full */}
+
+    ```go
+    // fish-audio-go v1.10.0 or later
+    import fishaudio "github.com/fishaudio/fish-audio-go"
+
+    client := fishaudio.NewClient()
+    cfg := fishaudio.DuplexAudioConfig{
+    	Encoding:   fishaudio.DuplexEncodingPCMS16LE,
+    	SampleRate: 16000,
+    }
+    params := &fishaudio.DuplexParams{Audio: cfg}
+    stream, err := client.Duplex.Converse(
+    	ctx, audio, params, nil)
+    opts := &fishaudio.DuplexReplyTextOptions{Last: true}
+    for stream.Next() {
+    	switch e := stream.Event().(type) {
+    	case *fishaudio.DuplexTurnCommittedEvent:
+    		if e.Kind != "turn" {
+    			break
+    		}
+    		id := "r-" + e.TurnID
+    		err = stream.ReplyText(id, reply, opts)
+    	}
+    }
+    ```
+  </Tab>
+</Tabs>
+
+- **Audio-only turns:** with `turns.transcription: false`, Fish Audio marks each turn in the audio instead of transcribing it, for your own recognizer or an LLM that reads audio (Python 1.18.0, JavaScript 0.17.0, Go v1.12.0 or later).
+- **LiveKit:** `AgentSession(llm=fishaudio.realtime.ConverseModel(llm=...))` after `from livekit.plugins import fishaudio`, with your Fish Audio key (Python, `livekit-plugins-fishaudio` 1.9.2 or later). It always transcribes the caller: your LLM gets text.
+- **Pipecat:** no Duplex API service yet.
+- **Price:** [Duplex API pricing](/developer-guide/models-pricing/pricing-and-rate-limits#duplex-api).
+- [Quickstart →](/features/duplex-api#connect-with-an-sdk)
+
+## Your own pipeline
+
+- **Pick it when:** you need a fallback for each part, or text logs of every step (the cascade).
+- **Call:** [speech to text](/features/speech-to-text/realtime) on `wss://api.fish.audio/v1/asr/realtime`, [text to speech](/features/text-to-speech/realtime) on `wss://api.fish.audio/v1/tts/live`. Each turn's final text is the `committed` event.
+
+<Tabs>
+  <Tab title="Python">
+    {/* example: skip call shape: needs your audio and text streams; the voice agent cookbook runs it in full */}
+
+    ```python
+    # fish-audio-sdk 1.12.0 or later
+    from fishaudio import FishAudio
+
+    client = FishAudio()
+    events = client.asr.stream_websocket(
+        audio_chunks, model="transcribe-stream-2"
+    )
+    audio = client.tts.stream_websocket(
+        text_chunks, model="s3-pro"
+    )
+    ```
+  </Tab>
+  <Tab title="JavaScript">
+    {/* example: skip call shape: needs your audio and text streams; the voice agent cookbook runs it in full */}
+
+    ```javascript
+    // fish-audio 0.9.0 or later, Node.js only
+    import { FishAudioClient } from "fish-audio";
+
+    const client = new FishAudioClient();
+    const events = client.speechToText.convertRealtime(
+      { model: "transcribe-stream-2" },
+      audioChunks,
+    );
+    const speech = await client.textToSpeech.convertRealtime(
+      { text: "" }, textChunks, "s3-pro",
+    );
+    ```
+  </Tab>
+  <Tab title="Go">
+    {/* example: skip call shape: needs your audio and text streams; the voice agent cookbook runs it in full */}
+
+    ```go
+    // fish-audio-go v1.6.0 or later
+    import fishaudio "github.com/fishaudio/fish-audio-go"
+
+    client := fishaudio.NewClient()
+    asr := &fishaudio.ASRRealtimeParams{
+    	Model: fishaudio.ASRModelTranscribeStream2,
+    }
+    events, err := client.ASR.StreamWebSocket(
+    	ctx, audio, asr, nil)
+    tts := &fishaudio.StreamParams{Model: fishaudio.ModelS3Pro}
+    speech, err := client.TTS.StreamWebSocket(
+    	ctx, text, tts, nil)
+    ```
+  </Tab>
+</Tabs>
+
+- **LiveKit:** `AgentSession(stt="fishaudio/transcribe-stream-2", llm=..., tts="fishaudio/s3-pro")` through LiveKit Inference (no Fish Audio key; Python, `livekit-agents` 1.9.4 or later). With your Fish Audio key: `fishaudio.STT()` (Python only) and `fishaudio.TTS()` from `livekit.plugins`, which use these models by default since `livekit-plugins-fishaudio` 1.9.1.
+- **Pipecat:** `FishAudioTTSService` speaks (`pipecat-ai[fish]`, `s3-pro` by default since `pipecat-ai` 1.19.0); no Fish Speech to Text service yet.
+- [Quickstart →](/developer-guide/sdk-guide/cookbook/realtime-voice-agent)

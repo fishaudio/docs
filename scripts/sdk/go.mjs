@@ -5,6 +5,8 @@
 
 import {
   WEBHOOK,
+  described,
+  methodNames,
   namespaces,
   pascal,
   received,
@@ -58,22 +60,29 @@ const lower = name => {
 // agents.knowledge.sources -> AgentsKnowledgeSourcesService
 const serviceName = path => `${goName(path)}Service`;
 const last = path => path.split(".").at(-1);
-// The TypeScript name of a request type made here: SessionsListParams.
+// The name of a request type made here: SessionsListParams, with Go's
+// initialisms (KnowledgeSourcesCreateFromURLParams).
 const paramsName = operation => {
   const at = operation.name.lastIndexOf(".");
   const space = operation.name.slice(0, at).replace(/^agents\./, "");
-  return pascal(space) + pascal(operation.name.slice(at + 1)) + "Params";
+  return pascal(space) + goName(operation.name.slice(at + 1)) + "Params";
 };
 // Words of a Go name: AgentSessionToolCallItem -> Agent Session Tool Call Item
 const words = name => name.match(/[A-Z]+(?![a-z])|[A-Z][a-z0-9]*/g) ?? [name];
 
 // Go doc comments have no code spans: pkg.go.dev would show the backticks of
 // `GET /v1/agent/templates`, so the text keeps only what is inside them.
-// A fenced block, if a description had one, is left as it is.
+// A fenced block, if a description had one, is left as it is. A span may run
+// over a line break of its paragraph, as the API wraps its text, but not over
+// an empty line or one of spaces only: there `comment` starts a new paragraph.
 export const plainCode = text =>
   text
     .split(/(^```[^\n]*\n[\s\S]*?^```[^\n]*$)/m)
-    .map((part, i) => (i % 2 ? part : part.replace(/`([^`\n]+)`/g, "$1")))
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part.replace(/`([^`\n]+(?:\n(?!\s*\n)[^`\n]+)*)`/g, "$1")
+    )
     .join("");
 
 export function comment(text, indent = "") {
@@ -94,6 +103,12 @@ export function comment(text, indent = "") {
   return out.map(l => `${indent}//${l ? ` ${l}` : ""}\n`).join("");
 }
 
+// "Deprecated: use `overrides.voice.voice_id`." names Go's Overrides.Voice.VoiceID.
+const goNote = text =>
+  text.replace(/^Deprecated: .*/m, note =>
+    note.replace(/`([a-z][\w.]*)`/g, (_, path) => path.split(".").map(goName).join("."))
+  );
+
 // --- types ---------------------------------------------------------------
 
 const isNull = t => t.kind === "null";
@@ -109,12 +124,20 @@ const scalar = t =>
     t.kind
   );
 
+// The name of the constant for a value of an enum.
+const constant = (name, value) => {
+  const spelled = value.replace(/[#*+]/g, c => `_${SYMBOLS[c]}_`);
+  return name + goName(spelled.replace(/[^A-Za-z0-9]+/g, "_") || "Empty");
+};
+
 class Emitter {
-  constructor(model, taken) {
+  constructor(model, taken, released) {
     this.model = model;
+    this.released = released;
     this.types = new Map(model.types.map(t => [t.name, t]));
     this.taken = new Set(taken);
-    this.enums = new Map(); // Go name -> values
+    this.enums = new Map(); // Go name -> { values, former }
+    this.former = new Map(); // former Go name -> text
     this.unions = new Map(); // Go name -> { members, tag, labels }
     this.declared = new Map(); // Go name -> text
     this.uses = new Map(); // Go name -> the Go types its fields name
@@ -151,10 +174,10 @@ class Emitter {
     }
   }
 
-  enumType(name, values, where) {
+  enumType(name, { values, former = [] }, where) {
     const old = this.enums.get(name);
     if (old) {
-      if (JSON.stringify(old) !== JSON.stringify(values))
+      if (JSON.stringify(old.values) !== JSON.stringify(values))
         throw new Error(`${where}: two enums named ${name}`);
       return name;
     }
@@ -162,7 +185,7 @@ class Emitter {
     if (!values.every(v => typeof v === "string")) {
       throw new Error(`${where}: an enum of ${typeof values[0]}`);
     }
-    this.enums.set(name, values);
+    this.enums.set(name, { values, former });
     return name;
   }
 
@@ -227,7 +250,7 @@ class Emitter {
         if (base.values.every(v => Number.isInteger(v))) return "int";
         if (base.values.every(v => typeof v === "number")) return "float64";
         if (isTag(base)) return "string";
-        return this.enumType(owner + goName(field), base.values, where);
+        return this.enumType(owner + goName(field), base, where);
       case "array":
         return `[]${this.type(base.items, owner, field)}`;
       case "map":
@@ -269,7 +292,7 @@ class Emitter {
         for (const n of go.match(/\b[A-Z]\w*/g) ?? []) uses.add(n);
         if (f.sensitive) this.secret.add(owner);
         return (
-          `${comment(f.description + (f.deprecated ? "\n\nDeprecated: the API no longer uses it." : ""), "\t")}` +
+          `${comment(goNote(described(f, "Deprecated: the API no longer uses it.")), "\t")}` +
           `\t${goName(f.name)} ${go} \`${tag(f)}:"${f.name}"${f.sensitive ? ' fishaudio:"sensitive"' : ""}\`\n`
         );
       })
@@ -327,16 +350,36 @@ func (t *${name}) UnmarshalJSON(data []byte) error {
     });
   }
 
-  enumText(name, values) {
-    const consts = values.map(v => {
-      const spelled = v.replace(/[#*+]/g, c => `_${SYMBOLS[c]}_`);
-      const constant =
-        name + goName(spelled.replace(/[^A-Za-z0-9]+/g, "_") || "Empty");
-      return `\t${constant} ${name} = ${JSON.stringify(v)}\n`;
-    });
-    unique(
-      consts.map(c => c.split(" ")[0]),
-      name
+  // A released type under its former name is the same type, and so are the
+  // enums its fields own, with their constants: those that were released.
+  formerNames(t) {
+    for (const old of t.former ?? []) {
+      const alias = (from, to) => {
+        if (!this.released.has(from)) return;
+        this.claim(from, from);
+        const { values = [] } = this.enums.get(to) ?? {};
+        const consts = values
+          .filter(v => this.released.has(constant(from, v)))
+          .map(v => `\t${constant(from, v)} ${from} = ${constant(to, v)}\n`);
+        this.former.set(
+          from,
+          `// ${from} is the former name of ${to}.\n//\n// Deprecated: use ${to}.\ntype ${from} = ${to}\n` +
+            (consts.length ? `\n// Deprecated: use the constants of ${to}.\nconst (\n${consts.join("")})\n` : "")
+        );
+      };
+      alias(old, t.name);
+      for (const f of t.fields) {
+        if (this.enums.has(t.name + goName(f.name))) alias(old + goName(f.name), t.name + goName(f.name));
+      }
+    }
+  }
+
+  enumText(name, { values, former }) {
+    unique(values.map(v => constant(name, v)), name);
+    const consts = values.map(
+      v =>
+        (former.includes(v) ? "\t// Deprecated: the API no longer lists it.\n" : "") +
+        `\t${constant(name, v)} ${name} = ${JSON.stringify(v)}\n`
     );
     return (
       `// ${name} is a value the API knows; it may also send or accept a value\n` +
@@ -421,7 +464,10 @@ function goTypes(model) {
     return out;
   };
   const renamed = walk(model);
-  for (const t of renamed.types) t.name = typeName(t.name);
+  for (const t of renamed.types) {
+    t.name = typeName(t.name);
+    if (t.former) t.former = t.former.map(typeName);
+  }
   for (const o of renamed.operations) {
     if (o.body?.type) o.body.type = typeName(o.body.type);
     for (const variant of o.body?.variants ?? []) variant.type = typeName(variant.type);
@@ -431,9 +477,11 @@ function goTypes(model) {
   return renamed;
 }
 
-export function go(source, { taken = [] } = {}) {
-  const model = goTypes(source);
-  const e = new Emitter(model, taken);
+// `taken`: the names of the SDK's own code. `released`: what has the names of the
+// last release (released.mjs).
+export function go(source, { taken = [], released = new Map() } = {}) {
+  const model = goTypes(methodNames(source, name => name.split(".").map(goName).join(".")));
+  const e = new Emitter(model, taken, released);
   const sent = model.operations.flatMap(({ query, body }) => [
     ...[...query, ...(body?.fields ?? [])].flatMap(f => refs(f.type)),
     ...(body?.type ? [body.type] : []),
@@ -464,7 +512,9 @@ export function go(source, { taken = [] } = {}) {
       e.unions.delete(name);
     }
   }
+  for (const t of needed) e.formerNames(t);
   const parts = [
+    ...e.former,
     ...[...e.declared].map(([name, text]) => [name, text]),
     ...[...e.enums].map(([name, values]) => [name, e.enumText(name, values)]),
     ...[...e.unions].map(([name, u]) => [name, e.unionText(name, u)]),
@@ -543,7 +593,8 @@ ${methods ? `\n${methods}` : ""}`;
 
 function method(o, e) {
   const { pathParams, query, body, response, retry, timeout } = o;
-  const name = goName(last(o.name));
+  const released = goName(last(o.name));
+  const name = o.queryAdded ? `${released}WithParams` : released;
   // The request type: a named type of the API, or one made here.
   let params = null;
   if (body?.variants) {
@@ -597,6 +648,13 @@ function method(o, e) {
       : []),
     ...(params ? ["params: params"] : []),
     ...(body ? [`body: "${body.encoding}"`] : []),
+    // A method beside the operation's own: the SDK refuses, before sending,
+    // a blank required field and the fields only the other methods send.
+    ...(body?.only
+      ? [
+          `only: &formOnly{require: []string{${body.only.require.map(f => JSON.stringify(f)).join(", ")}}, refuse: []string{${body.only.refuse.map(f => JSON.stringify(f)).join(", ")}}}`,
+        ]
+      : []),
     `retry: retry${pascal(retry)}`,
     ...(timeout ? [`timeout: ${timeout} * time.Second`] : []),
     ...(response.kind === "none" ? ["noContent: true"] : []),
@@ -623,7 +681,22 @@ function method(o, e) {
     statements = `return list[${item}](ctx, s.client, ${literal}, ${JSON.stringify(response.items)}, opts)`;
   }
   const description =
-    (o.description || o.summary) +
+    siblingNames(o, goName) +
     (o.deprecated ? "\n\nDeprecated: the API no longer offers it." : "");
-  return `${comment(`${name} sends ${o.method} ${o.path}.\n\n${description}`)}func (s *${serviceName(o.name.split(".").slice(0, -1).join("."))}) ${name}(${args.join(", ")}) ${result} {\n\t${statements}\n}\n`;
+  const service = serviceName(o.name.split(".").slice(0, -1).join("."));
+  const text = `${comment(`${name} sends ${o.method} ${o.path}.\n\n${description}`)}func (s *${service}) ${name}(${args.join(", ")}) ${result} {\n\t${statements}\n}\n`;
+  if (!o.queryAdded) return text;
+  // Released without parameters, which Go cannot add to a method.
+  const short = args.filter(a => !a.startsWith("params ")).join(", ");
+  return (
+    `${comment(`${released} is ${name} without parameters.`)}func (s *${service}) ${released}(${short}) ${result} {\n` +
+    `\treturn s.${name}(${["ctx", ...ids, "nil", "opts..."].join(", ")})\n}\n\n${text}`
+  );
+}
+
+// Only the descriptions sdk.yaml gives the methods of one operation name a
+// sibling as {{name}}; every other description keeps its braces.
+function siblingNames(op, spell) {
+  const text = op.description || op.summary;
+  return op.siblings ? text.replace(/\{\{(\w+)\}\}/g, (_, m) => spell(m)) : text;
 }

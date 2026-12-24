@@ -44,6 +44,13 @@ export function unique(names, where = "") {
     throw new Error(`${where && `${where}: `}two things named ${twice}`);
 }
 
+// The description of a deprecated field ends with what to use instead, in a
+// paragraph "Deprecated: ...". One that does not say gets the plain text.
+export const described = ({ description, deprecated }, plain, said = /^Deprecated: /m) =>
+  deprecated && !said.test(description)
+    ? `${description}\n\n${plain}`.trim()
+    : description;
+
 // The names of the types a type refers to itself.
 export function refs(type) {
   switch (type.kind) {
@@ -95,3 +102,16 @@ export const received = ({ operations, webhooks }) => [
   ]),
   ...webhooks.map(w => w.payload.name),
 ];
+
+// Writes each {{sdk:name}} in the model's texts as spell(name) gives it.
+export function methodNames(model, spell) {
+  const walk = value =>
+    typeof value === "string"
+      ? value.replace(/\{\{sdk:([\w.]+)\}\}/g, (_, name) => spell(name))
+      : Array.isArray(value)
+        ? value.map(walk)
+        : value && typeof value === "object"
+          ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)]))
+          : value;
+  return walk(model);
+}

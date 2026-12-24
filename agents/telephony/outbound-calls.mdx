@@ -68,7 +68,7 @@ This endpoint requires an API key; there is no anonymous variant. See the [API r
 | `phone_number_id`   | Required: the workspace number to dial from.                                                                                                                          |
 | `to_number`         | Required: the destination in E.164, for example `+14155550123`.                                                                                                       |
 | `dynamic_variables` | Optional: per-call values for `{{placeholders}}` in the agent's configured text, same rules as [session creation](/agents/build/dynamic-variables). Up to 500 entries. |
-| `overrides`         | Optional: replace whole configuration fields for this call, subject to the agent's [override allowlist](/agents/deploy/authenticated-sessions#overrides).             |
+| `overrides`         | Optional: configuration changes for this call. See [Overrides](/agents/deploy/authenticated-sessions#overrides).                                                      |
 | `metadata`          | Optional: your own JSON object, returned verbatim on session reads and in webhook payloads. Never interpreted.                                                        |
 | `llm_extra_body`    | Optional: JSON object (at most 16 KB) forwarded to a [custom LLM](/agents/build/custom-llm) endpoint on every request as `fishaudio_extra_body`. Ignored on platform-model agents. |
 | `sip_headers`       | Optional, [imported SIP numbers](/agents/telephony/byo-sip) only: custom headers for this call's INVITE. See [Per-call SIP headers](#per-call-sip-headers).                          |
@@ -104,7 +104,7 @@ Ringing is never billed; metering starts when the callee answers. A call that is
 
 You learn how the dial ended in either of two ways:
 
-- **Push**: subscribe to the [`phone_call.dial_finished` webhook](/agents/monitor/webhooks). It fires exactly once per outbound call, whether or not anyone picked up, before `call.ended`.
+- **Push**: subscribe to the [`phone_call.dial_finished` webhook](/agents/monitor/webhooks). It fires when the dial resolves, whether or not anyone picked up. Like any webhook, it can arrive more than once, or after `call.ended`; see [Delivery semantics](/agents/monitor/webhooks#delivery-semantics).
 - **Poll**: read `GET /v1/agent/sessions/{session_id}` until `dial_status` is set.
 
 ```bash
@@ -172,7 +172,7 @@ Numbers that live on the platform can never be dialed, so an agent cannot call a
 
 ## Errors
 
-Unlike most [Agents API errors](/api-reference/agent-errors), phone-call errors carry a machine-readable `reason` alongside the `message`:
+Unlike most [Agents API errors](/api-reference/agent-errors), most refusals of a phone call carry a machine-readable `reason` alongside the `message`:
 
 ```json
 {
@@ -197,7 +197,7 @@ Unlike most [Agents API errors](/api-reference/agent-errors), phone-call errors 
 | `429`  | `concurrency_limit_exceeded`                                                                         | Every [line](/agents/pricing#concurrent-calls) of your team is in use. Retry after `retry_after`. |
 | `429`  | `cps_limit_exceeded`                                                                                 | New calls are being started faster than your team's [dial rate](/agents/pricing#outbound-dial-rate). Retry after `retry_after`. |
 
-`502` follows the [general guidance](/api-reference/agent-errors#5xx): retrying is safe, especially with an `Idempotency-Key`.
+After a `502` the call may already be dialing: retry only with the same `Idempotency-Key`, as in [Retry safely](#retry-safely-with-an-idempotency-key).
 
 ## Going further
 

@@ -99,7 +99,8 @@ with client.tts.stream_with_timestamps(text="Long passage...", format="opus") as
 - Leaving the `with` block (e.g. `break`) closes the connection; without `with`, call `stream.close()` (`await stream.aclose()` async).
 - Async: `await client.tts.convert_with_timestamps(...)`; `async with await client.tts.stream_with_timestamps(...) as stream: async for event in stream: ...`.
 - Do not add `event.chunk_audio_offset_sec` to `stream.segments` or `result.segments`: they are already global. (`event.alignment` is the raw per-chunk snapshot, chunk-local times, `None` when absent.)
-- No timestamps from `stream_websocket()`, and the JS SDK has no timestamp method; use the HTTP/WebSocket endpoints from the `fish-audio-api` skill.
+- No timestamps from `stream_websocket()`.
+- JS (`fish-audio` 0.20.0+): `await client.textToSpeech.convertWithTimestamps(request, backend?, requestOptions?)` returns `{ audio, segments, duration }` (`audio` a `Uint8Array`); `const stream = await client.textToSpeech.streamWithTimestamps(...)` gives a stream to iterate with `for await` (`event.audio` per event, `stream.segments` so far), or call `stream.collect()` instead of iterating. An error event, a malformed event or a stream that ends mid-event throws `TTSStreamError` with `kind`; a lost connection throws `FishAudioConnectionError`. Same arguments as `convert()`.
 
 ## JavaScript: `client.textToSpeech`
 

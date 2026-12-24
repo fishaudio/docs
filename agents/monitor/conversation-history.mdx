@@ -297,6 +297,32 @@ Each entry has the `turn_id` and a `latency_summary`, the turn's first-response 
 | `tts_ms`                  | Speech synthesis time to first audio byte                                                                                  |
 | `voice_to_voice_ms`       | From the caller finishing speaking to the first agent audio                                                                |
 
+### Session overrides
+
+A session carries the [overrides](/agents/deploy/authenticated-sessions#overrides) it ran with.
+
+```json
+{
+  "overrides": {
+    "prompt": { "first_message": "Welcome back, Ada." }
+  },
+  "init_webhook_ignored": [
+    { "path": "metadata", "reason": "too_large", "message": "over 16 KiB" }
+  ]
+}
+```
+
+- `overrides` has the same shape as on the request. It is `{}` when the session overrode nothing. API keys and other credentials are not returned.
+- `init_webhook_ignored` lists what the [inbound call webhook](/agents/monitor/webhooks#invalid-fields) returned and the call ignored. It is `null` when the webhook was not called.
+- `path` is the ignored part, for example `overrides.voice`, `dynamic_variables.plan`, or `metadata`.
+
+| `reason`        | Why the part was ignored                                 |
+| --------------- | -------------------------------------------------------- |
+| `invalid`       | Wrong type, or a value that session creation rejects     |
+| `not_supported` | A section that a session cannot override                 |
+| `conflict`      | The same setting sent in two places                      |
+| `too_large`     | Over the size limit                                      |
+
 ### LLM endpoint errors
 
 Sessions on a [custom LLM](/agents/build/custom-llm) also carry `llm_endpoint_errors`. It lists each failed generation of your endpoint, oldest first. It is empty when the agent runs on a platform model or your endpoint never failed.
@@ -480,6 +506,133 @@ curl "https://api.fish.audio/v1/agent/sessions/SESSION_ID/recording" \
 Signed URLs are short-lived: store the `session_id` and request fresh URLs when you need the audio. For the same reason, recordings are not embedded in the session detail response.
 
 Neither the list nor the session detail says whether a session has a recording. Ask the recording endpoint: it answers with the status and URLs of each track, and `404` when the session has none.
+
+## Set data retention over the API
+
+Each agent has its own data retention: how long its session content (transcripts, recordings, post-call analysis and caller details) is kept. Call duration and billing records are always kept. [Get Data Retention](/api-reference/endpoint/agent/get-agent-data-retention) reads it, and [Update Data Retention](/api-reference/endpoint/agent/update-agent-data-retention) sets it, in whole hours.
+
+| `hours` | Session content is |
+|---|---|
+| `null` | Kept as the team default says (`policy.default_hours`) |
+| `0` | Deleted right after each call, once post-call processing finishes |
+| `1` or more | Kept for that many hours |
+
+Read the current value and the team's bounds first:
+
+<CodeGroup>
+```bash API (curl)
+curl "https://api.fish.audio/v1/agent/agents/YOUR_AGENT_ID/data-retention" \
+  --header "Authorization: Bearer $FISH_API_KEY"
+```
+
+```python Python
+from fishaudio import FishAudio
+
+client = FishAudio()  # reads FISH_API_KEY
+
+retention = client.agents.data_retention.get("YOUR_AGENT_ID")
+print(retention.hours, retention.effective_hours)
+print(retention.policy.min_hours, retention.policy.max_hours)
+```
+
+```javascript JavaScript
+import { FishAudioClient } from "fish-audio";
+
+const { agents } = new FishAudioClient(); // reads FISH_API_KEY
+
+const retention = await agents.dataRetention.get("YOUR_AGENT_ID");
+console.log(retention.hours, retention.effective_hours);
+console.log(retention.policy.min_hours, retention.policy.max_hours);
+```
+
+```go Go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	fishaudio "github.com/fishaudio/fish-audio-go"
+)
+
+func main() {
+	ctx := context.Background()
+	client := fishaudio.NewClient() // reads FISH_API_KEY
+
+	retention, err := client.Agents.DataRetention.Get(ctx, "YOUR_AGENT_ID")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(retention.Hours, retention.EffectiveHours)
+	fmt.Println(retention.Policy.MinHours, retention.Policy.MaxHours)
+}
+```
+</CodeGroup>
+
+- **`effective_hours`** is what new sessions get once the team policy is applied. `null` means content is kept with no end date.
+- **Bounds.** A value outside `policy.min_hours` to `policy.max_hours` returns `422`.
+
+<Warning>
+  A shorter period also applies to the agent's existing sessions whose content isn't deleted yet; `rescheduled_sessions` counts them. This can't be undone. A longer period applies to new sessions only.
+</Warning>
+
+Then set it:
+
+<CodeGroup>
+```bash API (curl)
+curl --request PUT "https://api.fish.audio/v1/agent/agents/YOUR_AGENT_ID/data-retention" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{"hours": 720}'
+```
+
+```python Python
+from fishaudio import FishAudio
+
+client = FishAudio()  # reads FISH_API_KEY
+
+result = client.agents.data_retention.update("YOUR_AGENT_ID", hours=720)
+print(result.effective_hours, result.rescheduled_sessions)
+```
+
+```javascript JavaScript
+import { FishAudioClient } from "fish-audio";
+
+const { agents } = new FishAudioClient(); // reads FISH_API_KEY
+
+const result = await agents.dataRetention.update("YOUR_AGENT_ID", { hours: 720 });
+console.log(result.effective_hours, result.rescheduled_sessions);
+```
+
+```go Go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	fishaudio "github.com/fishaudio/fish-audio-go"
+)
+
+func main() {
+	ctx := context.Background()
+	client := fishaudio.NewClient() // reads FISH_API_KEY
+
+	result, err := client.Agents.DataRetention.Update(ctx, "YOUR_AGENT_ID", &fishaudio.AgentDataRetentionUpdatePayload{
+		Hours: fishaudio.Value(720),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(result.EffectiveHours, result.RescheduledSessions)
+}
+```
+</CodeGroup>
+
+- **Not versioned.** A change applies to new sessions at once. Publishing or rolling back the agent doesn't change it.
+- **Who can change it.** Reading needs a key with the `agents:read` scope or a classic key. Updating needs a key with `agents:write` or a classic key, and the key's creator must currently be an active owner or admin of the team: otherwise the call returns `403`. A missing or invalid key returns `401`.
 
 ## Access semantics
 

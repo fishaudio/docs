@@ -7,9 +7,20 @@
 #                         flight, with one Idempotency-Key for all attempts
 #   items    the response field that holds the list's items
 #   timeout  seconds, only where the client's default (240) is too short
+#   methods  one operation as several methods, each with its own fields and
+#            the ones it requires (see agents.knowledge.sources.create)
+#   query_added  the method was released before the operation had a query: Go
+#            keeps it and adds one WithParams, TypeScript takes both forms
+#
+# breaks (the first key) is the list of released names that may go or change:
+#   { sdk: go, name: Agent.Name, change: is gone, reason: ..., major: 2 }
+# name and change as the check prints them, and the next major version of that
+# SDK, which may ship it. See "A released name stays" in scripts/sdk/README.txt.
 #
 # A new operation in the spec needs a name in overlay.yaml and a row here:
 #   npm run check --prefix scripts/sdk
+
+breaks: []
 
 agents.list: { retry: read, items: agents }
 agents.create: { retry: never }
@@ -23,6 +34,9 @@ agents.publish: { retry: never }
 
 agents.config.get: { retry: read }
 agents.config.update: { retry: never }
+
+agents.data_retention.get: { retry: read }
+agents.data_retention.update: { retry: never }
 
 agents.versions.list: { retry: read, items: versions }
 agents.versions.get: { retry: read }
@@ -44,10 +58,55 @@ agents.tools.delete_previous_signing_secret: { retry: never }
 agents.tools.list_agents: { retry: read, items: agents }
 
 agents.knowledge.sources.list: { retry: read, items: knowledge_sources }
-agents.knowledge.sources.create: { retry: never }
+agents.knowledge.sources.create:
+  retry: never
+  # One endpoint, two methods: a file, as in the released SDKs, or a web page
+  # address. The API takes one of the two, never both.
+  methods:
+    agents.knowledge.sources.create:
+      fields: [source, name, description, folder_id, agent_id]
+      required: [source]
+      description: |
+        Upload a plain-text or Markdown file (UTF-8, up to 1 MB) as a knowledge
+        source; `name` defaults to the file name. To import a public web page
+        instead, use {{create_from_url}}.
+
+        Without `agent_id` it creates a shared knowledge source: send `folder_id`
+        to put it in a knowledge folder (otherwise it is created outside any
+        folder; `folder_id=root` says so explicitly), and attach it to agents via
+        the agent config's `knowledge_base.knowledge_source_ids`.
+
+        With `agent_id` it creates a private knowledge source of that agent and
+        mounts it on the agent's draft, so there is nothing to attach afterwards;
+        publish the agent to put it live. Private sources cannot go in a folder.
+        Omit `folder_id`, pass `root`, or pass an empty string.
+    agents.knowledge.sources.create_from_url:
+      fields: [url, refresh_frequency, name, description, folder_id, agent_id]
+      required: [url]
+      description: |
+        Import a public web page as a knowledge source: the page is fetched
+        during the request and its text becomes the source's content; `name`
+        defaults to the page's title, and `source_url` keeps the address. Send
+        `refresh_frequency` (`daily` or `weekly`) to have the page read again by
+        itself; without it the source changes only when
+        {{sdk:agents.knowledge.sources.refresh}} is called. Page imports and
+        refreshes together are limited to 120 a minute per team (429). To upload a file instead, use {{create}}.
+
+        To import a whole website, call this once per page, a second or so apart.
+
+        Without `agent_id` it creates a shared knowledge source: send `folder_id`
+        to put it in a knowledge folder (otherwise it is created outside any
+        folder; `folder_id=root` says so explicitly), and attach it to agents via
+        the agent config's `knowledge_base.knowledge_source_ids`.
+
+        With `agent_id` it creates a private knowledge source of that agent and
+        mounts it on the agent's draft, so there is nothing to attach afterwards;
+        publish the agent to put it live. Private sources cannot go in a folder.
+        Omit `folder_id`, pass `root`, or pass an empty string.
 agents.knowledge.sources.get: { retry: read }
 agents.knowledge.sources.update: { retry: never }
 agents.knowledge.sources.delete: { retry: never }
+agents.knowledge.sources.refresh: { retry: never }
 agents.knowledge.sources.list_agents: { retry: read, items: agents }
 
 agents.knowledge.folders.list: { retry: read, items: folders }
@@ -137,7 +196,9 @@ agents.campaigns.start: { retry: never }
 agents.campaigns.pause: { retry: never }
 agents.campaigns.resume: { retry: never }
 agents.campaigns.stop: { retry: never }
-agents.campaigns.export: { retry: read }
+agents.campaigns.export: { retry: read, query_added: true }
+agents.campaigns.get_report: { retry: read }
+agents.campaigns.rejudge_outcomes: { retry: never }
 
 agents.campaigns.contacts.list: { retry: read, items: contacts }
 agents.campaigns.contacts.add: { retry: never }

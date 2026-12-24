@@ -146,7 +146,11 @@ async function* callerAudio() {
   }
   // The caller is quiet: the SDK sends silence until
   // you hang up, or 30 s at most if no answer comes
-  await Promise.race([hungUp, sleep(30_000)]);
+  // (ref: false: the timer does not keep Node running)
+  await Promise.race([
+    hungUp,
+    sleep(30_000, undefined, { ref: false }),
+  ]);
 }
 
 const speech = [];
@@ -361,7 +365,9 @@ The agent speaks English by default. See [Choose a language](#choose-a-language)
 
 Send audio continuously in real time in 20–100 ms chunks, including silence. The caller audio stream drives the session clock. Each WebSocket frame must contain one MessagePack map; `audio.data` is raw MessagePack binary, not base64 or an array of integers. For `pcm_s16le`, silence is zero-valued samples.
 
-Set `audio.noise_cancellation: true` to request server-side denoising of caller audio. It is off by default in the API; the starter requests it by default. Check `session.started.noise_cancellation.on` to confirm it is active and `delay_ms` for the added listening delay. If the service does not offer denoising, the session continues with `on: false`. It does not change the agent's output audio or replace browser echo cancellation. Use the current field name: the old `audio.noise_cancel` spelling is rejected with `invalid_session_start` and close code `4400`.
+Set `audio.noise_cancellation: true` to request server-side denoising of caller audio. It is off by default in the API; the starter requests it by default. Check `session.started.noise_cancellation.on` to confirm it is active and `delay_ms` for the added listening delay. If the service does not offer denoising, the session continues with `on: false`. It does not change the agent's output audio. Use the current field name: the old `audio.noise_cancel` spelling is rejected with `invalid_session_start` and close code `4400`.
+
+The Duplex API does not cancel echo, even with noise cancellation on. Send caller audio with the agent's own voice already removed; otherwise the agent can interrupt or answer itself. In a browser, request `echoCancellation: true` from `getUserMedia`. On a call over the phone network, the caller's phone and the network usually remove the echo. If the agent still interrupts or answers itself, cancel the remaining echo in your client, telephony setup, or backend.
 
 Read the negotiated input and output rates from `session.started.audio`, and configure playback using `output_sample_rate`. Use `session.started.limits` for the current message, text, held-reply, idle, and session limits. If you buffer speaker audio, set `playback.delay_ms` to reflect that delay so interruption alignment can account for it. You can also tune autonomous backchannels with `backchannel.strength` (`1`–`10`) or enable caller speech boundary events with `turns.speech_started: true`. See the [Converse reference](/api-reference/endpoint/websocket/duplex-api-converse) for all fields and supported audio formats.
 
@@ -435,9 +441,9 @@ Pass the initial list when you open the call. To update it, pass the full list a
 | JavaScript | `keyterms` on `duplex.converse()` | `await call.setKeyterms(terms)`  |
 | Go         | `DuplexParams.Keyterms`           | `stream.SetKeyterms(ctx, terms)` |
 
-## Audio-only turns (for audio-in LLMs)
+<h2 id="audio-only-turns-for-audio-in-llms">Audio-only turns (your own STT or audio-in LLM)</h2>
 
-If you use an audio-native LLM that reads caller audio directly, set `turns.transcription: false` in `session.start`. Fish skips speech-to-text transcription and runs server-side audio turn detection while continuing to stream caller audio directly to the voice model — preserving autonomous backchannels, prosody, and barge-in interruption handling.
+To use your own speech recognizer, or an LLM that reads caller audio directly, set `turns.transcription: false` in `session.start`. `turn.eager` and `turn.committed` then say where the turn is in the audio you sent, and you cut that piece out of your own copy. Fish skips speech-to-text transcription and runs server-side audio turn detection while continuing to stream caller audio directly to the voice model — preserving autonomous backchannels, prosody, and barge-in interruption handling.
 
 ```json
 {
@@ -461,7 +467,235 @@ If you use an audio-native LLM that reads caller audio directly, set `turns.tran
 - **`turns.eagerness`** (`"default"` or `"low"`, optional): Accepted only when `turns.transcription` is `false` (sending `eagerness` with `transcription: true` fails with `invalid_session_start`). `"default"` favors lower turn-end latency; `"low"` waits longer before ending a turn.
 - **`audio_start_ms` and `audio_end_ms`**: Integer offsets on `turn.eager` and `turn.committed` (and `audio_start_ms` on `turn.speech_started`), measured in milliseconds from sample 0 of the `audio` frames sent to the server — including frames sent before `session.started`, audio sent during `listen.pause`, and any silence frames inserted by an SDK, while excluding server-generated keepalives. (When `turns.transcription` is `true`, these fields are `null`.)
 
-Keep your local audio buffer aligned with every `audio` frame actually sent on the WebSocket (including silence frames — for example, pace your own stream and disable automatic silence fill where an SDK supports it, such as `silenceFill: false` in the JavaScript SDK, or send frames directly over the WebSocket). Slice `[audio_start_ms, audio_end_ms]` when `turn.eager` or `turn.committed` arrives, pass that audio slice to your audio-native LLM, and stream the reply text back over `reply.text` (with `for: eager_id` during speculative eager turns). Cancel in-flight speculative generation on `turn.resumed`, and reconcile interrupted replies using `reply.done.heard_text` as in transcribed mode.
+Keep a copy of every `audio` frame you send, silence included, and turn off the silence the SDK adds: `silence_fill=False` in Python, `silenceFill: false` in JavaScript, `DisableSilenceFill: true` in Go. Send silence yourself while the caller is quiet: the session closes after 30 seconds without audio (300 during `listen.pause`).
+
+Slice `[audio_start_ms, audio_end_ms)` when `turn.eager` or `turn.committed` arrives, pass that audio slice to your recognizer or audio-in LLM, and stream the reply text back over `reply.text` (with `for: eager_id` during speculative eager turns). Cancel in-flight speculative generation on `turn.resumed`, and reconcile interrupted replies using `reply.done.heard_text` as in transcribed mode.
+
+### Use your own speech recognizer
+
+This program reads the same `question.pcm` as the [SDK example above](#connect-with-an-sdk). It cuts the caller's turn out of the sent audio and hands it to a placeholder function, where you call your recognizer. It needs `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0.17.0 (JavaScript), or `fish-audio-go` 1.12.0 or later.
+
+<CodeGroup>
+
+```python Python
+import threading
+
+from fishaudio import DuplexAudioConfig, DuplexTurns, FishAudio
+
+client = FishAudio()  # reads FISH_API_KEY
+hang_up = threading.Event()
+sent = bytearray()  # a copy of all the audio you send
+
+
+def transcribe_with_your_stt(pcm: bytes) -> str:
+    # Call your recognizer here: 16-bit mono PCM at 16 kHz
+    return "your recognizer's text"
+
+
+# The question, then silence until you hang up, 30 s at most
+def caller_audio():
+    with open("question.pcm", "rb") as f:
+        for _ in range(1500):
+            # 20 ms, padded with silence
+            chunk = f.read(640).ljust(640, b"\0")
+            sent.extend(chunk)
+            yield chunk
+            if hang_up.wait(0.02):
+                return
+
+
+with client.duplex.converse(
+    caller_audio(),
+    audio=DuplexAudioConfig(
+        encoding="pcm_s16le", sample_rate=16000
+    ),
+    turns=DuplexTurns(transcription=False),
+    # Your copy must hold every frame sent, so the SDK adds none
+    silence_fill=False,
+) as call:
+    for event in call:
+        if event.type == "turn.committed":
+            # 16 kHz x 2 bytes = 32 bytes per ms
+            start = event.audio_start_ms * 32
+            end = event.audio_end_ms * 32
+            turn = bytes(sent[start:end])
+            text = transcribe_with_your_stt(turn)
+            print("Caller:", text)
+            # Your LLM's reply to that text
+            reply = "We open at eight tomorrow."
+            call.reply_text(
+                f"r-{event.turn_id}", reply, last=True
+            )
+        elif event.type == "reply.done":
+            hang_up.set()
+```
+
+```javascript JavaScript
+import { readFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import { FishAudioClient } from "fish-audio";
+
+// Reads FISH_API_KEY
+const fishAudio = new FishAudioClient();
+const sent = []; // a copy of all the audio you send
+let hungUp = false;
+
+async function transcribeWithYourStt(pcm) {
+  // Call your recognizer here: 16-bit mono PCM at 16 kHz
+  return "your recognizer's text";
+}
+
+// The question, then silence until you hang up, 30 s at most
+async function* callerAudio() {
+  const pcm = await readFile("question.pcm");
+  for (let i = 0; i < 1500 && !hungUp; i++) {
+    // 20 ms, padded with silence
+    const chunk = Buffer.alloc(640);
+    chunk.set(pcm.subarray(i * 640, (i + 1) * 640));
+    sent.push(chunk);
+    yield chunk;
+    await sleep(20);
+  }
+}
+
+const call = fishAudio.duplex.converse(
+  {
+    audio: { encoding: "pcm_s16le", sample_rate: 16000 },
+    turns: { transcription: false },
+  },
+  callerAudio(),
+  // Your copy must hold every frame sent, so the SDK adds none
+  { silenceFill: false },
+);
+for await (const event of call) {
+  if (event.type === "turn.committed") {
+    // 16 kHz x 2 bytes = 32 bytes per ms
+    const start = event.audio_start_ms * 32;
+    const end = event.audio_end_ms * 32;
+    const turn = Buffer.concat(sent).subarray(start, end);
+    const text = await transcribeWithYourStt(turn);
+    console.log("Caller:", text);
+    // Your LLM's reply to that text
+    const reply = "We open at eight tomorrow.";
+    await call.replyText(`r-${event.turn_id}`, reply, {
+      last: true,
+    });
+  } else if (event.type === "reply.done") {
+    hungUp = true;
+  }
+}
+```
+
+```go Go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"sync"
+	"time"
+
+	fishaudio "github.com/fishaudio/fish-audio-go"
+)
+
+func transcribeWithYourSTT(pcm []byte) string {
+	// Call your recognizer here: 16-bit mono PCM at 16 kHz
+	return "your recognizer's text"
+}
+
+func main() {
+	client := fishaudio.NewClient() // reads FISH_API_KEY
+	defer client.Close()
+	question, err := os.ReadFile("question.pcm")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	audio := make(chan []byte)
+	params := &fishaudio.DuplexParams{
+		Audio: fishaudio.DuplexAudioConfig{
+			Encoding:   fishaudio.DuplexEncodingPCMS16LE,
+			SampleRate: 16000,
+		},
+		Turns: &fishaudio.DuplexTurns{
+			Transcription: fishaudio.Bool(false),
+		},
+		// Your copy must hold every frame sent: the SDK adds none
+		DisableSilenceFill: true,
+	}
+	ctx, hangUp := context.WithCancel(context.Background())
+	defer hangUp()
+	stream, err := client.Duplex.Converse(
+		context.Background(), audio, params, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer stream.Close()
+
+	var mu sync.Mutex
+	var sent []byte // a copy of all the audio you send
+	go func() {
+		// The caller's audio ends: the session closes
+		defer close(audio)
+		// The question, then silence until you hang up,
+		// 30 s at most
+		for i := 0; i < 1500*640; i += 640 {
+			// 20 ms, padded with silence
+			chunk := make([]byte, 640)
+			if i < len(question) {
+				copy(chunk, question[i:])
+			}
+			mu.Lock()
+			sent = append(sent, chunk...)
+			mu.Unlock()
+			select {
+			case audio <- chunk:
+			case <-ctx.Done():
+				return
+			case <-stream.Done():
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+
+	for stream.Next() {
+		switch e := stream.Event().(type) {
+		case *fishaudio.DuplexTurnCommittedEvent:
+			// 16 kHz x 2 bytes = 32 bytes per ms
+			start, end := *e.AudioStartMS*32, *e.AudioEndMS*32
+			mu.Lock()
+			turn := append([]byte(nil), sent[start:end]...)
+			mu.Unlock()
+			text := transcribeWithYourSTT(turn)
+			fmt.Println("Caller:", text)
+			// Your LLM's reply to that text
+			reply := "We open at eight tomorrow."
+			opts := &fishaudio.DuplexReplyTextOptions{
+				Last: true,
+			}
+			err := stream.ReplyText("r-"+e.TurnID, reply, opts)
+			if err != nil {
+				log.Fatal(err)
+			}
+		case *fishaudio.DuplexReplyDoneEvent:
+			hangUp()
+		}
+	}
+	if err := stream.Err(); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+</CodeGroup>
+
+- **Other sample rates:** 16-bit mono PCM is 16 bytes per ms at 8 kHz and 48 at 24 kHz.
+- **In a real call:** run your recognizer in a task or goroutine, like your LLM, so that the loop keeps reading events.
+- **Faster replies:** you can transcribe the `turn.eager` slice early, but `turn.committed` often ends later. Reuse the eager text only if both offsets are equal; otherwise transcribe the committed slice.
+- **Long calls:** drop audio from before the last committed turn, and subtract the milliseconds you dropped from later offsets.
 
 ## Choose a voice
 

@@ -150,7 +150,7 @@ operations:
       - Server sends AudioEvent messages as audio is generated (multiple times)
       - Server sends FinishEvent once when synthesis completes
       - Server sends ErrorEvent instead when it cannot start or continue synthesis, for example for a `reference_id` that doesn't exist or an out-of-range `chunk_length`. No FinishEvent follows it; the session has ended. For what happens to the connection, see ErrorEvent
-      - Server can also close the connection without an ErrorEvent, for example when the StartEvent has an unsupported `format`. Treat a close before FinishEvent as a failed session
+      - When the StartEvent cannot be parsed, for example because of an unsupported `format`, the server sends an ErrorEvent with the reason and then closes the connection. Treat any close before FinishEvent as a failed session
       - These events arrive only on an established connection. A handshake the server refuses, for example with an invalid API key, returns an HTTP error status (such as 401) instead, and no event is sent
       - Clients should ignore unknown events to support future protocol extensions
 
@@ -187,7 +187,7 @@ operations:
       - Server sends TimestampAudioEvent messages as audio is generated (multiple times)
       - Server sends TimestampFinishEvent once when synthesis completes
       - Server can send ErrorEvent when it cannot start or continue synthesis, for example for a `reference_id` that doesn't exist or an out-of-range `chunk_length`. No TimestampFinishEvent follows it; the session has ended. For what happens to the connection, see ErrorEvent
-      - Server can also close the connection without an ErrorEvent, for example when the StartEvent has an unsupported `format`. Treat a close before TimestampFinishEvent as a failed session
+      - When the StartEvent cannot be parsed, for example because of an unsupported `format`, the server sends an ErrorEvent with the reason and then closes the connection. Treat any close before TimestampFinishEvent as a failed session
       - Clients should ignore unknown events to support future protocol extensions
 
 components:
@@ -551,11 +551,15 @@ components:
             default: null
             description: Your account's concurrency limit. Present when the connection is refused for exceeding it.
       description: |
-        Reports a request-level failure. After an invalid StartEvent, a missing
-        voice reference, or another error in what you sent, the session ends but
-        the socket stays open, so you can send another StartEvent. After a
-        concurrency refusal the socket closes, and a server-side failure can
-        close it too.
+        Reports a request-level failure. After a StartEvent with a rejected
+        value (such as an out-of-range `chunk_length`), a missing voice
+        reference, or another error in what you sent, the session ends but the
+        socket stays open, so you can send another StartEvent. A StartEvent that
+        cannot be parsed, for example with an unsupported `format` or
+        `latency`, a `request` without `text`, or a field of the wrong type,
+        gets an error that starts with `Invalid start event:` and names the
+        reason, and then the socket closes. After a concurrency refusal the
+        socket closes, and a server-side failure can close it too.
       examples:
         - payload:
             event: error

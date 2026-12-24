@@ -23,6 +23,14 @@ test("a doc comment keeps a code span's text without its backticks", () => {
     comment(`${"word ".repeat(14)}\`POST /v1/agent/agents/{agent_id}/config\` here`),
     `// ${"word ".repeat(13)}word POST\n// /v1/agent/agents/{agent_id}/config here\n`
   );
+  // A span the API's own text wraps is one span; an empty line ends it.
+  assert.equal(
+    plainCode("in the shape of `PATCH\n/v1/agent/agents/{agent_id}/config`. Then `llm.custom`."),
+    "in the shape of PATCH\n/v1/agent/agents/{agent_id}/config. Then llm.custom."
+  );
+  for (const gap of ["\n\n", "\n \n", "\n\t\n", "\r\n\r\n"]) {
+    assert.equal(plainCode(`a \` b${gap}c \` d`), `a \` b${gap}c \` d`);
+  }
   // Text without a closing backtick and fenced blocks stay as written.
   assert.equal(plainCode("a ` b"), "a ` b");
   const fenced = "Before `x`.\n\n```go\nv := `raw`\n```\n\nAfter `y`.";
@@ -120,4 +128,26 @@ test("campaign export sends a text operation and returns a string", () => {
   const source = files.get("agents_campaigns.go");
   assert.match(source, /Export\(.*\) \(string, error\)/);
   assert.match(source, /\/export",[^)]*text: true/);
+});
+
+test("a knowledge source file stays required; a web page has CreateFromURL", () => {
+  const body = name =>
+    types.match(new RegExp(`^type ${name} struct \\{\\n([\\s\\S]*?)^\\}`, "m"))[1];
+  assert.match(body("KnowledgeSourcesCreateParams"), /^\tSource +File +`form:"source"`$/m);
+  assert.doesNotMatch(body("KnowledgeSourcesCreateParams"), /URL|RefreshFrequency/);
+  assert.match(body("KnowledgeSourcesCreateFromURLParams"), /^\tURL +string +`form:"url"`$/m);
+  assert.doesNotMatch(body("KnowledgeSourcesCreateFromURLParams"), /File/);
+  assert.match(
+    all,
+    /func \(s \*AgentsKnowledgeSourcesService\) CreateFromURL\(ctx context\.Context, params \*KnowledgeSourcesCreateFromURLParams/
+  );
+  assert.match(all, /use\s+(\/\/ )?CreateFromURL\./);
+  // The URL rule is on CreateFromURL alone; Create sends as on main.
+  const method = name => {
+    const at = all.indexOf(`func (s *AgentsKnowledgeSourcesService) ${name}(`);
+    return all.slice(at, all.indexOf("\n}\n", at));
+  };
+  assert.match(method("CreateFromURL"), /only: +&formOnly\{require: \[\]string\{"url"\}, refuse: \[\]string\{"source"\}\}/);
+  assert.doesNotMatch(method("Create"), /only:/);
+  assert.match(method("Create"), /body: +"multipart"/);
 });

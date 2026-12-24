@@ -20,7 +20,7 @@ This file condenses those into rules an agent can apply directly. For terminal c
 - Optional distributed tracing for inference APIs: see `https://docs.fish.audio/api-reference/observability`.
 - Get API keys: `https://fish.audio/app/api-keys`
 - Never hardcode keys. Read from an env var like `FISH_API_KEY`.
-- Errors are JSON with at least `{status, message}` (for example 401 / 402 / 404 / 429). Speech-to-text errors from `transcribe-1-pro` and `transcribe-2-pro` also carry `code` and `request_id`. Errors from the network edge in front of the API (some 413 and 5xx responses) may not be JSON. `422` validation errors from the endpoints in this skill can add an `errors` array (up to 20 entries) of `{field, in, code, message}` to `status` and `message`; some `422`s have no `errors`, so check for it and fall back to `message`. The Voice Agents API (`/v1/agent/*`) uses the same shape: a `422` from field validation is `{status, message, errors}`, each `errors` entry `{field, in, code, message}` (up to 20); other `422`s, such as a refused phone call (`{status, reason, message}`), have no `errors`; see `https://docs.fish.audio/api-reference/agent-errors`.
+- Errors are JSON with at least `{status, message}` (for example 401 / 402 / 404 / 429). Speech-to-text errors from `transcribe-1-pro` and `transcribe-2-pro` also carry `code` and `request_id`. Errors from the network edge in front of the API (some 413 and 5xx responses) may not be JSON. A `422` from `POST /v1/voice-design` has no `status` or `message`: it is `{"detail": [{type, loc, msg, input}]}`. Other `422` validation errors from the endpoints in this skill can add an `errors` array (up to 20 entries) of `{field, in, code, message}` to `status` and `message`; some `422`s have no `errors`, so check for it and fall back to `message`. The Voice Agents API (`/v1/agent/*`) uses the same shape: a `422` from field validation is `{status, message, errors}`, each `errors` entry `{field, in, code, message}` (up to 20); other `422`s, such as a refused phone call (`{status, reason, message}`), have no `errors`; see `https://docs.fish.audio/api-reference/agent-errors`.
 
 ## Endpoint map
 
@@ -57,7 +57,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 | --- | --- | --- | --- |
 | `text` | string | — (required) | The text to synthesize. Use speaker tags `<\|speaker:0\|>`, `<\|speaker:1\|>` for multi-speaker. |
 | `reference_id` | string \| string[] \| null | null | Voice model ID. Array = multi-speaker (`s3-pro`, `s2-pro`, the S2.1-Pro family, and `drama-3`). |
-| `references` | ReferenceAudio[] \| ReferenceAudio[][] \| null | null | Inline zero-shot cloning samples. **Requires `application/msgpack`** because `audio` is raw bytes. 2D array for multi-speaker. |
+| `references` | ReferenceAudio[] \| ReferenceAudio[][] \| null | null | Inline zero-shot cloning samples. Send with `application/msgpack`: `audio` is raw bytes, and a base64 string in JSON gets a `400`. 2D array for multi-speaker. |
 | `temperature` | number 0–1 | 0.7 | Expressiveness. |
 | `top_p` | number 0–1 | 0.7 | Nucleus sampling. |
 | `prosody.speed` | number 0.5–2 | 1 | Playback speed. |
@@ -82,7 +82,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 ### Voice source rules
 
 1. **Library / custom voice model** → set `reference_id` to the model `_id`. Simplest path.
-2. **Zero-shot from audio** → set `references` (array of `{audio, text}`) and use **MessagePack** body. JSON cannot carry raw audio bytes.
+2. **Zero-shot from audio** → set `references` (array of `{audio, text}`) and use a **MessagePack** body: `audio` is raw bytes, and a base64 string in JSON gets a `400`.
 3. **Multi-speaker dialogue (`s3-pro`, `s2-pro`, the S2.1-Pro family, and `drama-3`)** → `reference_id: [id0, id1, ...]` and embed `<|speaker:0|>` / `<|speaker:1|>` markers inside `text`. For zero-shot multi-speaker, `references` is an array-of-arrays, one inner array per speaker.
 
 ### Single-speaker curl
@@ -451,7 +451,7 @@ Returns `{total, items: ModelEntity[]}`.
 
 Required: `type=tts`, `title`, `train_mode=fast`, `voices` (one or more audio file uploads).
 
-Optional: `visibility` (`public` | `unlist` | `private`, default `public`; `cover_image` is required if `public`), `description`, `cover_image`, `texts` (transcripts matching each voice; if omitted, ASR is run on the audio), `tags` (string or array), `enhance_audio_quality` (bool, default `false`).
+Optional: `visibility` (`private` | `unlist` | `public`; the API default is `private`, and `public` is stored as `private`), `description`, `cover_image`, `texts` (transcripts matching each voice; if omitted, ASR is run on the audio), `tags` (string or array), `enhance_audio_quality` (bool, default `true`).
 
 ```bash
 curl --request POST https://api.fish.audio/model \
@@ -512,8 +512,8 @@ Server → client:
 
 - `AudioEvent`: `{event: "audio", audio: <bytes>}`. Many of these; concatenate in order to reconstruct the audio stream in the format set by `request.format`.
 - `FinishEvent`: `{event: "finish", reason: "stop" | "error"}`. A session ends with one of: `finish` with `reason: "stop"` (success), `finish` with `reason: "error"`, an `ErrorEvent`, or the server closing the socket; the last three are failures. After `reason: "stop"`, the socket stays open: send another `StartEvent` for a new session, or close it with code 1000 when you're done. An open socket between sessions does not count against your concurrency limit. Ignore unknown events for forward compatibility.
-- `ErrorEvent`: `{event: "error", error: "<message>"}`, plus `max_concurrency` when the account is over its concurrency limit. Sent instead of `FinishEvent` when the server cannot start or continue synthesis, for example `Reference not found` for an unknown `reference_id`, or the same out-of-range messages as the HTTP 400s (`Invalid chunk_length 50. chunk_length must be in [100, 300].`). No `FinishEvent` follows it, so a client that waits only for `finish` waits forever. After an error in what you sent (such as these two), the session ends and the socket stays open: send another `StartEvent` or close it. After a concurrency refusal the socket closes, and a server-side failure can close it too.
-- The server can also close the socket without any event, for example when `request.format` is unsupported. Treat a close before `finish` as a failed session.
+- `ErrorEvent`: `{event: "error", error: "<message>"}`, plus `max_concurrency` when the account is over its concurrency limit. Sent instead of `FinishEvent` when the server cannot start or continue synthesis, for example `Reference not found` for an unknown `reference_id`, or the same out-of-range messages as the HTTP 400s (`Invalid chunk_length 50. chunk_length must be in [100, 300].`). No `FinishEvent` follows it, so a client that waits only for `finish` waits forever. After an error in what you sent (such as these two), the session ends and the socket stays open: send another `StartEvent` or close it. A `StartEvent` that cannot be parsed (an unsupported `request.format` or `request.latency`, no `request.text`, or a field of the wrong type) gets an `error` that starts with `Invalid start event:` and names the reason, and then the socket closes. After a concurrency refusal the socket closes, and a server-side failure can close it too.
+- The socket can also close without any event. Treat a close before `finish` as a failed session.
 
 These events arrive only on an established connection. A connection the server refuses at the handshake, for example with an invalid API key (HTTP 401), gets an HTTP error response instead of a WebSocket, so no event arrives: `websockets` raises `InvalidStatus` from `connect()`, and `ws` emits `error` with `Unexpected server response: 401`.
 

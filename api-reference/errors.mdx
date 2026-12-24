@@ -4,7 +4,7 @@ description: "Every Fish Audio API error in one place: status codes, machine cod
 icon: "triangle-exclamation"
 ---
 
-Fish Audio errors come back as JSON with a `message` and a `status`:
+Most Fish Audio errors come back as JSON with a `message` and a `status` ([other shapes](#response-shapes)):
 
 ```json
 { "message": "Invalid Token", "status": 401 }
@@ -35,20 +35,28 @@ The SDKs retry only a failed connection, `408`, `429`, `5xx` and one kind of `40
 | `402` | No API credit for the model you called (`insufficient_balance`), or the API key reached its USD spend limit (`x-fish-error-code: api_key_spend_limit_exceeded`) | On a $0 balance, use the model `s3-pro-free`. For paid models, add API credit on [API Billing](https://fish.audio/app/developers/billing/). New developer accounts may receive a one-time free API credit on [Get Started](https://fish.audio/app/developers/get-started/?utm_source=docs&utm_medium=errors&utm_content=signup-credit), which works with every model. For a per-key spend cap, raise or reset the key's limit on [API Keys](https://fish.audio/app/api-keys) or inspect remaining budget via [`GET /apikey/self`](/api-reference/endpoint/apikey/get-self-api-key). |
 | `403` | Not permitted for this key, scope, origin, or resource | On inference routes, inspect the `x-fish-error-code` (`insufficient_scope`, `origin_not_allowed`) and `x-fish-required-scope` headers; on most platform routes, inspect `code: api_key_scope_forbidden` and `required_scopes` (`GET /v1/audit-logs` returns `{ status, message }`). See [API Key Types, Scopes, and Spend Limits](/developer-guide/getting-started/api-keys-and-scopes) and [Ephemeral Tokens](/developer-guide/getting-started/ephemeral-tokens). |
 | `404` | Resource not found, for example a voice model on `GET /model/{id}` (text to speech with an unknown `reference_id` returns `400`) | Verify the ID in the path. |
-| `409` | A conflict, for example an outbound call whose `Idempotency-Key` is still in use by its first request (`idempotency_key_conflict`) | See [Agent errors](/api-reference/agent-errors#409-conflicts). The SDKs retry it for some calls, see [Retries](#retries). |
+| `409` | A conflict, for example an outbound call whose `Idempotency-Key` is still in use by its first request (`idempotency_key_conflict`) | See [Outbound calls](/agents/telephony/outbound-calls#errors), and [Agent errors](/api-reference/agent-errors#409-conflicts) for other conflicts. The SDKs retry it for some calls, see [Retries](#retries). |
 | `413` | Request body too large | Send a smaller request body. |
 | `415` | Unsupported `Content-Type` for the endpoint | Send the `Content-Type` the endpoint documents, for example JSON or MessagePack for text to speech and `multipart/form-data` for file uploads such as `POST /v1/asr` and `POST /model`. |
 | `422` | Invalid query parameters or form fields on some endpoints, for example `GET /model?page_size=0` or `POST /model` without `title`. The response can add `errors`, a list of `{ field, in, code, message }`; it is not always present | Fix the request; when `errors` is present, fix each listed field (`in` says where it was sent: `query`, `body`, `header`). |
 | `429` | Too many requests, for example when your account is at its [concurrency limit](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits) (`concurrency_exceeded`) | Back off and retry (see below). The SDKs retry it for some calls, see [Retries](#retries). |
-| `5xx` | Server error | Retry with backoff; if it persists, contact support. The SDKs retry it for some calls, see [Retries](#retries). |
+| `5xx` | Server error | Retry with backoff, unless the call may already have had an effect: an outbound call, for example, needs the same `Idempotency-Key`. See [Retries](#retries), also for what the SDKs retry. If it persists, contact support. |
 
 ## Response shapes
 
 On `POST /v1/tts` and the voice model endpoints, a body that can't be parsed, such as malformed JSON or MessagePack, returns `400` in the shape above, with a `message` that says what failed to parse. Other endpoints can answer a body they can't parse with `422`.
 
-Some endpoints add fields. For example, `transcribe-1-pro` and `transcribe-2-pro` speech-to-text errors also include `code` and `request_id`; see [Speech to Text errors](/api-reference/endpoint/openapi-v1/speech-to-text#errors). Some errors are not JSON: responses from the network edge in front of the API, such as some `413` or `5xx`, and the `415` some endpoints return for a body in an unsupported format, for example the voice model endpoints `POST /model` and `PATCH /model/{id}`, which is plain text (`Entity body in unsupported format`). Check the response's `Content-Type` before you decode the body as JSON.
+Some endpoints add fields. For example, `transcribe-1-pro` and `transcribe-2-pro` speech-to-text errors also include `code` and `request_id`; see [Speech to Text errors](/api-reference/endpoint/openapi-v1/speech-to-text#errors). Some errors are not JSON: responses from the network edge in front of the API, such as some `413` or `5xx`. Check the response's `Content-Type` before you decode the body as JSON.
 
-When the edge gateway in front of the API refuses a request, the body keeps `status` and `message`, and the reason is in the `x-fish-error-code` header, with `x-fish-error-source: gateway`. Platform endpoints such as `/model`, `/v1/auth/tokens` and `/v1/agent/*` put a machine code in the body instead, as `code` or `reason`; some of those bodies have no `status`, and a few endpoints answer a missing `Authorization` header in plain text. Both kinds are listed below.
+The endpoints in this table answer their own errors in another shape:
+
+| Where | Error body |
+|---|---|
+| `POST /v1/voice-design`, a missing or invalid field (`422`) | `{"detail": [{"type": "...", "loc": [...], "msg": "...", "input": ...}]}` |
+| [`POST /v1/chat/completions`](/api-reference/endpoint/openapi-v1/chat-completions) and the [OpenAI](/developer-guide/compat/migrate-from-openai#error-handling), [OpenRouter](/developer-guide/compat/migrate-from-openrouter#error-handling) and [Groq](/developer-guide/compat/migrate-from-groq#error-handling) compatible endpoints | `{"error": {"message": "...", "type": "...", "code": ...}}` |
+| The [ElevenLabs](/developer-guide/compat/migrate-from-elevenlabs) compatible endpoints over HTTP | `{"detail": {"status": "...", "message": "..."}}` |
+
+When the edge gateway in front of the API refuses a request, the body keeps `status` and `message`, and the reason is in the `x-fish-error-code` header, with `x-fish-error-source: gateway`. Platform endpoints such as `/model`, `/v1/auth/tokens` and `/v1/agent/*` put a machine code in the body instead, as `code` or `reason`; some of those bodies have no `status`. Both kinds are listed below.
 
 ## Machine codes
 
@@ -86,7 +94,7 @@ The edge gateway sends these codes, among others for its own internal routes, on
 | `400`, `403`, `429`, `503` `result_too_large`, `team_mismatch`, `rate_limit_exceeded`, `rate_limit_unavailable`, `usage_rollup_pending`, `usage_query_busy`, `usage_query_timeout` | Billing usage | See [Get billing usage](/api-reference/endpoint/billing/get-billing-usage). |
 | `400`, `401`, `403` `cursor_too_old`, `cursor_in_future`, `account_pending_closure`, `audit_log_disabled`, `team_mismatch` | `GET /v1/audit-logs` | See [List audit events](/api-reference/endpoint/audit-logs/list-audit-events). |
 | `4xx`, `5xx` `invalid_request`, `upstream_timeout` and others | `POST /v1/asr` | Speech-to-text errors can add `code` and `request_id`. See [Speech to Text errors](/api-reference/endpoint/openapi-v1/speech-to-text#errors). |
-| `4xx` `concurrency_limit_exceeded`, `cps_limit_exceeded`, `idempotency_key_conflict`, ... | `/v1/agent/*` | See [Agent errors](/api-reference/agent-errors). |
+| `4xx` `concurrency_limit_exceeded`, `cps_limit_exceeded`, `idempotency_key_conflict`, ... | `/v1/agent/*` | See [Agent errors](/api-reference/agent-errors) and [Outbound calls](/agents/telephony/outbound-calls#errors). |
 
 ## WebSocket errors
 
@@ -120,9 +128,9 @@ An `Idempotency-Key` header makes a retry safe only on endpoints that document i
 
 All three SDKs allow two retries by default for Agents reads, outbound calls (`calls.create`), campaign creation (`campaigns.create`, since `fish-audio-sdk` 1.18.0, `fish-audio` 0.17.0 and `fish-audio-go` 1.12.0) and raw `GET` requests. They retry a failed connection (not a timeout), `408`, `429` or `5xx`. They wait as long as `Retry-After`, or else `retry_after` in the body, says; a wait over 60 seconds stops retries at once, and the error carries it (`retry_after` in Python, `retryAfter` in JavaScript, `RetryAfter` in Go). An outbound call or a campaign creation reuses its `Idempotency-Key` and can also retry `409` with `idempotency_key_conflict`. Other Agents writes, token mints and other raw requests get no SDK retries.
 
-- **JavaScript** also retries voice and User reads on the same failures. Both HTTP `convert()` methods and voice creation, updates and deletes retry only on `408`, `429` or `5xx`, and wait only as the `Retry-After` or `X-RateLimit-Reset` header says; over 60 seconds stops retries at once. Since `fish-audio` 0.17.1, a request made with a one-time `ek-fish-` token is sent once, whatever `maxRetries` says. See [Request options](/api-reference/sdk/javascript/api-reference#request-options).
-- **Python** also retries `client.voices.list()`, `client.voices.get()`, `client.account.get_credits()` and `client.account.get_package()`, with the same 60-second limit. It sends HTTP speech requests and voice writes once.
-- **Go** limits SDK retries to reads under `client.Agents`, `client.Agents.Calls.Create`, `client.Agents.Campaigns.Create` and `client.Request` with `GET`, with the same 60-second limit.
+- **JavaScript** also retries voice and User reads on the same failures. Both HTTP `convert()` methods, the two timestamp methods (`convertWithTimestamps()`, `streamWithTimestamps()`) and voice creation, updates and deletes retry only on `408`, `429` or `5xx`, and wait only as the `Retry-After` or `X-RateLimit-Reset` header says; over 60 seconds stops retries at once. Since `fish-audio` 0.17.1, a request made with a one-time `ek-fish-` token is sent once, whatever `maxRetries` says. See [Request options](/api-reference/sdk/javascript/api-reference#request-options).
+- **Python** also retries `client.voices.list()`, `client.voices.get()`, `client.account.get_credits()`, `client.account.get_package()` and `client.account.get_billing_usage()`, with the same 60-second limit. It sends HTTP speech requests and voice writes once.
+- **Go** also retries `client.Voices.List`, `client.Voices.Get`, `client.Account.GetCredits`, `client.Account.GetPackage` and `client.Account.GetBillingUsage` since `fish-audio-go` v1.17.0, with the same 60-second limit. It sends HTTP speech requests and voice writes once.
 
 This Python example retries text to speech on `429` and `5xx`. Use it only if you accept the risk of a second charge.
 
@@ -149,7 +157,7 @@ for attempt in range(5):
 
 ## Handling errors in the SDKs
 
-The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0.17.0 (JavaScript) and `fish-audio-go` v1.12.0 (Go).
+The tables show the errors from `fish-audio-sdk` 1.22.0 (Python), `fish-audio` 0.21.0 (JavaScript) and `fish-audio-go` v1.16.0 (Go).
 
 <Tabs>
   <Tab title="Python">
@@ -181,8 +189,8 @@ The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0
     | `422` | `UnprocessableEntityError` |
     | `429` | `TooManyRequestsError` |
     | `5xx` | `ServerError` |
-    | Any other status | `FishAudioError` (`425`: `TooEarlyError`) |
-    | Base of the classes above | `FishAudioError` |
+    | Any other status, also a redirect the SDK does not follow | `APIError` (`425`: `TooEarlyError`) |
+    | Base of the classes above | `APIError`, a `FishAudioError` |
     | Connection failure on any HTTP method | `FishAudioConnectionError`, a `FishAudioError` with no `statusCode` |
     | Timeout before headers or while reading a successful, buffered response | `FishAudioTimeoutError`, a `FishAudioError` with no `statusCode` |
     | Timeout while reading an HTTP error body | The status error with `FishAudioTimeoutError` as `cause` |
@@ -201,14 +209,14 @@ The tables show the errors from `fish-audio-sdk` 1.18.0 (Python), `fish-audio` 0
     | `422` | `*ValidationError` |
     | `429` | `*RateLimitError` |
     | `5xx` | `*ServerError` |
-    | Any other status | `*APIError` |
+    | Any other status; on HTTP calls also a redirect `net/http` did not follow | `*APIError` |
     | Base of the types above | `*APIError`, found with `errors.As` |
     | Network failure | `*APIConnectionError`, found with `errors.As`; not an `*APIError` |
     | Timeout | `*APIConnectionError` with `Timeout()` true. When your `ctx` ends the call, you get the context's error (`context.Canceled` or `context.DeadlineExceeded`), not an `*APIConnectionError`: check `ctx.Err()` first |
   </Tab>
 </Tabs>
 
-The classes for `400`, `402` and `422` and the connection errors are in Python since `fish-audio-sdk` 1.10.0; before, those statuses raised `APIError` and a connection failure raised httpx's own error. `ConflictError` (`409`) is in Python since 1.13.0 and in JavaScript since `fish-audio` 0.11.0. JavaScript has a class per status since `fish-audio` 0.6.0, and Go has `*BadRequestError` and `*PaymentRequiredError` since `fish-audio-go` v1.7.0 (before, `400` and `402` returned `*APIError`), and `*APIConnectionError` since v1.9.0 (before, a connection failure returned the `net/http` error, wrapped). The base class carries the status and the response body: in Python, `e.status` and `e.body`, the raw text; in Go, `StatusCode` and `Body`, the raw text; in JavaScript, `err.statusCode` and `err.body`, the parsed JSON when the response is JSON; for any other response it may not be an object, so check it before you read fields.
+The classes for `400`, `402` and `422` and the connection errors are in Python since `fish-audio-sdk` 1.10.0; before, those statuses raised `APIError` and a connection failure raised httpx's own error. `ConflictError` (`409`) is in Python since 1.13.0 and in JavaScript since `fish-audio` 0.11.0. JavaScript has a class per status since `fish-audio` 0.6.0, and `APIError` since 0.21.0 (before, the status classes extended `FishAudioError` directly, and any other status gave a plain `FishAudioError`). Go has `*BadRequestError` and `*PaymentRequiredError` since `fish-audio-go` v1.7.0 (before, `400` and `402` returned `*APIError`), `*APIConnectionError` since v1.9.0 (before, a connection failure returned the `net/http` error, wrapped), and since v1.16.0 an `*APIError` for a redirect `net/http` did not follow (before, text to speech could return its body as audio). The base class carries the status and the response body: in Python, `e.status` and `e.body`, the raw text; in Go, `StatusCode` and `Body`, the raw text; in JavaScript, `err.statusCode` and `err.body`, the parsed JSON when the response is JSON; for any other response it may not be an object, so check it before you read fields.
 
 <CodeGroup>
 ```python Python
@@ -223,7 +231,7 @@ from fishaudio.exceptions import (
 try:
     audio = client.tts.convert(text="Hello!")
 except AuthenticationError:
-    ...  # invalid or missing key
+    ...  # invalid key (a missing key raises ValueError when the client is made)
 except RateLimitError:
     ...  # back off and retry
 except NotFoundError:
@@ -233,6 +241,7 @@ except APIError as e:
 ```
 
 ```javascript JavaScript
+// Save as errors.mjs: top-level await needs an ES module
 import {
   FishAudioClient,
   FishAudioConnectionError,
@@ -258,9 +267,10 @@ try {
     // A missing status alone does not tell you why the request failed.
     console.error(err.statusCode, err.message);
     if (err.statusCode === 401) {
-      console.error("Invalid or missing API key.");
-    } else if (err.statusCode === 429 && err.retryAfter !== undefined) {
-      console.error("Rate limited. Retry delay in seconds:", err.retryAfter);
+      console.error("Invalid API key.");
+    } else if (err.statusCode === 429) {
+      const wait = err.retryAfter ?? "a few";
+      console.error(`Rate limited. Retry in ${wait} seconds.`);
     }
   } else {
     throw err;
@@ -271,14 +281,15 @@ try {
 
 ### Read the machine code
 
-Every status error carries what the API sent besides the status. For a refused WebSocket upgrade, Python keeps no body and Go at most 1,024 bytes of it, so read the status and headers there:
+Every status error carries what the API sent besides the status. The machine code is the `x-fish-error-code` header, else the body's `reason`, else its `code`, such as `invalid_audio`. It and the trace ID are set only when the value is a short plain token; the headers and `reason` keep the values as sent. For a refused WebSocket upgrade, Python keeps no body and Go at most 1,024 bytes of it, so read the status and headers there:
 
 <Tabs>
   <Tab title="Python">
     | What | Attribute |
     |---|---|
     | Response headers | `e.headers` |
-    | `x-fish-error-code` | `e.error_code` |
+    | Machine code | `e.error_code`; the body is read since 1.22.0, before only the header |
+    | Trace ID (`x-fish-trace-id`) | `e.trace_id` |
     | Body `reason`, else `code` | `e.reason` |
     | Wait asked for, in seconds | `e.retry_after` |
     | Request ID | `e.request_id` |
@@ -288,7 +299,8 @@ Every status error carries what the API sent besides the status. For a refused W
     | What | Property |
     |---|---|
     | Response headers | `err.rawResponse?.headers` |
-    | `x-fish-error-code` | `headers.get("x-fish-error-code")` |
+    | Machine code | `err.errorCode`, since 0.21.0 |
+    | Trace ID (`x-fish-trace-id`) | `err.traceId`, since 0.21.0 |
     | Body `reason`, else `code` | `err.reason` |
     | Wait asked for, in seconds | `err.retryAfter` |
     | Request ID | `err.requestId` |
@@ -298,7 +310,8 @@ Every status error carries what the API sent besides the status. For a refused W
     | What | Field of `*APIError` |
     |---|---|
     | Response headers | `Header` |
-    | `x-fish-error-code` | `Header.Get("x-fish-error-code")` |
+    | Machine code | `ErrorCode`, since v1.16.0 |
+    | Trace ID (`x-fish-trace-id`) | `TraceID`, since v1.16.0 |
     | Body `reason`, else `code` | `Reason` |
     | Wait asked for | `RetryAfter.Get()`, a `time.Duration` |
     | Request ID | `RequestID` |
@@ -324,17 +337,16 @@ except APIError as e:
 
 {/* example: expects-api-error 401 */}
 ```javascript JavaScript
-import { FishAudioClient, FishAudioError } from "fish-audio";
+import { APIError, FishAudioClient } from "fish-audio";
 
 const client = new FishAudioClient({ apiKey: "not-a-valid-key" });
 
 try {
   await client.textToSpeech.convert({ text: "Hello!" });
 } catch (err) {
-  if (!(err instanceof FishAudioError)) throw err;
-  const headers = err.rawResponse?.headers;
+  if (!(err instanceof APIError)) throw err;
   // 401 invalid_api_key 4bf92f35...
-  console.log(err.statusCode, headers?.get("x-fish-error-code"), headers?.get("x-fish-trace-id"));
+  console.log(err.statusCode, err.errorCode, err.traceId);
 }
 ```
 
@@ -360,7 +372,7 @@ func main() {
 		log.Fatal(err)
 	}
 	// 401 invalid_api_key 4bf92f35...
-	fmt.Println(apiErr.StatusCode, apiErr.Header.Get("x-fish-error-code"), apiErr.Header.Get("x-fish-trace-id"))
+	fmt.Println(apiErr.StatusCode, apiErr.ErrorCode, apiErr.TraceID)
 }
 ```
 </CodeGroup>

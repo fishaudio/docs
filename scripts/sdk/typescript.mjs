@@ -2,6 +2,8 @@
 
 import {
   WEBHOOK,
+  described,
+  methodNames,
   namespaces,
   pascal,
   received,
@@ -31,7 +33,8 @@ const RESERVED = new Set(
   ).split(" ")
 );
 
-export function typescript(model) {
+export function typescript(source) {
+  const model = methodNames(source, name => name.split(".").map(camel).join("."));
   const files = new Map([["src/agents/types.ts", typesFile(model)]]);
   const spaces = namespaces(model.operations);
   // Types.ts and types.ts are one file on a Mac.
@@ -48,10 +51,11 @@ const last = path => path.split(".").at(-1);
 const camel = name => pascal(name).replace(/^./, c => c.toLowerCase());
 const indent = (text, by = "    ") => text.replace(/^(?=.)/gm, by);
 
-function doc(text, deprecated) {
-  const parts = [text.trim(), deprecated && "@deprecated"].filter(Boolean);
-  if (!parts.length) return "";
-  const lines = parts.join("\n\n").replaceAll("*/", "*\\/").split("\n");
+function doc(description, deprecated) {
+  let text = described({ description, deprecated }, "@deprecated").trim();
+  if (deprecated) text = text.replace(/^Deprecated: /m, "@deprecated ");
+  if (!text) return "";
+  const lines = text.replaceAll("*/", "*\\/").split("\n");
   if (lines.length === 1) return `/** ${lines[0]} */\n`;
   return `/**\n${lines.map(l => ` * ${l}`.trimEnd()).join("\n")}\n */\n`;
 }
@@ -113,7 +117,18 @@ function request(operation) {
   }
   return {
     type: own,
-    declare: object(own, "", [...query, ...(body?.fields ?? [])]),
+    declare: object(own, "", [
+      ...query,
+      ...(body?.fields ?? []),
+      // The fields only the other methods send: never, so a literal or a
+      // typed variable that carries one does not compile.
+      ...(body?.only?.refuse ?? []).map(name => ({
+        name,
+        type: { kind: "never" },
+        required: false,
+        description: "",
+      })),
+    ]),
   };
 }
 
@@ -124,9 +139,13 @@ function typesFile(model) {
     ...(body?.variants?.map(v => v.type) ?? []),
   ]);
   const types = new Map(model.types.map(t => [t.name, t]));
-  const declared = withDependencies([...sent, ...received(model)], types).map(
-    t => [t.name, object(t.name, t.description, t.fields)]
-  );
+  const declared = withDependencies([...sent, ...received(model)], types).flatMap(t => [
+    [t.name, object(t.name, t.description, t.fields)],
+    ...(t.former ?? []).map(old => [
+      old,
+      `${doc(`Deprecated: use \`${t.name}\`.`, true)}export type ${old} = ${t.name};\n`,
+    ]),
+  ]);
   for (const operation of model.operations) {
     const own = request(operation);
     if (own?.declare) declared.push([own.type, own.declare]);
@@ -223,7 +242,7 @@ function method(operation) {
       ? line
       : `${name}(\n${parameters.map(p => `    ${p},\n`).join("")}): ${result} {`;
 
-  // Both a query and a body: the request object is split again.
+  // Both a query and a body: the request object is split again, as on main.
   const split = query.length > 0 && body;
   const locals = [
     ...pathParams.map(p => camel(p.name)),
@@ -237,12 +256,18 @@ function method(operation) {
     `path: "${path}",`,
     pathParams.length &&
       `pathParams: { ${pathParams.map(p => `${p.name}: ${camel(p.name)}`).join(", ")} },`,
+    // Query only: the request object as on main; the client sends only
+    // these names in the query, in the caller's order.
     query.length &&
       (split
         ? `query: { ${query.map(f => f.name).join(", ")} },`
-        : "query: request,"),
+        : `query: request,\nqueryFields: [${query.map(f => JSON.stringify(f.name)).join(", ")}],`),
     body &&
       `${body.encoding === "json" ? "body" : "form"}${split ? "," : ": request,"}`,
+    // A method beside the operation's own: the SDK refuses, before sending,
+    // a blank required field and the fields only the other methods send.
+    body?.only &&
+      `only: { require: [${body.only.require.map(f => JSON.stringify(f)).join(", ")}], refuse: [${body.only.refuse.map(f => JSON.stringify(f)).join(", ")}] },`,
     `retry: "${retry}",`,
     timeout && `timeoutInSeconds: ${timeout},`,
     response.kind === "none" && "noContent: true,",
@@ -260,5 +285,27 @@ function method(operation) {
       `const { ${query.map(f => f.name).join(", ")}, ...${body.encoding === "json" ? "body" : "form"} } = request;`,
     `return this._client.${response.kind === "page" ? "list" : "request"}(\n${indent(inner.join("\n"))}\n);`,
   ].filter(Boolean);
-  return `${doc(operation.description || operation.summary, operation.deprecated)}${head}\n${indent(statements.join("\n"))}\n}\n`;
+  const text = doc(siblingNames(operation, camel), operation.deprecated);
+  if (operation.queryAdded) {
+    // Released without a request object: options in first place stay the options.
+    const options = OPTIONS[retry];
+    const overload = args =>
+      `${text}${name}(\n${[...parameters.slice(0, -2), ...args].map(p => `    ${p},\n`).join("")}): ${result}`;
+    const asked = query.map(f => `"${f.name}" in request`).join(" || ");
+    statements.unshift(`if (options === undefined && !(request && (${asked}))) {\n    options = request as ${options};\n    request = {};\n}`);
+    return (
+      `${overload([`request?: types.${own.type}`, `options?: ${options}`])};\n` +
+      `${overload([`options?: ${options}`])};\n` +
+      `${overload([`request: types.${own.type} | ${options} = {}`, `options?: ${options}`]).slice(text.length)} {\n` +
+      `${indent(statements.join("\n"))}\n}\n`
+    );
+  }
+  return `${text}${head}\n${indent(statements.join("\n"))}\n}\n`;
+}
+
+// Only the descriptions sdk.yaml gives the methods of one operation name a
+// sibling as {{name}}; every other description keeps its braces.
+function siblingNames(op, spell) {
+  const text = op.description || op.summary;
+  return op.siblings ? text.replace(/\{\{(\w+)\}\}/g, (_, m) => spell(m)) : text;
 }
