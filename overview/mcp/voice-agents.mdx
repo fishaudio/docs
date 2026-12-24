@@ -39,18 +39,40 @@ In the browser, check that the permission mentions Voice Agents and choose your 
 The connection includes `list_my_workspaces`, `search_voices` and `get_credit_balance`. Use the selected `workspace_id` for all agent tools.
 
 - Find an agent with `list_voice_agents` and inspect it with `get_voice_agent`.
+- Use `get_voice_agent_data_retention` to check the agent's setting, the team policy and how long new call content is kept. A setting of `null` follows the team default. An effective duration of `null` keeps content indefinitely.
 - Use a unique `request_id` with `create_voice_agent` to start an unpublished draft. Pass its latest `draft_generation` to `update_voice_agent`. Add one private text document at a time with `add_voice_agent_knowledge`. Read the draft back before publishing.
 - Use `analyze_voice_agent_calls` for up to 31 days at a time. Follow `next_cursor` until the end and report missing metrics. The tool returns metrics and links, excluding recordings and transcripts.
 - Use `get_voice_agent_session_status` with `workspace_id` and `session_ids` to check which calls are ready for deletion and when a call was deleted. Recordings and transcripts stay private.
 - Use `preview_voice_agent_tests` to review simulated tests. They can spend team API credit. Once you approve the batch in Fish Audio, use `run_voice_agent_tests` with the one-time `confirmation_id`. Check progress with `get_voice_agent_test_results`.
+
+## Set up a warm transfer
+
+Pass one `warm_transfer` to `create_voice_agent` or `update_voice_agent`. Use a unique `label` and supply an E.164 `phone_number` for a new destination. To edit an existing phone destination, read `get_voice_agent` first, reuse the label, pass the latest `draft_generation` and copy `updated_at` into `draft_updated_at`. Omit unchanged fields. If the draft has changed, read it again and check the destination before editing. Manage SIP destinations in Fish Audio.
+
+- Set `post_dial_digits` for an extension. The draft shows only the last four digits of the phone number and whether an extension is set.
+- Use `warm_connect` to wait for the recipient's confirmation (`confirm`), connect after the briefing (`briefing`) or skip the briefing (`direct`). Set `warm_briefing_type` to `prompt` or `fixed`, then provide `warm_briefing_instructions` and an optional `warm_briefing_speed`.
+- Choose `warm_connected_tone` and `warm_connected_announcement_mode` (`off`, `generated` or `fixed`). Use `warm_connected_announcement_instructions` for generated announcements or `warm_connected_announcement_message` for a fixed message.
+
+Draft changes take effect only after publication. If a tool returns `voice_unavailable`, choose an available voice with `search_voices`, update the draft and request a new review before publishing or calling. Never redial automatically.
+
+## Keep a web page up to date
+
+Use `import_voice_agent_web_page` with a user-approved public `url`, the workspace and the agent. Keep credentials and private links out of the URL. Each page belongs to that agent. If the page already exists, use the returned `document_id` to refresh it. For an existing attachment, use `documents[].id` from `get_voice_agent`.
+
+- `get_voice_agent_knowledge` returns the revision, last fetch, next refresh and failure status without the page text.
+- Set `refresh_frequency` to `daily`, `weekly` or `off` at import or with `set_voice_agent_knowledge_schedule`. The default is `off`.
+- `refresh_voice_agent_knowledge` reads one page again. Check the revision and fetch time before retrying a request with an uncertain outcome.
+
+A version published with automatic updates can use refreshed text on the next call. Calls already in progress keep their original version. A version published with manual updates keeps its pinned text until you publish again.
 
 ## Approve one action
 
 When there is an action to take, the first request returns an approval link. No action has been submitted yet. Open the link yourself, check the client, team, workspace and agent, and review the consequences.
 
 - `publish_voice_agent` makes the reviewed draft available to new sessions. If the draft already matches the live version, it returns `unchanged` without requesting approval.
+- `set_voice_agent_data_retention` changes the retention period. Set `hours` to a whole number, `0` to delete content after each call finishes processing, or `null` to follow the team default. Review the effective period and type the agent's full name. Shortening retention can permanently remove existing call content, chats and text messages. Extending it cannot restore deleted data. Call duration and billing records remain.
 - `delete_voice_agent` removes the agent, archives private sources and unlinks phone numbers. Enter the exact agent name. Past sessions remain.
 - `delete_voice_agent_sessions` removes access to call recordings, transcripts and analysis. This cannot be undone. Existing charges remain. Pass the workspace and 1–100 `session_ids`. Review the eligible calls in Fish Audio and enter the number of calls to confirm. Check each result. A previously deleted call also returns `deleted`. Check `in_progress` or `failed` calls separately before requesting a new preview. An unknown or inaccessible ID returns `not_found`.
 - `call_voice_agent` places **one real, potentially billable call** using the published version. First use `list_voice_agent_numbers` to choose an active caller by its ID and last four digits. Verify the caller and enter the complete destination in E.164 format, including the country code. Only call people you have permission to contact.
 
-Approval is valid once, for five minutes from the initial request. For publishing, deletion and calls, the same client repeats the original tool and arguments with the returned `confirmation_id` after you approve. For simulated tests, submit the approved batch with `run_voice_agent_tests`. A cancellation, expiration or changed target requires a new review. If the outcome is unclear, check the agent or call history before starting again. Never retry automatically.
+Approval is valid once, for five minutes from the initial request. For publishing, retention changes, deletion and calls, the same client repeats the original tool and arguments with the returned `confirmation_id` after you approve. For simulated tests, submit the approved batch with `run_voice_agent_tests`. A cancellation, expiration or changed target requires a new review. If the outcome is unclear, check the agent or call history before starting again. Never retry automatically.
