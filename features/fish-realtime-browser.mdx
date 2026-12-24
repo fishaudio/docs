@@ -1,0 +1,313 @@
+---
+title: "Talk to Fish Realtime in a browser"
+sidebarTitle: "Realtime in a browser"
+description: "One page and one small server: speak into your microphone, hear realtime-1-mini answer and, with headphones on, talk over it."
+icon: "microphone-lines"
+---
+
+**No code:** in the [console](https://fish.ai/app/agents), create an agent, [pick **Realtime**](/agents/build/realtime-mode#turn-it-on) and click [**Test call**](/agents/test/preview-calls). You are talking to the same model, `realtime-1-mini`.
+
+**With code:** the two files below put that conversation on a page of your own.
+
+```mermaid
+flowchart TB
+    S["Your server"] -- "one-time token" --> B["Browser"]
+    B -- "your voice" --> F["Fish Audio"]
+    F -- "the agent's voice" --> B
+    F -- "you started talking:<br/>stop playing" --> B
+    classDef you fill:transparent,stroke:#8b8b99,stroke-dasharray:4 4
+    classDef fish fill:#b1a7ff4d,stroke:#8f84f0
+    class S,B you
+    class F fish
+```
+
+Filled: Fish Audio runs it. Dashed: you run it.
+
+## Before you start
+
+- [Node.js](https://nodejs.org) 20 or later. There is nothing to install with npm.
+- A **Scoped** API key with the scopes `tokens:mint` and `realtime:write`, created on [fish.audio](https://fish.audio/app/api-keys/). A Classic key, or a key from the fish.ai console, does not work here.
+
+## 1. The server: swap your key for a one-time token
+
+Your API key must not reach the browser. The server keeps it and hands the page a [token](/developer-guide/getting-started/ephemeral-tokens) that opens one connection. Save this as `server.mjs`:
+
+{/* example: skip starts a server for a browser page */}
+
+```javascript server.mjs
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+
+// The address you open in the browser
+const ORIGIN = "http://localhost:3000";
+const { hostname, port } = new URL(ORIGIN);
+
+// Swaps your API key for a token that opens one
+// connection, from ORIGIN only.
+async function mintToken() {
+  const minted = await fetch("https://api.fish.audio/v1/auth/tokens", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.FISH_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      scopes: ["realtime:write"],
+      allowed_origins: [ORIGIN],
+      ttl_seconds: 60, // time left to connect
+      max_session_duration_seconds: 600, // up to 14400
+    }),
+  });
+  return { status: minted.status, body: await minted.text() };
+}
+
+createServer(async (req, res) => {
+  try {
+    if (req.method === "POST" && req.url === "/api/fish-token") {
+      const { status, body } = await mintToken();
+      res.writeHead(status, { "Content-Type": "application/json" }).end(body);
+    } else if (req.method === "GET" && req.url === "/") {
+      const page = await readFile(new URL("index.html", import.meta.url));
+      res.writeHead(200, { "Content-Type": "text/html" }).end(page);
+    } else {
+      res.writeHead(404).end();
+    }
+  } catch (err) {
+    console.error(err);
+    res.writeHead(500, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ message: "The server failed: see its log." }));
+  }
+}).listen(port, hostname, () => console.log(`Open ${ORIGIN}`));
+```
+
+## 2. The page: microphone up, voice down
+
+The page sends the microphone all the time, silence included: the model listens to decide when to speak. When the model hears you start, it sends `input_audio_buffer.speech_started`, and the page drops the audio it has not played yet.
+
+Save this as `index.html` in the same folder:
+
+```html index.html expandable
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Talk to Fish Realtime</title>
+  </head>
+  <body>
+    <button id="start">Start</button>
+    <button id="stop" disabled>Stop</button>
+    <label>
+      <input type="checkbox" id="headphones" />
+      I wear headphones, so let me interrupt
+    </label>
+    <p id="status">Press Start and allow the microphone.</p>
+    <p id="error"></p>
+    <p>What the agent heard you say:</p>
+    <div id="heard"></div>
+
+    <script type="module">
+      const URL_WS = "wss://api.fish.audio/v1/realtime?model=realtime-1-mini";
+      const AGENT_RATE = 24000; // the agent's audio: 16-bit PCM, mono
+      const $ = id => document.getElementById(id);
+
+      // Runs on the audio thread: turns the microphone into 16-bit PCM, 40 ms
+      // at a time.
+      const WORKLET = `
+        class Pcm16 extends AudioWorkletProcessor {
+          size = Math.round(sampleRate / 25);
+          buf = new Int16Array(this.size);
+          n = 0;
+          process([input]) {
+            for (const x of input[0] ?? []) {
+              this.buf[this.n++] = Math.max(-1, Math.min(1, x)) * 32767;
+              if (this.n === this.size) {
+                this.port.postMessage(this.buf);
+                this.n = 0;
+              }
+            }
+            return true;
+          }
+        }
+        registerProcessor("pcm16", Pcm16);`;
+
+      let mic, ctx, ws;
+      let playing = new Set(); // pieces of the agent's voice not finished yet
+      let playUntil = 0; // when the last of them ends, on the ctx clock
+
+      // Plays one piece right after the piece before it.
+      function play(base64) {
+        const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+        const pcm = new Int16Array(bytes.buffer);
+        const buffer = ctx.createBuffer(1, pcm.length, AGENT_RATE);
+        buffer.getChannelData(0).set(Float32Array.from(pcm, s => s / 32768));
+        const piece = new AudioBufferSourceNode(ctx, { buffer });
+        piece.connect(ctx.destination);
+        piece.onended = () => playing.delete(piece);
+        playing.add(piece);
+        // 60 ms of slack when nothing is queued, so late pieces leave no gap
+        const at =
+          playUntil > ctx.currentTime ? playUntil : ctx.currentTime + 0.06;
+        piece.start(at);
+        playUntil = at + buffer.duration;
+      }
+
+      function stopPlaying() {
+        for (const piece of playing) piece.stop();
+        playing.clear();
+        playUntil = 0;
+      }
+
+      function sendMicrophone({ data: pcm }) {
+        if (ws?.readyState !== WebSocket.OPEN) return;
+        // On loudspeakers the microphone hears the agent: send silence until
+        // its last sound has played, or it answers itself.
+        const agentIsHeard = ctx.currentTime < playUntil + 0.3;
+        if (agentIsHeard && !$("headphones").checked) pcm.fill(0);
+        const bytes = new Uint8Array(pcm.buffer);
+        ws.send(
+          JSON.stringify({
+            type: "input_audio_buffer.append",
+            audio: btoa(String.fromCharCode(...bytes)),
+          })
+        );
+      }
+
+      function handleEvent(event) {
+        switch (event.type) {
+          case "session.updated":
+            $("status").textContent = "Connected. Talk to the agent.";
+            $("stop").disabled = false;
+            break;
+          case "response.output_audio.delta":
+            play(event.delta);
+            break;
+          case "input_audio_buffer.speech_started":
+            stopPlaying(); // you started talking: the agent goes quiet
+            break;
+          case "conversation.item.input_audio_transcription.completed":
+            $("heard").append(event.transcript, document.createElement("br"));
+            break;
+          case "error":
+            $("error").textContent = event.error.message;
+            break;
+        }
+      }
+
+      async function start() {
+        mic = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, autoGainControl: false },
+        });
+        ctx = new AudioContext(); // the device's own sample rate
+        if (ctx.sampleRate > 48000)
+          throw new Error("Set your sound output to 48 kHz or lower.");
+        await ctx.audioWorklet.addModule(
+          URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }))
+        );
+        const pcm16 = new AudioWorkletNode(ctx, "pcm16", {
+          channelCount: 1,
+          channelCountMode: "explicit",
+        });
+        ctx.createMediaStreamSource(mic).connect(pcm16);
+        pcm16.port.onmessage = sendMicrophone;
+
+        const res = await fetch("/api/fish-token", { method: "POST" });
+        const { token, message } = await res.json();
+        if (!res.ok) throw new Error(message);
+
+        ws = new WebSocket(URL_WS, ["bearer", token]);
+        ws.onopen = () => {
+          ws.send(
+            JSON.stringify({
+              type: "session.update",
+              session: {
+                type: "realtime",
+                instructions:
+                  "You are a friendly guide. Say hello first. Keep your replies short.",
+                audio: {
+                  input: {
+                    format: { type: "audio/pcm", rate: ctx.sampleRate },
+                    transcription: {}, // shows what the agent heard
+                  },
+                  output: { format: { type: "audio/pcm", rate: AGENT_RATE } },
+                },
+              },
+            })
+          );
+          ws.send(JSON.stringify({ type: "response.create" })); // the agent greets you
+        };
+        ws.onmessage = message => handleEvent(JSON.parse(message.data));
+        ws.onclose = ({ code }) => stop(`Closed (${code}).`);
+      }
+
+      function stop(status) {
+        if (ws) ws.onclose = null;
+        ws?.close(1000);
+        mic?.getTracks().forEach(track => track.stop());
+        ctx?.close();
+        playing.clear();
+        playUntil = 0;
+        mic = ctx = ws = undefined;
+        $("status").textContent = status;
+        $("start").disabled = false;
+        $("stop").disabled = true;
+      }
+
+      $("start").onclick = async () => {
+        $("start").disabled = true;
+        $("status").textContent = "Connecting...";
+        $("error").textContent = "";
+        try {
+          await start();
+        } catch (err) {
+          stop(err.message);
+        }
+      };
+      $("stop").onclick = () => stop("Stopped.");
+    </script>
+  </body>
+</html>
+```
+
+## 3. Run it
+
+```bash
+export FISH_API_KEY="your_scoped_api_key"
+node server.mjs
+```
+
+Open `http://localhost:3000` and check three things:
+
+| Do this                                            | You should get                              |
+| -------------------------------------------------- | ------------------------------------------- |
+| Press **Start**                                    | The agent says hello                        |
+| When it has finished, ask a question               | A spoken answer, and your words on the page |
+| Put on headphones, tick the box, talk over a reply | The agent goes quiet and listens            |
+
+If the page shows something else:
+
+| Status on the page                                 | What to do                                                                           |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `Classic API keys cannot mint ephemeral tokens...` | Create a Scoped key with both scopes                                                 |
+| `Permission denied`                                | Allow the microphone for this page                                                   |
+| `Closed (1006).`                                   | The connection was refused or lost. Open the page at exactly the address in `ORIGIN` |
+| `Closed (4008).`                                   | The conversation reached `max_session_duration_seconds`. Press **Start** again       |
+
+## On loudspeakers, the agent can hear itself
+
+Until you tick the headphones box, the page sends silence while the agent talks. The agent cannot answer its own echo, but you cannot interrupt it either: what you say over it is lost.
+
+We tested this in Chromium 158 with a simulated echo, the agent's voice fed back into the microphone. With the silence it answered only the user; without it, it interrupted and answered itself.
+
+We have not measured how well a browser's own `echoCancellation` removes a voice that arrives over a WebSocket. Before you let people interrupt on loudspeakers, run [the three-step echo check](/developer-guide/best-practices/echo-cancellation#check-that-it-works) in each browser you support.
+
+## Before you put it online
+
+- Serve the page over HTTPS: browsers open the microphone only there and on `localhost`.
+- Set `ORIGIN` to your site's address, and give `listen()` your server's own host and port.
+- Let only signed-in users call `/api/fish-token`. Every token opens a conversation billed to your key, [\$1.20 per hour connected](/api-reference/endpoint/websocket/realtime#pricing).
+
+## Next
+
+- Change the agent in `session.update`: `instructions`, `tools`, the voice (`audio.output.voice`, a [voice ID](/features/manage-voices)) and the language (`fish.language`). See [Session configuration](/api-reference/endpoint/websocket/realtime#session-configuration).
+- Bring your own LLM: the [Duplex API](/features/duplex-api) connects from your server, not from the browser.
