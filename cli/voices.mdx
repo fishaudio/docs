@@ -22,9 +22,7 @@ fa voice list --source pvc --source licensed --sort-by created_at --page-size 5 
 
 To narrow public results to one creator, add `--author-id AUTHOR_ID`. You can combine it with `--query`, `--source` and pagination. Use `items[].author.id` from the list response when available.
 
-Omit `--author-id` with `--mine`. The workspace search ignores `--source`. For your team's voices, [sign in](/cli/authentication) and run `fa voice list --mine --json`. Use `--workspace ID` to select another workspace.
-
-To remove the tags on a model you manage, use `fa model update VOICE_ID --clear-tags`. You can include `--title` or `--description` in the same update. Omit both `--clear-tags` and `--tag` to keep the current tags.
+For your team's voices, [sign in](/cli/authentication) and run `fa voice list --mine --json`. Workspace searches support `--query`, `--language` and pagination. To inspect a private voice, run `fa voice get VOICE_ID --mine`. If you select a workspace with `--workspace ID`, pass the same ID to each workspace command.
 
 ## Design a private voice
 
@@ -39,7 +37,7 @@ You need API credit and permission to create workspace voices. Run these steps i
 2. To keep the voice in your workspace, leave the original WAV in place and import its signed receipt.
 
    ```sh
-   fa voice create --from-design design.json --title "Morning narrator" --json > voice.json
+   fa voice create --from-design design.json --title "Morning narrator" --wait --json > voice.json
    ```
 
 3. Replace `VOICE_ID` with the `id` from **voice.json**. Synthesize a different line.
@@ -55,21 +53,25 @@ For multiple samples, add `--count 3` to design and `--candidate 2` to create to
 Use a recording you have permission to clone. Supply its exact transcript or omit `--text` for automatic transcription.
 
 ```sh
-fa voice create --audio sample.wav --text "The exact words in the sample." --title "Studio voice" --json
+fa voice create --audio sample.wav --text "The exact words in the sample." --title "Studio voice" --wait --json
 ```
 
-Use the returned `id` with `fa tts --voice`. If creation is interrupted, check `fa voice list --mine --query "Studio voice"` before creating another voice.
+Use the returned `id` with `fa tts --voice`. The `--wait` option checks training for up to 120 seconds by default. Set `--timeout` in seconds to change the limit. A scoped key needs both `models:write` to create and `models:read` to check training.
 
-## Choose between `fa voice` and `fa model`
-
-Both commands return 32-character hex IDs that work interchangeably with `fa tts --voice`:
-
-- **`fa voice`** manages workspace voices (`--mine`, `--workspace ID`), imports signed Voice Design receipts (`--from-design`), and searches public voices.
-- **`fa model`** calls `/model` CRUD directly when you need training readiness polling (`--wait` and `--timeout`), link-shared visibility (`--visibility unlist`), or tag replacement (`--tag` and `--clear-tags`).
+If waiting fails **after creation**, read `error.voice_id` from stderr with `--json`. Resume the check with the same workspace and credentials. Do not create another voice. If you lost the receipt, look up the voice with `fa voice list --mine --query "Studio voice"` first.
 
 ```sh
-fa model create --title "Narrator" --audio sample.wav --text "The exact words in the sample." --wait --json
-fa model update VOICE_ID --visibility unlist --tag narration --json
+fa voice wait VOICE_ID --timeout 300 --json
 ```
 
-In non-interactive scripts, pass `--yes` to `fa voice delete` or `fa model delete`.
+## Update a voice
+
+Only the fields you supply change. Repeat `--tag` to replace all tags, use `--clear-tags` to remove them, or omit both to leave them alone.
+
+```sh
+fa voice update VOICE_ID --title "Narrator" --tag narration --cover cover.png --json
+```
+
+Voices are private by default. Set `--visibility unlist` on create or update only if anyone with the link should have access. Set `--visibility private` to restrict access again.
+
+`fa voice delete VOICE_ID` permanently deletes the voice. Type the ID to confirm. In scripts, verify the workspace and voice before adding `--yes`.

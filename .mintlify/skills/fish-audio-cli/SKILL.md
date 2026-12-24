@@ -50,7 +50,7 @@ If `fa` is not installed:
 | Batch and realtime ASR (`fa asr`)                        | `stt:write`                                                       |
 | Full-duplex speech (`fa duplex converse`)                | `realtime:write`                                                  |
 | Voice Design (`fa voice design`)                         | `voice_design:write`                                              |
-| Workspace voices and models                              | `models:read` / `models:write`                                    |
+| Workspace voices                                         | `models:read` / `models:write`                                    |
 | Pronunciation dictionaries                               | Read with `models:read` or `tts:write`, write with `models:write` |
 | Read Agent drafts and live versions                      | `agents:read`                                                     |
 | Delete session data                                      | `agents:write`                                                    |
@@ -75,7 +75,7 @@ If `fa` is not installed:
 4. **Headless confirmations (missing confirmation without a TTY exits `2`):**
    - For `fa agent publish`, `fa agent call start` and `fa agent create-phone-call`, confirm the team, agent and intended action with the user before passing `--yes`. For calls, also verify the caller number ID, destination, consent and cost. The flag can be supplied by software. Never treat it as evidence of human approval.
    - If `error.code` is `confirmation_required`, stop and verify authorization. Reading `--body -` reserves stdin for JSON.
-   - Verify the target, user intent and any charges before passing `--yes` to `fa agent phone buy`, `fa agent purchase-or-import-phone-number`, `fa agent phone release`, `fa agent release-phone-number`, `fa agent call end`, `fa voice delete`, `fa model delete`, `fa dictionary archive`, `fa dictionary version archive`, `fa auth revoke-exposed`, and `fa api call` for `DELETE`/revocation endpoints.
+   - Verify the target, user intent and any charges before passing `--yes` to `fa agent phone buy`, `fa agent purchase-or-import-phone-number`, `fa agent phone release`, `fa agent release-phone-number`, `fa agent call end`, `fa voice delete`, `fa dictionary archive`, `fa dictionary version archive`, `fa auth revoke-exposed`, and `fa api call` for `DELETE`/revocation endpoints.
    - For session data, run `fa agent sessions delete SESSION_ID --dry-run --use-api-key --json` first. The preview checks the team, not session existence. Confirm the exact team and IDs with the user. Only then replace `--dry-run` with `--team-id TEAM_ID --yes`. This permanently removes transcripts, recordings and analysis across the selected sessions in any workspace of that team. On exit `1`, inspect `results[]` and check uncertain IDs with `fa agent sessions get ID` using the same credentials. Never replay the full batch automatically.
    - Pass `--confirm-name "<EXACT_AGENT_NAME>"` to `fa agent delete <agent_id>` only after verifying the current name. A mismatch stops deletion. Never substitute `--yes`.
 
@@ -130,7 +130,7 @@ Use `fa doctor audio --json` for a silent offline check or `fa doctor audio take
 ### Text to speech, subtitles, dictionaries, infill, and duplex
 
 ```bash
-# Discover live engine IDs (recommended default: s3-pro) and public voices
+# Discover TTS engines and public speakers
 fa tts models --json
 fa voice list --language en --page-size 5 --json
 fa voice list --source pvc --source licensed --page-size 5 --json
@@ -195,12 +195,12 @@ Alternatively, stream a recording as JSON Lines. Add `--fast` for 8x speed. On `
 fa asr --live meeting.mp3 --use-api-key --jsonl
 ```
 
-### Voices (`fa voice`) vs models (`fa model`)
+### Speech models and voices
 
-Both return 32-character hex IDs accepted by `fa tts --voice`:
-
-- **`fa voice`**: workspace voices (`--mine`, `--workspace ID`), signed Voice Design import (`fa voice design ... -o sample.wav --json > design.json` then `fa voice create --from-design design.json --title "..."`), voice cloning (`fa voice create --audio sample.wav --text "..." --title "..."`), and public search. Filter by creator with `--author-id AUTHOR_ID` from `items[].author.id`. Omit this filter with `--mine`.
-- **`fa model`**: direct `/model` CRUD when you need training readiness polling (`--wait`, `--timeout`), link-shared visibility (`--visibility unlist`), or tag updates (`--tag`, `--clear-tags`). Omit both flags to preserve existing tags.
+- Run `fa models --json`. Select `items[]` by `task` (`tts` or `asr`), `supported_by_cli` and ASR `mode` (`file` or `live`). Prefer `is_default` and skip entries marked `deprecated` for new work. Pass `id` to `--model`. Inspect an engine with `fa models get ID --json`. Entries from `source: "cli"` have no catalog metadata. Agent language models use `fa agent list-llm-models --json`.
+- For `--voice`, use a speaker ID from `fa voice list --json`. Filter public voices by `--author-id AUTHOR_ID` from `items[].author.id`. For workspace voices use `--mine` on list and get. Keep the same workspace and credentials throughout.
+- Save a signed design with `fa voice create --from-design design.json --title "Narrator" --wait --json`, or replace `--from-design design.json` with `--audio sample.wav` for an authorized recording. Use the returned `id`. If waiting fails, read `error.voice_id` from stderr and run `fa voice wait VOICE_ID --json`. Check `fa voice list --mine` before repeating any uncertain write.
+- Voices are private by default. Get approval before making a voice accessible by link with `--visibility unlist`. On `fa voice update`, `--tag` replaces all tags, `--clear-tags` removes them, and omitting both preserves them.
 
 ### Outbound campaigns
 
