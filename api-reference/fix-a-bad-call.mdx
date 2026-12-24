@@ -13,11 +13,11 @@ icon: "phone-slash"
 | [It stops when the caller says "mm-hm"](#it-stops-when-the-caller-says-mm-hm)               | It mistakes it for an interruption |
 | [It keeps talking when the caller interrupts](#it-keeps-talking-when-the-caller-interrupts) | Old sound plays, or we missed it   |
 
-| It is silent, slow or sounds wrong                                                     | Often because                 |
-| -------------------------------------------------------------------------------------- | ----------------------------- |
-| [It hears nothing, and there is no error](#it-hears-nothing-and-there-is-no-error)     | You send another audio format |
-| [It takes too long to answer](#it-takes-too-long-to-answer)                            | A long wait, or a slow LLM    |
-| [Its voice is choppy, too fast or too slow](#its-voice-is-choppy-too-fast-or-too-slow) | Wrong player speed or buffer  |
+| It is silent, slow or sounds wrong                                                     | Often because              |
+| -------------------------------------------------------------------------------------- | -------------------------- |
+| [It hears nothing, and there is no error](#it-hears-nothing-and-there-is-no-error)     | The audio format differs   |
+| [It takes too long to answer](#it-takes-too-long-to-answer)                            | A long wait, or a slow LLM |
+| [Its voice is choppy, too fast or too slow](#its-voice-is-choppy-too-fast-or-too-slow) | The rate or buffer is off  |
 
 | The call ends or never starts                                | Often because                   |
 | ------------------------------------------------------------ | ------------------------------- |
@@ -26,98 +26,118 @@ icon: "phone-slash"
 
 </div>
 
-The fix depends on [how you built the agent](/features/choose-voice-agent). The full messages are in [Where each setting goes](#where-each-setting-goes), and status and close codes in [Errors](/api-reference/errors).
+Each fix depends on [how you built the agent](/features/choose-voice-agent):
+
+| Way               | What you built                                |
+| ----------------- | --------------------------------------------- |
+| Agent Platform    | An agent on fish.audio; we run the call       |
+| Fish Realtime     | `realtime-1-mini`: one model hears and speaks |
+| Duplex API        | `live-3`: your LLM writes the replies         |
+| Your own pipeline | Speech to text, your LLM and text to speech   |
+
+The complete messages are in [Where each setting goes](#where-each-setting-goes). For a status or close code, see [Errors](/api-reference/errors).
 
 ## It answers or interrupts itself
 
-The microphone picks up the agent's voice from the loudspeaker. To be sure, [check for echo](/developer-guide/best-practices/echo-cancellation#check-that-it-works) with headphones.
+Usually, the microphone picks up the agent's voice. [Try headphones](/developer-guide/best-practices/echo-cancellation#check-that-the-echo-is-gone): if it stops, it was echo.
 
-| Way                                          | Change this                                                                                                                                                    |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent Platform                               | For outbound calls, turn on `echo_guard.phone_outbound`. For web and inbound calls it is on by default. [What it does](/agents/build/configuration#echo-guard) |
-| Fish Realtime, Duplex API, your own pipeline | [Cancel the echo](/developer-guide/best-practices/echo-cancellation) before you send the audio                                                                 |
+| Way             | Change this                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| Agent Platform  | Outbound calls: turn on **Echo guard**, `echo_guard.phone_outbound`                        |
+| Every other way | [Cancel the echo](/developer-guide/best-practices/echo-cancellation) before you send audio |
+
+[Echo guard](/agents/build/configuration#echo-guard) covers the agent's first 3 seconds, when callers then cannot interrupt. It is already on for web and inbound calls. For echo later in the call, use our [Agents SDK](/agents/deploy/overview) in your app: its echo cancellation is on by default. On a phone call, [send us the call](#still-wrong-send-us-the-call).
 
 ## It cuts people off
 
 The agent answers while the caller is only pausing.
 
-| Way               | Change this                                                                                                                                                                                                           |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent Platform    | Raise `response_wait_ms`: `550` by default, `2000` at most. [Realtime mode](/agents/build/realtime-mode) does not use it                                                                                              |
-| Fish Realtime     | Set `turn_detection.eagerness` to `"low"` before you send any audio                                                                                                                                                   |
-| Duplex API        | Nothing to set: [send us the call](#still-wrong-send-us-the-call). Only with [audio-only turns](/features/duplex-api#audio-only-turns-for-audio-in-llms) (`turns.transcription: false`), set `turns.eagerness: "low"` |
-| Your own pipeline | Use `turn_detection.mode: "auto"`, the default: it judges what was said, not only the silence. In `vad` mode, raise `silence_timeout_ms` (`700` by default)                                                           |
+| Way               | Change this                                                   |
+| ----------------- | ------------------------------------------------------------- |
+| Agent Platform    | [Send us the call](#still-wrong-send-us-the-call)             |
+| Fish Realtime     | Set `turn_detection.eagerness` to `"low"`; answers come later |
+| Duplex API        | [Send us the call](#still-wrong-send-us-the-call)             |
+| Your own pipeline | Use `"auto"` mode. In `"vad"`, raise `silence_timeout_ms`     |
 
 ## It stops when the caller says "mm-hm"
 
-| Way               | Change this                                                                                                                                                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent Platform    | Add the words to `interruption_ignore_phrases`, or set `interruption_sensitivity` to `"low"`                                                                                                                                    |
-| Fish Realtime     | Nothing to set: the model talks on and sends no `input_audio_buffer.speech_started`. Stop playback only on that event                                                                                                           |
-| Duplex API        | Nothing to set. Stop playback only on `reply.interrupted`, not on `turn.backchannel` or a turn of `kind: "aside"`                                                                                                               |
-| Your own pipeline | Send [`agent_speaking`](/api-reference/endpoint/websocket/asr-realtime#agent_speaking): `true` when you start a reply, `false` when its last sound has played. In `auto` mode, stop on `user_turn_taken`, not on `speech_start` |
+The agent should talk on. In your own app, stop the sound only on this event. If the event itself came for an "mm-hm", [send us the call](#still-wrong-send-us-the-call).
+
+| Way               | Stop only on this                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Agent Platform    | [Send us the call](#still-wrong-send-us-the-call)                                                                        |
+| Fish Realtime     | `input_audio_buffer.speech_started`                                                                                      |
+| Duplex API        | `reply.interrupted`, [not on an aside](/features/duplex-api#4-reconcile-interruptions)                                   |
+| Your own pipeline | `user_turn_taken` in `auto` mode; send [`agent_speaking`](/api-reference/endpoint/websocket/asr-realtime#agent_speaking) |
 
 ## It keeps talking when the caller interrupts
 
-Look for the event in the table. If it arrived, drop the sound you still have queued. If it never arrived, [send us the call](#still-wrong-send-us-the-call).
+In your own app, stop playing and empty your sound queue when this event arrives. If it never came, or came late, [send us the call](#still-wrong-send-us-the-call).
 
-| Way               | Check this                                                                                                                                                                 |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent Platform    | `interruptible` is `true`, the default. With [Echo guard](/agents/build/configuration#echo-guard) on, the first 3 seconds the agent speaks in a call cannot be interrupted |
-| Fish Realtime     | `input_audio_buffer.speech_started`. It means "stop" only while `interrupt_response` is `true`, the default                                                                |
-| Duplex API        | `reply.interrupted`                                                                                                                                                        |
-| Your own pipeline | `user_turn_taken` in `auto` mode, `speech_start` in `vad` and `manual` mode                                                                                                |
+| Way               | Look for this                                                                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent Platform    | `interruptible` is `true`; for the greeting, [`first_message_interruptible`](/agents/build/configuration#interrupting-the-first-message) |
+| Fish Realtime     | `input_audio_buffer.speech_started`                                                                                                      |
+| Duplex API        | `reply.interrupted`                                                                                                                      |
+| Your own pipeline | `user_turn_taken`; in `vad` and `manual` mode, `speech_start`                                                                            |
+
+On the Agent Platform, nobody can interrupt a [disclosure](/agents/build/configuration#disclosure), or the agent's first 3 seconds while [Echo guard](/agents/build/configuration#echo-guard) is on. To allow it in those seconds, turn Echo guard off for that kind of call, such as `echo_guard.web_voice: false`.
 
 ## It hears nothing, and there is no error
 
-We read your audio in the format you name. MP3, Opus, the 32-bit samples of a browser or a wrong sample rate give silence or wrong words, usually without an error.
+We read your audio in the format you name. MP3 or the 32-bit samples of a browser usually give silence or wrong words, not an error. In a browser, [convert them to 16-bit](/developer-guide/sdk-guide/cookbook/realtime-transcription#capture-from-a-browser-microphone).
 
-| Way               | Send exactly this                                                                                                                                                                      |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent Platform    | No format to set. Check that the microphone is allowed and [not muted](/agents/deploy/web-sdk)                                                                                         |
-| Fish Realtime     | 16-bit mono PCM as base64, 8000 to 48000 Hz. Name any rate other than `24000` in `audio.input.format` before the first audio. Phone line: `audio/pcmu` (μ-law) or `audio/pcma` (A-law) |
-| Duplex API        | `pcm_s16le`, mono, raw bytes, at 8000, 16000, 24000, 44100 or 48000 Hz. Phone line: `mulaw` at 8000 Hz                                                                                 |
-| Your own pipeline | `pcm_s16le`, mono, raw bytes, at 8000, 12000, 16000, 22050, 24000, 32000, 44100 or 48000 Hz. Phone line: decode it to PCM first                                                        |
+| Way               | We expect                                                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| Agent Platform    | A microphone that is allowed and [not muted](/agents/deploy/web-sdk)                                       |
+| Fish Realtime     | 16-bit mono PCM in base64, [24000 Hz by default](/api-reference/endpoint/websocket/realtime#audio-formats) |
+| Duplex API        | 16-bit mono PCM [in `audio` messages](/features/duplex-api#1-start-the-session-and-audio-clock)            |
+| Your own pipeline | 16-bit mono PCM [in `audio` messages](/api-reference/endpoint/websocket/asr-realtime#audio)                |
 
-To check, save three seconds of the bytes you send and play them at the rate you named, here 16000 Hz:
+To check, write three seconds of the PCM you send to a file, before any base64. Play it at the rate you named, here 16000 Hz, with `ffplay`, which comes with FFmpeg:
 
 ```bash
 ffplay -f s16le -ar 16000 -ch_layout mono sent.pcm
 ```
 
-- **Noise, or the wrong speed:** the format or the rate is wrong.
-- **A clear voice:** the format is right. Now look for `error` events you do not log yet. The Duplex API and speech to text send one for audio in base64 text, and the call goes on.
+- **Noise, or the wrong speed:** the format or the rate is not the one you named.
+- **A clear voice:** log every `error` event. The Duplex API and speech to text send one for base64 in an `audio` message; the Duplex API then closes with `4400`.
+- **A clear voice and no `error`:** [send us the call](#still-wrong-send-us-the-call).
 
 ## It takes too long to answer
 
-| Way               | Change this                                                                                                                                                                                                           |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent Platform    | Read the turn's [latency](/agents/monitor/conversation-history#turn-latency). High `eou_ms`: lower `response_wait_ms`, to `300` at least. High `llm_ms`: use a faster LLM                                             |
-| Fish Realtime     | Keep `eagerness` at `"auto"`. Play each piece of audio as it arrives, with a buffer of 40 to 100 ms                                                                                                                   |
-| Duplex API        | Set `turns.eager: true` and start your LLM on `turn.eager`. [How to](/features/duplex-api#2-prepare-a-response-during-a-pause)                                                                                        |
-| Your own pipeline | Set `turn_detection.eager: true` and start your LLM on `eager_end_of_turn`. Send audio in 20 to 40 ms messages. [How to](/developer-guide/sdk-guide/cookbook/realtime-voice-agent#start-early-with-eager-end-of-turn) |
+| Way               | Change this                                                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent Platform    | High [`llm_ms`](/agents/monitor/conversation-history#turn-latency): use a faster LLM                                                      |
+| Fish Realtime     | Set `turn_detection.eagerness` to `"auto"`; `"low"` waits longer                                                                          |
+| Duplex API        | Set `turns.eager` and [start early](/features/duplex-api#2-prepare-a-response-during-a-pause)                                             |
+| Your own pipeline | Set `turn_detection.eager` and [start early](/developer-guide/sdk-guide/cookbook/realtime-voice-agent#start-early-with-eager-end-of-turn) |
+
+Is `llm_ms` low, or does the agent also cut people off? [Send us the call](#still-wrong-send-us-the-call).
 
 ## Its voice is choppy, too fast or too slow
 
-Too fast or too slow: the player runs at another rate than the audio. Choppy: the player runs out of sound.
+At the wrong speed, the player and the sound usually have different rates. Play at the rate you asked for, or at this default. A choppy voice usually means too little sound is waiting to play.
 
-| Way               | Play it like this                                                                                                                      |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent Platform    | The SDK plays it. To change how fast the agent speaks, see [Speaking speed](/agents/build/voice-language#speaking-speed)               |
-| Fish Realtime     | 24000 Hz, unless you set `audio.output.format`. Choppy: raise `fish.audio_lead_ms` from `100`, up to `500`. Replies do not start later |
-| Duplex API        | At `audio.output_sample_rate` from `session.started`: your input rate, unless you set another. Choppy: buffer 240 to 300 ms            |
-| Your own pipeline | Play PCM at 44100 Hz, unless you set another `sample_rate` in the text-to-speech request                                               |
+| Way               | Wrong speed                                                                        | Choppy                                            |
+| ----------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Agent Platform    | Set [`voice.speed`](/agents/build/voice-language#speaking-speed), except on Live 3 | [Send us the call](#still-wrong-send-us-the-call) |
+| Fish Realtime     | Play at 24000 Hz                                                                   | Raise `audio_lead_ms`, to `500` at most           |
+| Duplex API        | Play at the rate in `session.started`                                              | Queue 240 ms, set `delay_ms`                      |
+| Your own pipeline | Play PCM at 44100 Hz                                                               | Queue more sound before you start                 |
+
+New agents start on Live 3, which sets its own pace. To set the speed, choose another [speech model](/agents/build/voice-language#text-to-speech-model); below `1.0` is slower.
 
 ## The call drops
 
-| Way               | Change this                                                                                                                                                                                   |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent Platform    | Read the session's [`end_reason`](/agents/monitor/conversation-history#status-and-end-reason). `conversation_timeout`: raise `max_duration_seconds` (`1800` by default, `3600` at most)       |
-| Fish Realtime     | Read the close code. A call cannot be resumed: open a new one and [send the earlier items](/api-reference/endpoint/websocket/realtime#limits)                                                 |
-| Duplex API        | `4408`: 30 seconds without audio. Send it all the time, silence too. `4413`: 30 minutes are over, start a new session                                                                         |
-| Your own pipeline | `4408`: while there is no audio, send [`keepalive`](/api-reference/endpoint/websocket/asr-realtime#keepalive) more often than every 30 seconds. `4413`: 3 hours are over, start a new session |
+| Way               | Look for this                                                                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent Platform    | [`end_reason`](/agents/monitor/conversation-history#status-and-end-reason) `conversation_timeout`: raise `max_duration_seconds`, to `3600` at most |
+| Fish Realtime     | [Close code](/api-reference/endpoint/websocket/realtime#connect) `1012`: connect again                                                             |
+| Duplex API        | `4408`: keep sending audio, silence too                                                                                                            |
+| Your own pipeline | `4408`: send [`keepalive`](/api-reference/endpoint/websocket/asr-realtime#keepalive) while there is no audio                                       |
 
-`4008` means that your one-time token ran out: mint it with a longer `max_session_duration_seconds`. Every other code is in [Errors](/api-reference/errors#websocket-errors).
+`4413` means the session reached its time limit, and `4008` that your one-time token did: open a new one. For any other code, see [Errors](/api-reference/errors#websocket-errors). No code, or no reason you can see? [Send us the call](#still-wrong-send-us-the-call).
 
 ## Where each setting goes
 
@@ -126,7 +146,7 @@ The values are examples: send only the settings you need. The Duplex API and you
 <Tabs>
   <Tab title="Agent Platform">
 
-On the agent's **Configuration** page, or with the API. Both change the draft. Callers get it after you [publish](/agents/deploy/versions-publishing), with the button or `POST /v1/agent/agents/$AGENT_ID/publish`.
+In the console, open the agent's **Configuration** page. With the API:
 
 ```bash
 curl --request PATCH \
@@ -135,19 +155,21 @@ curl --request PATCH \
   --header "Content-Type: application/json" \
   --data '{
     "conversation": {
-      "response_wait_ms": 900,
-      "interruption_sensitivity": "low",
-      "interruption_ignore_phrases": ["okay", "uh-huh"],
       "echo_guard": { "phone_outbound": true },
+      "interruptible": true,
       "max_duration_seconds": 3600
-    }
+    },
+    "prompt": { "first_message_interruptible": true },
+    "voice": { "speed": 0.9 }
   }'
 ```
+
+Both ways change the draft, which preview calls use. Other calls get it after you [publish](/agents/deploy/versions-publishing), with the button or `POST /v1/agent/agents/$AGENT_ID/publish`.
 
   </Tab>
   <Tab title="Fish Realtime">
 
-In `session.update`, before the first audio:
+Send this before the first audio. Use `"low"` if the agent cuts people off:
 
 ```json
 {
@@ -157,7 +179,7 @@ In `session.update`, before the first audio:
     "audio": {
       "input": {
         "format": { "type": "audio/pcm", "rate": 16000 },
-        "turn_detection": { "type": "semantic_vad", "eagerness": "low" }
+        "turn_detection": { "type": "semantic_vad", "eagerness": "auto" }
       },
       "output": { "format": { "type": "audio/pcm", "rate": 24000 } }
     },
@@ -166,10 +188,16 @@ In `session.update`, before the first audio:
 }
 ```
 
+Then each piece of audio, with the PCM in base64:
+
+```json
+{ "type": "input_audio_buffer.append", "audio": "<base64>" }
+```
+
   </Tab>
   <Tab title="Duplex API">
 
-In `session.start`, the first message, sent as MessagePack:
+Send every message as MessagePack in a binary frame; they are written here as JSON. The first message:
 
 ```json
 {
@@ -179,14 +207,21 @@ In `session.start`, the first message, sent as MessagePack:
     "sample_rate": 16000,
     "output_sample_rate": 24000
   },
+  "playback": { "delay_ms": 240 },
   "turns": { "eager": true }
 }
+```
+
+After `session.started`, each piece of audio, with the PCM as raw bytes, not base64:
+
+```json
+{ "type": "audio", "data": "<bytes>" }
 ```
 
   </Tab>
   <Tab title="Your own pipeline">
 
-In `config`, the first message to speech to text, sent as MessagePack:
+Send every speech to text message as MessagePack in a binary frame; they are written here as JSON. The first message:
 
 ```json
 {
@@ -196,19 +231,25 @@ In `config`, the first message to speech to text, sent as MessagePack:
 }
 ```
 
-On the same connection, also as MessagePack, when you start a reply (`false` when it has played):
+After `session_started`, each piece of audio, with the PCM as raw bytes, not base64:
+
+```json
+{ "type": "audio", "data": "<bytes>" }
+```
+
+When you start a reply, and again with `false` when its last sound has played:
 
 ```json
 { "type": "agent_speaking", "speaking": true }
 ```
 
-While you send no audio:
+While you send no audio, more often than every 30 seconds:
 
 ```json
 { "type": "keepalive" }
 ```
 
-In the text-to-speech request, for speech you play at 24000 Hz:
+In the text-to-speech request, for a player that runs at 24000 Hz:
 
 ```json
 { "text": "We close at nine.", "format": "pcm", "sample_rate": 24000 }
@@ -221,16 +262,17 @@ In the text-to-speech request, for speech you play at 24000 Hz:
 
 Email [support@fish.audio](mailto:support@fish.audio) with:
 
-- **The IDs** from the table below.
-- **The time** it happened, with the time zone.
 - **What you heard**, and what you expected.
-- **Three seconds** of the audio you sent us, from that moment.
+- **The time** it happened, with the time zone.
+- **The IDs** from this table.
+- **Three seconds** of the audio you sent, if your app sends it.
 
-| Way               | IDs to copy                                                                            |
-| ----------------- | -------------------------------------------------------------------------------------- |
-| Agent Platform    | `session_id` from the [list of sessions](/agents/monitor/conversation-history)         |
-| Fish Realtime     | `session.id` from `session.created`, and the `x-fish-trace-id` header                  |
-| Duplex API        | `session_id` from `session.started`, and the `x-fish-trace-id` header                  |
-| Your own pipeline | `session_id` and `request_id` from `session_started`, and the `x-fish-trace-id` header |
+| Way               | IDs to copy                                                                    |
+| ----------------- | ------------------------------------------------------------------------------ |
+| Agent Platform    | `session_id` from the [list of sessions](/agents/monitor/conversation-history) |
+| A preview call    | The agent ID: preview calls are not in that list                               |
+| Fish Realtime     | `session.id` from `session.created`                                            |
+| Duplex API        | `session_id` from `session.started`                                            |
+| Your own pipeline | `session_id` and `request_id` from `session_started`                           |
 
-The header is on the response that opens the WebSocket. Log it with the IDs on every call.
+If your app opens the WebSocket, also send `x-fish-trace-id` if you can read it: a header on the response that opens it. Log it with the IDs on every call.
