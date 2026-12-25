@@ -43,12 +43,12 @@ Each fix depends on [how you built the agent](/features/choose-voice-agent). The
 
 ## It cuts people off
 
-| Way               | Change this                                                   |
-| ----------------- | ------------------------------------------------------------- |
-| Agent Platform    | [Send us the call](#still-wrong-send-us-the-call)             |
-| Fish Realtime     | Set `turn_detection.eagerness` to `"low"`; answers come later |
-| Duplex API        | [Send us the call](#still-wrong-send-us-the-call)             |
-| Your own pipeline | Use `"auto"` mode. In `"vad"`, raise `silence_timeout_ms`     |
+| Way               | Change this                                                                                                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent Platform    | Speech recognition by Deepgram, and not Live 3: raise [`response_wait_ms`](/agents/build/configuration#turn-taking). Otherwise, [send us the call](#still-wrong-send-us-the-call)         |
+| Fish Realtime     | Set `turn_detection.eagerness` to `"low"`; answers come later                                                                                                                             |
+| Duplex API        | With `turns.transcription` `false`: set [`turns.eagerness`](/features/duplex-api#use-your-own-speech-recognizer) to `"low"`. Otherwise, [send us the call](#still-wrong-send-us-the-call) |
+| Your own pipeline | Use `"auto"` mode. In `"vad"`, raise `silence_timeout_ms`                                                                                                                                 |
 
 ## It stops when the caller says mm-hm
 
@@ -71,6 +71,8 @@ In your own app, stop playing and empty your sound queue when this event arrives
 | Fish Realtime     | `input_audio_buffer.speech_started`                                                                                                      |
 | Duplex API        | `reply.interrupted`                                                                                                                      |
 | Your own pipeline | `user_turn_taken`; in `vad` and `manual` mode, `speech_start`                                                                            |
+
+On Fish Realtime, leave `turn_detection.interrupt_response` on: with `false`, the event still comes, but the agent talks on.
 
 On the Agent Platform, nobody can interrupt a [disclosure](/agents/build/configuration#disclosure), or the agent's first 3 seconds while [Echo guard](/agents/build/configuration#echo-guard) is on. To allow it in those seconds, turn Echo guard off for that kind of call, such as `echo_guard.web_voice: false`.
 
@@ -128,7 +130,8 @@ New agents start on Live 3, which sets its own pace. To set the speed, choose an
 | Duplex API        | `4408`: keep sending audio, silence too                                                                                                            |
 | Your own pipeline | `4408`: send [`keepalive`](/api-reference/endpoint/websocket/asr-realtime#keepalive) while there is no audio                                       |
 
-- `4413` means the session reached its time limit, and `4008` that your one-time token did: open a new one.
+- `4413` means the session reached its time limit: open a new one.
+- `4008` means your one-time token did: [create a new token](/developer-guide/getting-started/ephemeral-tokens) first.
 - For any other code, see [Errors](/api-reference/errors#websocket-errors).
 - No code, or no reason you can see? [Send us the call](#still-wrong-send-us-the-call).
 
@@ -233,7 +236,7 @@ After `session_started`, each piece of audio, with the PCM as raw bytes, not bas
 { "type": "audio", "data": "<bytes>" }
 ```
 
-When you start a reply, and again with `false` when its last sound has played:
+When you start a reply. Send it again with `false` when the last sound has played, or when you stop the reply:
 
 ```json
 { "type": "agent_speaking", "speaking": true }
