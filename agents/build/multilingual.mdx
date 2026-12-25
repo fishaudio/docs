@@ -1,0 +1,228 @@
+---
+title: "Multilingual Agents"
+sidebarTitle: "Multilingual"
+description: "Run an agent in one language, let it follow the caller's language, or have it switch between languages with a voice for each"
+icon: "language"
+---
+
+Every agent has a speaking language, the language it opens each conversation in. From there it can stay in that language, follow the language the caller speaks, or switch between languages you list, each with a voice of its own.
+
+## Choose a setup
+
+| You want | Setup | Voices |
+|---|---|---|
+| Every call in one language | [One language](#one-language) | One, in that language |
+| The agent answers in whatever language the caller speaks | [Follow the caller](#follow-the-caller) | One, for every language |
+| The agent switches between languages you list | [Additional languages](#additional-languages) | One per language |
+| Your backend knows the language before the conversation starts | [Language per session](#language-per-session) | Set with the language |
+
+## One language
+
+Set the speaking language, then fit the voice, the speech model, and the first message to it.
+
+| Setting | What to choose |
+|---|---|
+| Speaking language | Any of the [52 supported languages](/agents/build/voice-language#speaking-language), in `voice.speaking_language`. |
+| Voice | A voice recorded in that language, in `voice.voice_id`. A voice can speak other languages too, but it may sound accented in them. |
+| Speech model | [Live 3](/agents/build/voice-language#live-3-full-duplex) speaks English, Japanese, Chinese, Korean, Spanish, French, German, and Portuguese, and the voices that come with it speak English only. For any other language, use Drama 3, S3 Pro, or S2.1 Pro. |
+| First message | Write a fixed first message in the speaking language. When you change the speaking language in the Builder, a fixed first message is translated for you. |
+
+An agent on Live 3 answers in its speaking language whatever the caller speaks. An agent on Drama 3, S3 Pro, or S2.1 Pro answers a caller it understands in the caller's language. To stop it from understanding other languages, turn on [strict language](/agents/build/voice-language#strict-language).
+
+## Follow the caller
+
+An agent on Drama 3, S3 Pro, or S2.1 Pro opens in its speaking language and moves to the caller's language when the caller starts speaking another language or asks for one. It keeps the same voice in every language.
+
+<Tabs className="console-api">
+<Tab title="Console" icon="browser">
+
+These settings are in the voice section of your agent's **Configuration** page.
+
+<Steps>
+  <Step title="Pick a text-to-speech model">
+    In the **Speech model** selector, pick Drama 3, S3 Pro, or S2.1 Pro.
+  </Step>
+  <Step title="Turn on multilingual recognition">
+    Turn on the **Multilingual recognition** switch, so the agent understands the caller after they change language.
+  </Step>
+  <Step title="Choose a speech recognition model">
+    Under **Speech recognition**, choose a model that covers the languages your callers speak.
+  </Step>
+</Steps>
+
+</Tab>
+<Tab title="API" icon="code">
+
+<CodeGroup>
+```bash API (curl)
+curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "voice": {
+      "engine": "fish_tts"
+    },
+    "asr": {
+      "model": "fish_audio:transcribe-stream-1",
+      "multilingual": true
+    }
+  }'
+```
+</CodeGroup>
+
+</Tab>
+</Tabs>
+
+Which languages a caller can switch between depends on the [speech recognition model](/agents/build/voice-language#speech-recognition-model). The agent speaks every language in its one voice, so languages other than the voice's own may sound accented. To give each language its own voice, use [additional languages](#additional-languages).
+
+## Additional languages
+
+Additional languages are the languages the agent may switch to during a call, each with the voice it speaks that language in. The agent starts in its speaking language with its own voice. When the caller starts speaking one of the additional languages, or asks for it, the agent switches to that language and its voice.
+
+### Set the languages
+
+List each language with its voice in `voice.additional_voices`. The agent below starts in English and can switch to Spanish and Japanese.
+
+<CodeGroup>
+```bash API (curl)
+curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "voice": {
+      "speaking_language": "en",
+      "voice_id": "802e3bc2b27e49c2995d23ef70e6ac89",
+      "additional_voices": [
+        {
+          "language": "es",
+          "voice_id": "ba2789ed32474fab820ceaf3266171a6"
+        },
+        {
+          "language": "ja",
+          "voice_id": "b2d9d8db057042688a5e318b8f405bc2"
+        }
+      ]
+    }
+  }'
+```
+</CodeGroup>
+
+- **Entries**: Each entry needs a `language` and a `voice_id`. `voice_id` takes the same values as `voice.voice_id`.
+- **Updates**: The list is replaced as a whole, and `[]` clears it.
+- **Speaking language**: It is never on the list. When you set `voice.speaking_language` to a listed language, that entry is removed and the agent speaks the language in `voice.voice_id`, so send the voice for it in the same request.
+- **Recognition**: [Multilingual recognition](/agents/build/voice-language#multilingual-recognition) stays on while the list has entries.
+
+### What the caller hears
+
+| The caller | The agent |
+|---|---|
+| Starts speaking a listed language, or asks for it | Switches to that language and speaks in its voice |
+| Goes back to an earlier language, or asks for it | Switches back, voice included |
+| Speaks or asks for a language that is not listed | Stays in the language it is speaking and says which languages it speaks |
+
+Each switch appears in the [conversation history](/agents/monitor/conversation-history) as a `change_language` tool call.
+
+### What each speech model needs
+
+Publishing checks every language of the agent, the speaking language included.
+
+| Speech model | Languages | Voices | Speech recognition |
+|---|---|---|---|
+| Live 3 | The eight [Live 3 languages](/agents/build/voice-language#live-3-full-duplex) | `clara` and the other Live 3 voices only for English. A Voice Library voice or a clone for the rest. | Handled by Live 3 |
+| Drama 3, S3 Pro, S2.1 Pro | Any | Any Voice Library voice or clone | A [model](/agents/build/voice-language#speech-recognition-model) that switches between all of them. Deepgram Nova-3 covers its ten switching languages, Fish Transcribe Stream 1 the eight Live 3 languages. |
+| [Realtime mode](/agents/build/realtime-mode) | Any | Any Voice Library voice or clone | Not used |
+
+### When a language cannot be published
+
+The draft saves, and publishing returns `422` with the reason `incompatible_languages`. `problems` has one entry for each language and what blocks it.
+
+```json JSON
+{
+  "status": 422,
+  "reason": "incompatible_languages",
+  "message": "The agent can't publish with these languages: Live 3 doesn't speak Italian",
+  "problems": [
+    {
+      "field": "voice.additional_voices",
+      "language": "it",
+      "blocked_by": "engine",
+      "blocker": "live3",
+      "message": "Live 3 doesn't speak Italian"
+    }
+  ]
+}
+```
+
+| `blocked_by` | `blocker` | What to change |
+|---|---|---|
+| `engine` | The speech model | Pick a speech model that speaks the language, or take the language off the list. |
+| `asr_model` | The speech recognition model | Pick a speech recognition model that can switch to the language. |
+| `voice` | The Live 3 voice | Give the language a Voice Library voice or one of your clones. |
+
+## Language per session
+
+When your backend knows the language before the conversation starts, set it on the session with [overrides](/agents/deploy/authenticated-sessions#overrides). The session below runs in Spanish, in a Spanish voice, with a Spanish first message.
+
+```json JSON
+{
+  "agent_id": "YOUR_AGENT_ID",
+  "overrides": {
+    "voice": {
+      "speaking_language": "es",
+      "voice_id": "ba2789ed32474fab820ceaf3266171a6"
+    },
+    "prompt": {
+      "first_message": "Hola, ¿en qué puedo ayudarte?"
+    }
+  }
+}
+```
+
+### What each field does
+
+| `overrides.voice` carries | The session |
+|---|---|
+| `speaking_language` | Opens in that language, without the agent's additional languages. |
+| `speaking_language` and `additional_voices` | Opens in that language and can switch to the listed ones. |
+| `additional_voices` | Opens in the agent's speaking language. The list replaces the agent's, and `[]` leaves the session without additional languages. |
+| `voice_id` | Speaks its opening language in that voice. The agent's additional languages keep their voices. |
+
+A session that changes `voice` or `asr` and has additional languages is checked like a publish. It returns the same `422` when a language cannot run.
+
+### Where the session starts
+
+| Session | How to set the language |
+|---|---|
+| Created by your backend | `overrides` on [Create session](/agents/deploy/authenticated-sessions#overrides). |
+| Outbound call | `overrides` on the [call request](/agents/telephony/outbound-calls). |
+| Inbound call | `overrides` in the [inbound call webhook](/agents/monitor/webhooks#response) response, for example by the caller's number. |
+| [Public agent](/agents/deploy/public-agents) | The visitor's client sends `voice.speaking_language` when the agent's `overrides_allowed` includes `language`. It cannot send additional languages. |
+
+`{{system.language}}` holds the language the session opened in, for use in your prompt and tools. See [System variables](/agents/build/dynamic-variables#system-variables).
+
+## Text you write
+
+The agent writes its replies in the language of the conversation. Text you wrote yourself is spoken exactly as written, whatever language the session is in.
+
+| Text | How to fit it to the language |
+|---|---|
+| [First message](/agents/build/configuration#first-message) | Use **Prompt** mode, so the agent writes its opening in the session's language, or send the text for one session in `overrides.prompt.first_message`. |
+| [Disclosure](/agents/build/configuration#disclosure) and other fixed lines | Send the text for one session in `overrides`, or fill it with [dynamic variables](/agents/build/dynamic-variables). |
+| Call summary | Written in `analysis.summary.language`, English by default, whatever language the call was in. See [Post-call analysis](/agents/monitor/post-call-analysis#summary). |
+
+## Going further
+
+<CardGroup cols={2}>
+  <Card title="Voice & language" icon="microphone" href="/agents/build/voice-language">
+    Voices, speech models, and speech recognition settings.
+  </Card>
+  <Card title="Session overrides" icon="shuffle" href="/agents/deploy/authenticated-sessions#overrides">
+    Change the agent's configuration for one session.
+  </Card>
+  <Card title="Dynamic variables" icon="brackets-curly" href="/agents/build/dynamic-variables">
+    Fill fixed text with values for each session.
+  </Card>
+  <Card title="Preview calls" icon="phone" href="/agents/test/preview-calls">
+    Talk to your draft agent before you publish.
+  </Card>
+</CardGroup>
