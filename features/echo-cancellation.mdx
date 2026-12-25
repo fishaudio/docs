@@ -65,7 +65,8 @@ Put on headphones. If this stops, the cause was echo; if not, look at [backgroun
 | Node.js on a laptop, kiosk or robot                                    | Record and play in a [browser page](#browser)                                                                                                                                                                                                                                                                                  |
 | Agent Platform, with a Fish Audio Agents SDK                           | Nothing: on by default ([web, React Native](https://github.com/fishaudio/fish-agent-sdk/blob/main/packages/client/src/transport/livekit.ts), [iOS](https://github.com/fishaudio/fish-agent-ios/blob/main/docs/ios.md), [Android](https://github.com/fishaudio/fish-agent-android/blob/main/docs/android.md#echo-cancellation)) |
 | LiveKit agent, web or mobile client                                    | Nothing: on by default in the JavaScript, Swift and Android clients                                                                                                                                                                                                                                                            |
-| Pipecat agent, web client                                              | Nothing: its [Daily](https://docs.daily.co/docs/guides/features/dial-in-dial-out#echo-cancellation-and-noise-suppression-on-phone-and-sip-audio), SmallWebRTC and WebSocket transports record through Daily, which does it                                                                                                     |
+| Pipecat agent, web client                                              | Nothing with [Daily](https://docs.daily.co/docs/guides/features/dial-in-dial-out#echo-cancellation-and-noise-suppression-on-phone-and-sip-audio) or SmallWebRTC. WebSocket plays at a forced rate: [test it](#check-that-the-echo-is-gone) in Firefox                                                                          |
+| Pipecat agent, mobile client                                           | [Test it](#check-that-the-echo-is-gone); do not add a second microphone                                                                                                                                                                                                                                                        |
 | LiveKit or Pipecat agent, client you wrote yourself                    | Add the code for your platform to the client                                                                                                                                                                                                                                                                                   |
 | Pipecat with `LocalAudioTransport`                                     | It has none: [mute while the agent talks](#if-echo-remains)                                                                                                                                                                                                                                                                    |
 | App or page that sends audio through your server                       | Fix the app or page, not the server                                                                                                                                                                                                                                                                                            |
@@ -183,8 +184,8 @@ final class VoiceAudio {
         try run()
 
         // A headset change or a phone call can stop the engine
-        observe(.AVAudioEngineConfigurationChange) { [weak self] _ in
-            self?.restart()
+        observe(.AVAudioEngineConfigurationChange, from: engine) {
+            [weak self] _ in self?.restart()
         }
         observe(AVAudioSession.interruptionNotification) {
             [weak self] note in
@@ -200,11 +201,11 @@ final class VoiceAudio {
     }
 
     private func observe(
-        _ name: Notification.Name,
+        _ name: Notification.Name, from object: Any? = nil,
         _ action: @escaping (Notification) -> Void
     ) {
         observers.append(NotificationCenter.default.addObserver(
-            forName: name, object: nil, queue: .main, using: action))
+            forName: name, object: object, queue: .main, using: action))
     }
 
     private func restart() {
@@ -568,7 +569,7 @@ If it fails, first check that the same page, engine or file both records and pla
 
 ## If echo remains
 
-On Android, try the other echo canceller first. Muting always works, but the user can then no longer interrupt the agent.
+On Android, try the other echo canceller first. Muting is the surest fix, but the user can then no longer interrupt the agent.
 
 | Your agent                             | Do this                                                                                                                                            |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -577,7 +578,7 @@ On Android, try the other echo canceller first. Muting always works, but the use
 | Python                                 | Mute: `MUTE_WHILE_PLAYING = True` in `echo_free_audio.py`                                                                                          |
 | LiveKit agent with STT, LLM and TTS    | Mute: `AgentSession(turn_handling={"interruption": {"enabled": False}})`                                                                           |
 | Pipecat agent                          | Mute: add a [mute strategy](https://docs.pipecat.ai/pipecat/fundamentals/user-input-muting), below                                                 |
-| Anything else                          | Mute: send silence, below                                                                                                                          |
+| Your own app or backend                | Mute: send silence, below                                                                                                                          |
 
 Echo guard protects the agent's first 3 seconds, and is off by default for outbound phone calls. The caller cannot interrupt during them.
 
