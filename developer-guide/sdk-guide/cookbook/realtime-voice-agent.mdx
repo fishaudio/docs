@@ -16,11 +16,17 @@ import Prerequisites from "/snippets/prerequisites.mdx";
 
 <Prerequisites />
 
-Install a WebSocket client and a MessagePack library:
+Install the Python SDK:
 
 ```bash
-pip install "websockets>=14" msgpack
+pip install --upgrade fish-audio-sdk
 ```
+
+<Note>
+  The recipe requires `fish-audio-sdk` 1.5.0 or later. To speak the WebSocket
+  protocol yourself, for example in another language, see [Without the
+  SDK](/developer-guide/sdk-guide/cookbook/realtime-transcription#without-the-sdk).
+</Note>
 
 Read [Transcribe a live audio stream](/developer-guide/sdk-guide/cookbook/realtime-transcription) first if you have not used the realtime endpoint before.
 
@@ -49,7 +55,7 @@ The microphone is a WAV file streamed in real time, and `think()` and `speak()` 
 ```python voice_agent.py
 """A voice-agent loop on Fish Audio realtime speech-to-text.
 
-    pip install "websockets>=14" msgpack
+    pip install --upgrade fish-audio-sdk
     export FISH_API_KEY=...
     python voice_agent.py speech.wav
 
@@ -58,17 +64,14 @@ placeholders: replace them with your LLM and your text-to-speech playback.
 """
 import asyncio
 import contextlib
-import os
 import re
 import sys
 import time
 import wave
 
-import msgpack
-import websockets
+from fishaudio import ASRContextItem, AsyncFishAudio, WebSocketError
 
-URL = "wss://api.fish.audio/v1/asr/realtime"
-CHUNK_MS = 40  # ms of audio per message; 20-40 ms suits live audio
+CHUNK_MS = 40  # ms of audio per chunk; 20-40 ms suits live audio
 # Speaker tags such as <|speaker:0|>; sound tags such as [laughter], also in full-width brackets.
 TAGS = re.compile(r"<\|[^|]*\|>|\[[^\[\]]*\]|\uFF3B[^\uFF3B\uFF3D]*\uFF3D|\u3010[^\u3010\u3011]*\u3011")
 T0 = time.monotonic()
@@ -100,18 +103,18 @@ def duck(on):
 
 
 class Agent:
-    def __init__(self, ws):
-        self.ws = ws
+    def __init__(self):
+        self.stream = None    # the realtime session, set by main()
         self.history = []     # the conversation, for your LLM
         self.prepared = None  # (turn_index, task): a reply started on eager_end_of_turn
         self.reply = None     # task: the reply being prepared or played
         self.speaking = False
         self.hung_up = False  # the caller's audio has ended: answer nothing more
 
-    async def send(self, message):
-        if message["type"] != "audio":
-            log("->", message)
-        await self.ws.send(msgpack.packb(message))
+    async def agent_speaking(self, speaking):
+        log("-> agent_speaking", speaking)
+        self.speaking = speaking
+        await self.stream.agent_speaking(speaking)
 
     def start_thinking(self, text):
         return asyncio.create_task(think(self.history + [{"role": "user", "content": text}]))
@@ -125,29 +128,28 @@ class Agent:
         """Barge-in: stop the reply (its finally sends agent_speaking false)."""
         if self.reply:
             self.reply.cancel()
-            with contextlib.suppress(asyncio.CancelledError, websockets.ConnectionClosed):
+            with contextlib.suppress(asyncio.CancelledError, WebSocketError):
                 await self.reply
             self.reply = None
 
     async def play(self, thinking):
         """Speak a reply. Runs from committed until the last sample has played."""
         try:
-            self.speaking = True
-            await self.send({"type": "agent_speaking", "speaking": True})  # committed to replying
+            await self.agent_speaking(True)  # committed to replying
             text = await thinking  # the LLM may still be working: that is part of the reply
-            await self.send({"type": "context_add", "items": [{"role": "assistant", "text": text}]})
+            log("-> context_add", text)
+            await self.stream.add_context([ASRContextItem(role="assistant", text=text)])
             self.history.append({"role": "assistant", "content": text})
             await speak(text)
         finally:
-            self.speaking = False
-            await self.send({"type": "agent_speaking", "speaking": False})  # played out, or stopped
+            await self.agent_speaking(False)  # played out, or stopped
 
-    async def on_event(self, m):
-        t = m["type"]
+    async def on_event(self, event):
+        t = event.type
         if t == "eager_end_of_turn":
             self.drop_prepared()
-            if words(m["text"]):  # start the reply early; committed will have the same text
-                self.prepared = (m["turn_index"], self.start_thinking(words(m["text"])))
+            if words(event.text):  # start the reply early; committed will have the same text
+                self.prepared = (event.turn_index, self.start_thinking(words(event.text)))
         elif t == "turn_resumed":
             self.drop_prepared()  # the user went on: that text is not final
         elif t == "speech_start":
@@ -158,9 +160,9 @@ class Agent:
         elif t == "user_turn_taken":
             await self.stop()  # the user is taking the turn: stop talking
         elif t == "committed":
-            text = words(m["text"])
-            if m.get("user_turn", True) and text and not self.hung_up:
-                if self.prepared and self.prepared[0] == m["turn_index"]:
+            text = words(event.text)
+            if event.user_turn and text and not self.hung_up:
+                if self.prepared and self.prepared[0] == event.turn_index:
                     thinking = self.prepared[1]  # reuse the reply started on eager_end_of_turn
                     self.prepared = None
                 else:
@@ -170,54 +172,46 @@ class Agent:
                 await self.stop()
                 self.reply = asyncio.create_task(self.play(thinking))
             else:  # not the user's turn (noise, another voice, a backchannel), or no words
-                if self.prepared and self.prepared[0] == m["turn_index"]:
+                if self.prepared and self.prepared[0] == event.turn_index:
                     self.drop_prepared()
                 if self.speaking:
                     duck(False)
 
 
 async def microphone(agent, wav, rate):
-    """Stream the file in real time, then end the session."""
+    """Yield the file in real time. The SDK ends the session when this returns."""
     loop = asyncio.get_running_loop()
     start, sent_ms = loop.time(), 0
     while chunk := wav.readframes(rate * CHUNK_MS // 1000):
-        await agent.send({"type": "audio", "data": chunk})
+        yield chunk
         sent_ms += CHUNK_MS
         await asyncio.sleep(max(0.0, start + sent_ms / 1000 - loop.time()))
     agent.hung_up = True
-    await agent.stop()  # agent_speaking false goes before audio_done
-    await agent.send({"type": "audio_done"})
+    await agent.stop()  # agent_speaking false goes before the end of the audio
 
 
 async def main(path):
     wav = wave.open(path, "rb")
     rate = wav.getframerate()
-    headers = {
-        "Authorization": f"Bearer {os.environ['FISH_API_KEY']}",
-        "model": "transcribe-stream-2",  # written exactly; without it the session runs transcribe-stream-1
-    }
-    async with websockets.connect(URL, additional_headers=headers) as ws:
-        agent = Agent(ws)
-        await agent.send({
-            "type": "config",
-            "audio": {"format": "pcm_s16le", "sample_rate": rate, "channels": 1},
-            "turn_detection": {"mode": "auto", "eager": True},
-            "context": {"terms": ["Main Street"]},
-        })
-        mic = None
-        try:
-            async for frame in ws:
-                m = msgpack.unpackb(frame)
-                shown = {k: v for k, v in m.items() if k in ("turn_index", "text", "user_turn", "turn_kind", "reason")}
-                log("<-", m["type"], shown)
-                if m["type"] == "session_started":
-                    mic = asyncio.create_task(microphone(agent, wav, rate))
-                await agent.on_event(m)
-        finally:
-            if mic:
-                mic.cancel()
-            await agent.stop()
-    log("closed", ws.close_code)
+    agent = Agent()
+    async with AsyncFishAudio() as client:  # reads FISH_API_KEY
+        async with client.asr.stream_websocket(
+            microphone(agent, wav, rate),
+            model="transcribe-stream-2",  # written exactly; any other name runs transcribe-stream-1
+            sample_rate=rate,
+            turn_detection="auto",
+            eager=True,
+            terms=["Main Street"],
+        ) as stream:
+            agent.stream = stream
+            try:
+                async for event in stream:
+                    shown = {"turn_index", "text", "user_turn", "turn_kind", "reason"}
+                    log("<-", event.type, event.model_dump(include=shown, exclude_unset=True))
+                    await agent.on_event(event)
+            finally:
+                await agent.stop()
+    log("closed")  # after session_done; a session that fails raises an error instead
 
 
 if __name__ == "__main__":
@@ -233,6 +227,8 @@ python voice_agent.py speech.wav
 To make test audio with text to speech, give every line the user says the same voice, with a fixed `reference_id`. The server tells the caller's voice from other voices, so an interruption in a voice other than the caller's can get no `user_turn_taken` and be committed with `user_turn: false` and `turn_kind: "other"`.
 
 The recipe keeps a reply's full text in its history even when the user interrupts it. In production, keep only the part the user heard.
+
+The sections below use the names of the protocol. In the SDK, `agent_speaking`, `context_add` and `configure` are the methods `agent_speaking()`, `add_context()` and `configure()` of the stream, and options without an argument of their own, such as `results.vad_events` and `context.history`, go in `config=ASRRealtimeConfig(...)`.
 
 ## Decide when to answer
 
@@ -308,7 +304,7 @@ The server uses the conversation to recognize names and follow-ups:
 - **Turn automatic gain control off where you can** (`autoGainControl: false` in a browser), so quiet background sound is not amplified between phrases.
 - **Test with headphones first.** They keep the agent's voice out of the microphone, so you can check turn-taking before you tune echo cancellation.
 - **Send audio as you capture it**, mono 16-bit PCM in 20–40 ms messages, at the device's own rate if it is one of the supported rates. The server converts the rate, so do not resample. Telephony audio at 8 kHz is supported; decode μ-law or A-law call audio to 16-bit PCM first.
-- **Watch your audio source.** The server closes a session after 30 seconds without any client message (`idle_timeout`, close 4408), but a WebSocket ping counts as one, and Python's `websockets` sends a ping every 20 seconds by default. With that default, a session stays open even when your audio stops, and it counts against your concurrency limit until you close it or the 3-hour session limit ends it. If your audio source can stall, watch it in your own code and send `audio_done` or close the connection when it stops, or pass `ping_interval=None` to `websockets.connect` to leave idle detection to the server. Node's `ws` sends no pings by default.
+- **Watch your audio source.** The server closes a session after 30 seconds without any client message (`idle_timeout`, close 4408), but a WebSocket ping counts as one, and the Python SDK and Python's `websockets` send a ping every 20 seconds by default. With that default, a session stays open even when your audio stops, and it counts against your concurrency limit until you close it or the 3-hour session limit ends it. If your audio source can stall, watch it in your own code and send `audio_done` (in the SDK, end the audio iterator) or close the connection when it stops. To leave idle detection to the server instead, pass `ping_interval=None` to `websockets.connect`, or a long interval to the SDK, which always sends pings: `ws_options=WebSocketOptions(keepalive_ping_interval_seconds=14400)`. Node's `ws` sends no pings by default.
 - **Keep keys on your server.** Never ship a long-lived `sk-fish-` key to a browser. Connect directly with a single-use `ek-fish-` token minted on your backend, and choose the model with `?model=transcribe-stream-2` in the URL (see [Connect from a browser](/api-reference/endpoint/websocket/asr-realtime#connect-from-a-browser)); a token minted with the default `max_session_duration_seconds` ends the session after 1 hour, so mint it with a value above `10800`, for example `14400`, for calls up to 3 hours. Or relay the audio through your server as in [Capture from a browser microphone](/developer-guide/sdk-guide/cookbook/realtime-transcription#capture-from-a-browser-microphone). Send `agent_speaking` on that same connection so it stays in order with the audio.
 
 ## Languages

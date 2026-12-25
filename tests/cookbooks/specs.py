@@ -216,9 +216,11 @@ assert any(line.startswith("closed: 1000") for line in _lines), _lines
         "slug": "realtime-voice-agent",
         "path": f"{COOKBOOK}/realtime-voice-agent.mdx",
         "cases": [
-            {"name": "agent loop on a wav file", "block": 0, "postamble": REALTIME_RUN + """
+            {"name": "agent loop on a wav file", "block": 0, "postamble": SDK_REALTIME_RUN + """
+import asyncio
+_run(lambda: asyncio.run(main("speech.wav")))
 assert any("<- committed" in line for line in _lines), _lines
-assert any("closed 1000" in line for line in _lines), _lines
+assert any(line.endswith(" closed") for line in _lines), _lines
 """},
         ],
     },
