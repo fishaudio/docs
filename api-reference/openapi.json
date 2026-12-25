@@ -1563,7 +1563,7 @@
       },
       "post": {
         "summary": "Create Agent Session",
-        "description": "Start a conversation session with an agent and receive a join token for the\nsession transport (currently LiveKit WebRTC). Authenticate with an API key to\nstart sessions with any agent in your team; without credentials only agents\npublished as public are reachable, and when the agent restricts origins the\nrequest `Origin` must match its allowed origins.\n\nThis call only issues the join token. The conversation starts when a client\n(the web SDK or the widget) joins with it, so create a session when a user\nstarts a call, one per call. A session that no client joins before\n`expires_at` ends as `failed`.\n\n`overrides` is the agent config this session runs instead of the\npublished one, in the shape of `PATCH /v1/agent/agents/{agent_id}/config`\nwith the same rules: each section sent is laid over the published config,\nand a field left out keeps the agent's value. A session can override\n`prompt`, `voice`, `asr`, `conversation`, `guardrails`, `context`, `llm`\nand `tools.system_tools`. `variables`, `analysis`, `webhooks`,\n`knowledge_base` and the other `tools` fields are a 422: code that runs\nafter the call reads them from the published version. Sending only\n`prompt.first_message` speaks it as a fixed opener, only\n`prompt.first_message_prompt` generates the opener.\n\nWith an API key every section is open. Overriding `llm.custom`,\n`llm.fallback` or `conversation.transfer_destinations` also needs the\n`agents:write` scope, else 403. Without credentials only\n`voice.voice_id` and `voice.speaking_language` can be overridden, each\nwhile the agent's `overrides_allowed` has `voice_id` or `language`, and\n`record_audio` and `llm_extra_body` are a 400.\n\nThe flat fields from before (`system_prompt`, `first_message*`,\n`voice_id`, `language`) and the top-level `timezone`, `record_audio` and\n`context` are deprecated and still accepted. One of them sent with the\nsection it belongs to is a 422.\n\nThe session detail returns the overrides the session ran with.\n\nAn agent whose `voice.engine` is `live3` with `voice.live3_fallback`\n`none` answers 422 with `reason: \"live3_setup_unsupported\"` when live3\ncannot run the session with its overrides applied: a\nlanguage live3 does not speak, one of live3's own voices with a language\nother than English, or a voice that is no Voice Library voice or clone\nof the workspace. `mismatches` lists each one as\n`{reason, detail, message}`. Nothing is started.\n\nWhen every concurrent line of your team is in use the answer is 429 with\n`code: concurrency_limit_exceeded`, a `retry_after` in seconds and a\n`Retry-After` header. The limit of a pay as you go team grows with its\ntotal top-ups, and burst admits sessions above it.\n\nWhen the session has no voice it can speak the answer is 422 with\n`code: voice_unavailable`: the agent's voice was deleted from the Voice\nLibrary or taken down since it was saved, or `overrides.voice.voice_id`\nnames a voice the agent's workspace cannot use. Select another voice.",
+        "description": "Start a conversation session with an agent and receive a join token for the\nsession transport (currently LiveKit WebRTC). Authenticate with an API key to\nstart sessions with any agent in your team; without credentials only agents\npublished as public are reachable, and when the agent restricts origins the\nrequest `Origin` must match its allowed origins.\n\nThis call only issues the join token. The conversation starts when a client\n(the web SDK or the widget) joins with it, so create a session when a user\nstarts a call, one per call. A session that no client joins before\n`expires_at` ends as `failed`.\n\n`overrides` is the agent config this session runs instead of the\npublished one, in the shape of `PATCH /v1/agent/agents/{agent_id}/config`\nwith the same rules: each section sent is laid over the published config,\nand a field left out keeps the agent's value. A session can override\n`prompt`, `voice`, `asr`, `conversation`, `guardrails`, `context`, `llm`\nand `tools.system_tools`. `variables`, `analysis`, `webhooks`,\n`knowledge_base` and the other `tools` fields are a 422: code that runs\nafter the call reads them from the published version. Sending only\n`prompt.first_message` speaks it as a fixed opener, only\n`prompt.first_message_prompt` generates the opener.\n\n`overrides.voice.additional_voices` replaces the agent's\n`voice.additional_voices` for this session, same shape: the session opens\nin its speaking language and may switch to each listed language, speaking\nit in its `voice_id`; `[]` keeps it in one language. A session that sets\n`overrides.voice.speaking_language` (or the deprecated `language`)\nwithout `overrides.voice.additional_voices` stays in that one language:\nthe agent's additional languages are not offered. A session that\noverrides `voice` or `asr` and ends up with additional languages is\nchecked as publishing checks the agent's: 422 with reason\n`incompatible_languages` and `problems` when its speech model, speech\nrecognition model or a language's voice cannot handle one of them.\n\nWith an API key every section is open. Overriding `llm.custom`,\n`llm.fallback` or `conversation.transfer_destinations` also needs the\n`agents:write` scope, else 403. Without credentials only\n`voice.voice_id` and `voice.speaking_language` can be overridden, each\nwhile the agent's `overrides_allowed` has `voice_id` or `language`, and\n`record_audio` and `llm_extra_body` are a 400.\n\nThe flat fields from before (`system_prompt`, `first_message*`,\n`voice_id`, `language`) and the top-level `timezone`, `record_audio` and\n`context` are deprecated and still accepted. One of them sent with the\nsection it belongs to is a 422.\n\nThe session detail returns the overrides the session ran with.\n\nAn agent whose `voice.engine` is `live3` with `voice.live3_fallback`\n`none` answers 422 with `reason: \"live3_setup_unsupported\"` when live3\ncannot run the session with its overrides applied: a\nlanguage live3 does not speak, one of live3's own voices with a language\nother than English, or a voice that is no Voice Library voice or clone\nof the workspace. `mismatches` lists each one as\n`{reason, detail, message}`. Nothing is started.\n\nWhen every concurrent line of your team is in use the answer is 429 with\n`code: concurrency_limit_exceeded`, a `retry_after` in seconds and a\n`Retry-After` header. The limit of a pay as you go team grows with its\ntotal top-ups, and burst admits sessions above it.\n\nWhen the session has no voice it can speak the answer is 422 with\n`code: voice_unavailable`: the agent's voice was deleted from the Voice\nLibrary or taken down since it was saved (the voice of one of its\n`voice.additional_voices` too), or `overrides.voice.voice_id` or an\nentry of `overrides.voice.additional_voices` names a voice the agent's\nworkspace cannot use. Select another voice.",
         "security": [
           {
             "BearerAuth": []
@@ -1877,6 +1877,9 @@
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/IncompatibleLanguagesEntity"
+                    },
                     {
                       "$ref": "#/components/schemas/Live3SetupUnsupportedMessage"
                     },
@@ -6251,7 +6254,7 @@
       },
       "patch": {
         "summary": "Update Draft Config",
-        "description": "Patch the draft configuration section by section; omitted sections keep\ntheir value. Changes only affect live sessions after the next publish.\n`prompt.system_prompt` is limited to 64000 tokens, fewer on a model that\nlists a smaller `max_system_prompt_tokens` (see List LLM Models), and\n32000 when the agent runs `realtime-1-mini` in realtime mode (422\nbeyond). Keeping it under 2000 tokens is recommended for latency and\ncost.\n`voice.voice_id` accepts any public voice model id.\n`voice.speaking_language` accepts any of the 52 supported ISO 639-1 codes\n(the same set the console offers, see the Voice & language docs); anything else is 422. `voice.expressive` (default `true`) enables richer\nexpressive delivery (emotion steering, laughter and sounds, pauses); off\nkeeps the standard delivery. The `asr` section configures speech\nrecognition. `asr.model` picks the model when `voice.engine` is `fish_tts`:\n`fish_audio:transcribe-stream-2` or `fish_audio:transcribe-stream-1` (Fish\nrealtime recognition, which also decides end of turn and whether the caller\nis interrupting), or `deepgram:nova-3`. Under `live3`, speech recognition\nis managed automatically by the platform. Its former id\n`fish_audio:transcribe-1-pro-realtime` is still accepted and reads back as\n`fish_audio:transcribe-stream-1`.\n`asr.multilingual` (default `false`) lets recognition follow callers who\nswitch language mid-call, off tells the recognizer to expect\n`voice.speaking_language` (models other than `deepgram:nova-3` may still\ntranscribe clear speech in another language). `asr.strict_language`\n(default `false`) enforces `voice.speaking_language` whatever\n`asr.multilingual` says: speech recognized as another language reaches the\nagent as `[unintelligible speech]`. Language is detected per utterance, so\na short or heavily accented phrase in the speaking language can\noccasionally be detected as another language and replaced too. Only\nenable it when you explicitly need to stop the agent from understanding\nother languages.\n`asr.keyterms` is a recognition\nvocabulary of up to 50 plain terms (brand names, product terms, personal\nnames), each at most 100 characters with no commas or semicolons. `[]`\nclears it and 20-50 focused terms work best.\n`voice.background_sound` sets a looping ambience the worker mixes under\nthe agent's voice: `preset` is `off` (default) or one of `office`,\n`call_center`, `restaurant`, `cafe`, `city_street`, `phone_line`, `phone_line_digital`,\n`custom`. `volume` (0-1, default 0.15) is the\nambience's gain relative to the voice. `custom_asset_id` names a clip\nuploaded through `POST /v1/agent/background-sounds`; required with\n`preset: \"custom\"`, refused otherwise (422). Replaces the whole object;\nan explicit null resets it to off. `tool_ids` and\n`knowledge_source_ids` replace their attachment lists wholesale and every\nid must resolve, else 422. The `knowledge_sources` list a config read\nreturns under `knowledge_base` is read-only (422 if sent): drop it before\nsending a read `knowledge_base` back. `llm.custom` points the agent at\nyour own OpenAI-compatible endpoint; mutually exclusive with `llm.model`, cleared\nwith an explicit null. Its `response_timeout_ms` (1000-60000, default\n10000 ms, i.e. 10 seconds, when not set) is how long each request waits\nfor the endpoint to start its response; omitted, the stored value is kept.\n`llm.fallback` sets what the agent tries after its\nmodel fails: `platform` (default), `manual` (`models` in order, 1 to 3)\nor `off`. In `manual`, each model and `primary` (the agent's own model)\ntake optional `ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5\nseconds, when not set) and `total_timeout_ms` (1000-120000, at least\n`ttft_timeout_ms` when both are set, no limit when not set), and the\nfirst model can set\n`parallel.kick_in_ms` (300-10000, default 1500) to run alongside the\nagent's own model.\n\nThe response is the draft as stored, which can differ from the request:\n- Every field comes back. Omitted fields keep their value or default.\n- `asr.keyterms` and `voice.pronunciation_dictionary_ids` are trimmed\n  and de-duplicated in order. `tool_ids` is de-duplicated in order.\n- A tool that was archived drops out of `tool_ids` at the next tools\n  write.\n- `conversation.interruption_ignore_phrases` collapses inner spaces and\n  drops case-insensitive duplicates.\n- `conversation.timezone`, transfer phone numbers and transfer text\n  fields are trimmed.\n- `conversation.eagerness` and `conversation.response_wait_ms` move\n  together. The wait wins when both are sent, and the tier is derived\n  from it.\n- `conversation.response_max_wait_ms: 0` reads back as `null`\n  (automatic).\n- `conversation.backchannel` keeps the fields you omit.\n  `strength: null` goes back to the speech engine's own setting.\n- `conversation.reengage` keeps the fields you omit, and\n  `conversation.reengage.schedule` reads back as\n  `conversation.reengage.steps`.\n- `conversation` also returns `reengage_enabled`, copied from\n  `reengage.enabled`. It is deprecated.\n- `knowledge_base.enabled` becomes `true` when you attach sources and\n  omit it.\n- `llm.custom.base_url` drops a trailing `/` and `/chat/completions`.\n  `llm.custom.model` is trimmed. Setting `llm.custom` resets `llm.model`\n  to the platform default.\n- Secrets read back as `has_secret`, and `llm.custom.api_key` as `null`.\n- `voice.voice_id` reads back as the name while the agent speaks one of\n  the `live3` voices. Switching `voice.engine` to `fish_tts` returns it\n  to the agent's Voice Library voice, and switching back to `live3`\n  restores the name. A new agent, and one still on the default voice\n  when it switches to `live3`, starts on `clara`.\n- `voice.live3_voice` is deprecated and mirrors that name capitalized\n  (`Clara`), `null` when `voice.voice_id` is a Voice Library voice.\n- `voice` also returns `keyterms`, `multilingual_asr` and `asr_model`\n  copied from `asr`. They are deprecated.\n- `config_hash` and `updated_at` are set by the server.\n\nCompare against this response, or against `config_hash`, rather than the\nrequest body. Publishing never rewrites these values.",
+        "description": "Patch the draft configuration section by section; omitted sections keep\ntheir value. Changes only affect live sessions after the next publish.\n`prompt.system_prompt` is limited to 64000 tokens, fewer on a model that\nlists a smaller `max_system_prompt_tokens` (see List LLM Models), and\n32000 when the agent runs `realtime-1-mini` in realtime mode (422\nbeyond). Keeping it under 2000 tokens is recommended for latency and\ncost.\n`voice.voice_id` accepts any public voice model id.\n`voice.speaking_language` accepts any of the 52 supported ISO 639-1 codes\n(the same set the console offers, see the Voice & language docs); anything else is 422.\n`voice.additional_voices` lists the languages, from the same codes,\nthe agent may switch to mid-call when the caller speaks or asks for one,\neach with the voice it speaks that language in:\n`{\"language\": \"es\", \"voice_id\": \"<voice-model-id>\"}`, both required. The\nagent starts in `voice.speaking_language` with `voice.voice_id`, and the\nvoice switches with the language. `voice_id` takes what `voice.voice_id`\ntakes; a `live3` voice name is refused while `voice.engine` is\n`fish_tts`. `[]` (the default) clears the list. A session created with\n`overrides.voice.speaking_language` and no\n`overrides.voice.additional_voices` speaks only that language and does\nnot switch to these; `overrides.voice.additional_voices` replaces them\nfor one session.\nWhile it is not empty `asr.multilingual` stays `true`, and publishing\nchecks every language against the speech model (`live3` speaks en, ja,\nzh, ko, es, fr, de and pt), the speech recognition model under\n`fish_tts` (`deepgram:nova-3` recognizes en, es, fr, de, hi, ru, pt, ja,\nit and nl alongside other languages; the Fish realtime models the eight\n`live3` languages) and each language's voice (the `live3` voices speak\nEnglish only, so on `live3` only the English entry can use one).\n`voice.expressive` (default `true`) enables richer\nexpressive delivery (emotion steering, laughter and sounds, pauses); off\nkeeps the standard delivery. The `asr` section configures speech\nrecognition. `asr.model` picks the model when `voice.engine` is `fish_tts`:\n`fish_audio:transcribe-stream-2` or `fish_audio:transcribe-stream-1` (Fish\nrealtime recognition, which also decides end of turn and whether the caller\nis interrupting), or `deepgram:nova-3`. Under `live3`, speech recognition\nis managed automatically by the platform. Its former id\n`fish_audio:transcribe-1-pro-realtime` is still accepted and reads back as\n`fish_audio:transcribe-stream-1`.\n`asr.multilingual` (default `false`) lets recognition follow callers who\nswitch language mid-call, off tells the recognizer to expect\n`voice.speaking_language` (models other than `deepgram:nova-3` may still\ntranscribe clear speech in another language). `asr.strict_language`\n(default `false`) enforces the agent's languages whatever\n`asr.multilingual` says: `voice.speaking_language`, and with\n`voice.additional_voices` also every additional language, all\nrecognized as usual; a session enforces the languages of the config it\nruns: with `overrides.voice.speaking_language` alone that language, with\n`overrides.voice.additional_voices` too, those languages. Speech\nrecognized as\nany other language reaches the agent as `[unintelligible speech]`.\nLanguage is detected per utterance, so a short or heavily accented phrase\nin one of the agent's languages can occasionally be detected as another\nlanguage and replaced too. Only\nenable it when you explicitly need to stop the agent from understanding\nother languages.\n`asr.keyterms` is a recognition\nvocabulary of up to 50 plain terms (brand names, product terms, personal\nnames), each at most 100 characters with no commas or semicolons. `[]`\nclears it and 20-50 focused terms work best.\n`voice.background_sound` sets a looping ambience the worker mixes under\nthe agent's voice: `preset` is `off` (default) or one of `office`,\n`call_center`, `restaurant`, `cafe`, `city_street`, `phone_line`, `phone_line_digital`,\n`custom`. `volume` (0-1, default 0.15) is the\nambience's gain relative to the voice. `custom_asset_id` names a clip\nuploaded through `POST /v1/agent/background-sounds`; required with\n`preset: \"custom\"`, refused otherwise (422). Replaces the whole object;\nan explicit null resets it to off. `tool_ids` and\n`knowledge_source_ids` replace their attachment lists wholesale and every\nid must resolve, else 422. The `knowledge_sources` list a config read\nreturns under `knowledge_base` is read-only (422 if sent): drop it before\nsending a read `knowledge_base` back. `llm.custom` points the agent at\nyour own OpenAI-compatible endpoint; mutually exclusive with `llm.model`, cleared\nwith an explicit null. Its `response_timeout_ms` (1000-60000, default\n10000 ms, i.e. 10 seconds, when not set) is how long each request waits\nfor the endpoint to start its response; omitted, the stored value is kept.\n`llm.fallback` sets what the agent tries after its\nmodel fails: `platform` (default), `manual` (`models` in order, 1 to 3)\nor `off`. In `manual`, each model and `primary` (the agent's own model)\ntake optional `ttft_timeout_ms` (500-30000, default 5000 ms, i.e. 5\nseconds, when not set) and `total_timeout_ms` (1000-120000, at least\n`ttft_timeout_ms` when both are set, no limit when not set), and the\nfirst model can set\n`parallel.kick_in_ms` (300-10000, default 1500) to run alongside the\nagent's own model.\n\nThe response is the draft as stored, which can differ from the request:\n- Every field comes back. Omitted fields keep their value or default.\n- `asr.keyterms` and `voice.pronunciation_dictionary_ids` are trimmed\n  and de-duplicated in order.\n- `voice.additional_voices` keeps the first entry of each language and\n  drops the entry in `voice.speaking_language`, also when a later write\n  makes one of them the speaking language, voice included. A `live3`\n  voice name in it reads back lowercase. `tool_ids` is de-duplicated in order.\n- A tool that was archived drops out of `tool_ids` at the next tools\n  write.\n- `conversation.interruption_ignore_phrases` collapses inner spaces and\n  drops case-insensitive duplicates.\n- `conversation.timezone`, transfer phone numbers and transfer text\n  fields are trimmed.\n- `conversation.eagerness` and `conversation.response_wait_ms` move\n  together. The wait wins when both are sent, and the tier is derived\n  from it.\n- `conversation.response_max_wait_ms: 0` reads back as `null`\n  (automatic).\n- `conversation.backchannel` keeps the fields you omit.\n  `strength: null` goes back to the speech engine's own setting.\n- `conversation.reengage` keeps the fields you omit, and\n  `conversation.reengage.schedule` reads back as\n  `conversation.reengage.steps`.\n- `conversation` also returns `reengage_enabled`, copied from\n  `reengage.enabled`. It is deprecated.\n- `knowledge_base.enabled` becomes `true` when you attach sources and\n  omit it.\n- `llm.custom.base_url` drops a trailing `/` and `/chat/completions`.\n  `llm.custom.model` is trimmed. Setting `llm.custom` resets `llm.model`\n  to the platform default.\n- Secrets read back as `has_secret`, and `llm.custom.api_key` as `null`.\n- `voice.voice_id` reads back as the name while the agent speaks one of\n  the `live3` voices. Switching `voice.engine` to `fish_tts` returns it\n  to the agent's Voice Library voice, and switching back to `live3`\n  restores the name. A new agent, and one still on the default voice\n  when it switches to `live3`, starts on `clara`.\n- `voice.live3_voice` is deprecated and mirrors that name capitalized\n  (`Clara`), `null` when `voice.voice_id` is a Voice Library voice.\n- `voice` also returns `keyterms`, `multilingual_asr` and `asr_model`\n  copied from `asr`. They are deprecated.\n- `config_hash` and `updated_at` are set by the server.\n\nCompare against this response, or against `config_hash`, rather than the\nrequest body. Publishing never rewrites these values.",
         "security": [
           {
             "BearerAuth": []
@@ -6563,7 +6566,7 @@
           {
             "lang": "bash",
             "label": "Update Draft Config",
-            "source": "curl --request PATCH \\\n  --url https://api.fish.audio/v1/agent/agents/<agent-id>/config \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"prompt\": {\n      \"system_prompt\": \"You are the receptionist for Fish Dental.\"\n    },\n    \"webhooks\": {\n      \"post_call\": [\n        {\n          \"url\": \"https://example.com/hooks/fish\",\n          \"secret\": \"<signing-secret>\"\n        }\n      ]\n    }\n  }'"
+            "source": "curl --request PATCH \\\n  --url https://api.fish.audio/v1/agent/agents/<agent-id>/config \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"prompt\": {\n      \"system_prompt\": \"You are the receptionist for Fish Dental.\"\n    },\n    \"voice\": {\n      \"voice_id\": \"<voice-model-id>\",\n      \"speaking_language\": \"en\",\n      \"additional_voices\": [\n        { \"language\": \"es\", \"voice_id\": \"<spanish-voice-model-id>\" }\n      ]\n    },\n    \"webhooks\": {\n      \"post_call\": [\n        {\n          \"url\": \"https://example.com/hooks/fish\",\n          \"secret\": \"<signing-secret>\"\n        }\n      ]\n    }\n  }'"
           }
         ],
         "operationId": "agents.config.update"
@@ -6917,7 +6920,7 @@
     "/v1/agent/agents/{agent_id}/publish": {
       "post": {
         "summary": "Publish Agent",
-        "description": "Freeze the current draft into an immutable version and make it the live\nconfiguration for new sessions. Each new version gets the next\nversion_number. If the draft already matches the live version, no version\nis created and the live version comes back with `created: false`. A publish\nthat creates a version is recorded, see List Deployments.\n\nThe response describes what was published:\n- `version_number` and `config_hash` identify the version.\n- `config` is the configuration exactly as published. Check your\n  read-back against it, not against the request you sent.\n- `created` tells whether this call made a new version.\n\nPublishing copies the draft as it is stored. It does not change any field.\nWrites do normalize some values, see Update Draft Config.\n\nThe body is optional:\n- `expected_config_hash` publishes only while the draft still has that\n  config_hash. Take it from Get Draft Config or Update Draft Config. On a\n  mismatch the call returns 409 with `reason: \"draft_changed\"` and the\n  draft's current `config_hash`. Nothing is written.\n- `config` applies draft changes first, in the same shape as Update Draft\n  Config. The changes and the publish are one atomic step. If either fails,\n  the draft stays as it was.\n- With both, `expected_config_hash` is checked against the draft before\n  `config` is applied.\n- `version_title` and `version_description` label a new version.\n\nAn agent whose `voice.engine` is `live3` with `voice.live3_fallback`\n`none` is not published when live3 cannot run its draft: 422 with\n`reason: \"live3_setup_unsupported\"` when the language is not one live3\nspeaks, one of live3's own voices meets a language other than English,\nor the voice is no Voice Library voice or clone of the workspace.\n`mismatches` lists each one as `{reason, detail, message}`. Nothing is\nwritten.",
+        "description": "Freeze the current draft into an immutable version and make it the live\nconfiguration for new sessions. Each new version gets the next\nversion_number. If the draft already matches the live version, no version\nis created and the live version comes back with `created: false`. A publish\nthat creates a version is recorded, see List Deployments.\n\nThe response describes what was published:\n- `version_number` and `config_hash` identify the version.\n- `config` is the configuration exactly as published. Check your\n  read-back against it, not against the request you sent.\n- `created` tells whether this call made a new version.\n\nPublishing copies the draft as it is stored. It does not change any field.\nWrites do normalize some values, see Update Draft Config.\n\nThe body is optional:\n- `expected_config_hash` publishes only while the draft still has that\n  config_hash. Take it from Get Draft Config or Update Draft Config. On a\n  mismatch the call returns 409 with `reason: \"draft_changed\"` and the\n  draft's current `config_hash`. Nothing is written.\n- `config` applies draft changes first, in the same shape as Update Draft\n  Config. The changes and the publish are one atomic step. If either fails,\n  the draft stays as it was.\n- With both, `expected_config_hash` is checked against the draft before\n  `config` is applied.\n- `version_title` and `version_description` label a new version.\n\nAn agent with `voice.additional_voices` publishes only when its speech\nmodel, speech recognition model and each language's voice handle every\none of its languages (see Update Draft Config). Otherwise the call returns 422 with\n`reason: \"incompatible_languages\"` and `problems`, one entry per language\nand what blocks it, so a language blocked by two of them has two entries:\n`field` (`voice.speaking_language` or `voice.additional_voices`),\n`language`, `blocked_by` (`engine`, `asr_model` or `voice`), `blocker`\n(the engine, the `asr.model` the agent runs as Get Draft Config reads it,\nor the voice name in the way) and a readable `message`. Nothing is\npublished and the draft, including changes sent in `config`, stays as it\nwas.\n\nAn agent whose `voice.engine` is `live3` with `voice.live3_fallback`\n`none` is not published when live3 cannot run its draft: 422 with\n`reason: \"live3_setup_unsupported\"` when the language is not one live3\nspeaks, one of live3's own voices meets a language other than English,\nor the voice is no Voice Library voice or clone of the workspace.\n`mismatches` lists each one as `{reason, detail, message}`. Nothing is\nwritten.",
         "security": [
           {
             "BearerAuth": []
@@ -7164,6 +7167,9 @@
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/IncompatibleLanguagesEntity"
+                    },
                     {
                       "$ref": "#/components/schemas/Live3SetupUnsupportedMessage"
                     },
@@ -24293,6 +24299,9 @@
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/IncompatibleLanguagesEntity"
+                    },
                     {
                       "$ref": "#/components/schemas/Live3SetupUnsupportedMessage"
                     },
@@ -45039,6 +45048,84 @@
         "title": "SessionCampaign",
         "type": "object"
       },
+      "AgentAdditionalVoice": {
+        "additionalProperties": false,
+        "description": "One language the agent may switch to mid-call and the voice it speaks\nit in.",
+        "properties": {
+          "language": {
+            "description": "A language the agent may switch to mid-call. Same codes as voice.speaking_language.",
+            "enum": [
+              "en",
+              "ja",
+              "zh",
+              "ko",
+              "es",
+              "fr",
+              "de",
+              "pt",
+              "it",
+              "nl",
+              "ar",
+              "hi",
+              "id",
+              "tr",
+              "ru",
+              "bg",
+              "sr",
+              "hr",
+              "cs",
+              "sk",
+              "pl",
+              "uk",
+              "ro",
+              "hu",
+              "el",
+              "sv",
+              "da",
+              "no",
+              "fi",
+              "et",
+              "lv",
+              "lt",
+              "ca",
+              "he",
+              "fa",
+              "ur",
+              "kk",
+              "ka",
+              "hy",
+              "bn",
+              "ta",
+              "te",
+              "kn",
+              "mr",
+              "gu",
+              "pa",
+              "ne",
+              "th",
+              "vi",
+              "ms",
+              "tl",
+              "af"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "voice_id": {
+            "description": "The voice the agent speaks this language in, as voice.voice_id takes it: a Voice Library voice or one of your clones by id, or with engine live3 one of the speech model's own voices by its lowercase name (clara, ...), which speak English only. A name is rejected while the engine is fish_tts. When the session runs on Fish TTS a name speaks its Voice Library counterpart. An id your workspace cannot use is rejected with 422 when it is set, as for voice.voice_id.",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Voice Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "language",
+          "voice_id"
+        ],
+        "title": "AgentAdditionalVoice",
+        "type": "object"
+      },
       "AgentBackchannelPatch": {
         "additionalProperties": false,
         "properties": {
@@ -46275,7 +46362,7 @@
               }
             ],
             "default": null,
-            "description": "Enforces voice.speaking_language whatever multilingual says: speech recognized as another language reaches the agent as [unintelligible speech]. Language is detected per utterance, so a short or heavily accented phrase in the speaking language can occasionally be detected as another language and replaced too. With deepgram:nova-3, speech in another language is usually not transcribed at all. Only enable it when you explicitly need to stop the agent from understanding other languages.",
+            "description": "Enforces the agent's languages whatever multilingual says: voice.speaking_language, and with voice.additional_voices also every additional language, all recognized as usual (multilingual stays on); a session enforces the languages of the config it runs: with overrides.voice.speaking_language alone that language, with overrides.voice.additional_voices too, those languages. Speech recognized as any other language reaches the agent as [unintelligible speech]. Language is detected per utterance, so a short or heavily accented phrase in one of the agent's languages can occasionally be detected as another language and replaced too. With deepgram:nova-3, speech in another language is usually not transcribed at all. Only enable it when you explicitly need to stop the agent from understanding other languages.",
             "title": "Strict Language"
           },
           "keyterms": {
@@ -47175,6 +47262,23 @@
             "default": null,
             "title": "Speaking Language"
           },
+          "additional_voices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AgentAdditionalVoice"
+                },
+                "maxItems": 52,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Languages the agent may switch to mid-call besides voice.speaking_language, which it starts in, each with the voice it speaks that language in: when the call switches language, the voice switches too. Both language and voice_id are required in every entry. Written lists keep the first entry of each language and never contain voice.speaking_language: setting the speaking language to one of them takes that entry, voice included, out of the list. While the list is not empty, asr.multilingual is on, and publishing checks that the speech model and the speech recognition model handle every language and that each language's voice speaks it: the live3 speech model's own voices only for English (422 with reason `incompatible_languages` otherwise). Default `[]` leaves language as it was: on fish_tts the agent still follows a caller who speaks another language, in the same voice, and on live3 a call stays in one language. A session created with overrides.voice.speaking_language and no overrides.voice.additional_voices speaks only that language and does not switch to these; overrides.voice.additional_voices replaces them for one session. A session that overrides voice or asr is checked on the languages it ends up with.",
+            "title": "Additional Voices"
+          },
           "expressive": {
             "anyOf": [
               {
@@ -47232,7 +47336,7 @@
               }
             ],
             "default": null,
-            "description": "Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech model on the call: it listens while it speaks and takes turns on its own. It speaks English, and in a Voice Library voice or a clone also Japanese, Chinese, Korean, Spanish, French, German and Portuguese (ja, zh, ko, es, fr, de, pt). The speech model's own voices are English: an agent on one of them runs sessions in another language on fish_tts, and so does every agent for a session in a language outside these eight. fish_tts speaks the model's text through Fish TTS in the agent's voice, and is what agents from before the engine existed run. While the engine is live3, speech recognition is managed automatically by the platform, and switching to live3 turns asr.multilingual on unless the same patch sets it. An agent still on the default voice also starts on the speech model's voice Clara at the switch, unless it had one of the speech model's voices before or the same patch picks a voice. An agent with a voice of its own keeps speaking it.",
+            "description": "Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech model on the call: it listens while it speaks and takes turns on its own. It speaks English, and in a Voice Library voice or a clone also Japanese, Chinese, Korean, Spanish, French, German and Portuguese (ja, zh, ko, es, fr, de, pt). The speech model's own voices are English: an agent on one of them runs sessions in another language on fish_tts, and so does every agent for a session in a language outside these eight. fish_tts speaks the model's text through Fish TTS in the agent's voice, and is what agents from before the engine existed run. While the engine is live3, speech recognition is managed automatically by the platform, and switching to live3 turns asr.multilingual on unless the same patch sets it. While voice.additional_voices is not empty, asr.multilingual stays on, whatever the patch sets. An agent still on the default voice also starts on the speech model's voice Clara at the switch, unless it had one of the speech model's voices before or the same patch picks a voice. An agent with a voice of its own keeps speaking it.",
             "title": "Engine"
           },
           "live3_prompt": {
@@ -47437,6 +47541,137 @@
           "message"
         ],
         "title": "ErrorMessage",
+        "type": "object"
+      },
+      "IncompatibleLanguagesEntity": {
+        "description": "422 from publish, when the agent has voice.additional_voices, and from\nsession creation, when the session overrides `voice` or `asr` and the\nconfig it runs, those overrides laid over the published one, has\nvoice.additional_voices: the speech model, the speech recognition model\nor a language's voice cannot handle one of its languages. `field` names\nthe config field. One problem per language and blocker, so a language two\nof them block appears twice.",
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "reason": {
+            "const": "incompatible_languages",
+            "title": "Reason",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/LanguageProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "message",
+          "problems"
+        ],
+        "title": "IncompatibleLanguagesEntity",
+        "type": "object"
+      },
+      "LanguageProblem": {
+        "description": "One language the agent's configuration cannot handle, and what blocks it.",
+        "properties": {
+          "field": {
+            "enum": [
+              "voice.speaking_language",
+              "voice.additional_voices"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "en",
+              "ja",
+              "zh",
+              "ko",
+              "es",
+              "fr",
+              "de",
+              "pt",
+              "it",
+              "nl",
+              "ar",
+              "hi",
+              "id",
+              "tr",
+              "ru",
+              "bg",
+              "sr",
+              "hr",
+              "cs",
+              "sk",
+              "pl",
+              "uk",
+              "ro",
+              "hu",
+              "el",
+              "sv",
+              "da",
+              "no",
+              "fi",
+              "et",
+              "lv",
+              "lt",
+              "ca",
+              "he",
+              "fa",
+              "ur",
+              "kk",
+              "ka",
+              "hy",
+              "bn",
+              "ta",
+              "te",
+              "kn",
+              "mr",
+              "gu",
+              "pa",
+              "ne",
+              "th",
+              "vi",
+              "ms",
+              "tl",
+              "af"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "blocked_by": {
+            "enum": [
+              "engine",
+              "asr_model",
+              "voice"
+            ],
+            "title": "Blocked By",
+            "type": "string"
+          },
+          "blocker": {
+            "description": "The engine (voice.engine, or realtime), the asr.model id the agent runs or the Live 3 voice name that language is set to.",
+            "title": "Blocker",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "language",
+          "blocked_by",
+          "blocker",
+          "message"
+        ],
+        "title": "LanguageProblem",
         "type": "object"
       },
       "Live3SetupMismatchEntity": {
@@ -52106,7 +52341,7 @@
           },
           "strict_language": {
             "default": false,
-            "description": "Enforces voice.speaking_language whatever multilingual says: speech recognized as another language reaches the agent as [unintelligible speech]. Language is detected per utterance, so a short or heavily accented phrase in the speaking language can occasionally be detected as another language and replaced too. With deepgram:nova-3, speech in another language is usually not transcribed at all. Only enable it when you explicitly need to stop the agent from understanding other languages.",
+            "description": "Enforces the agent's languages whatever multilingual says: voice.speaking_language, and with voice.additional_voices also every additional language, all recognized as usual (multilingual stays on); a session enforces the languages of the config it runs: with overrides.voice.speaking_language alone that language, with overrides.voice.additional_voices too, those languages. Speech recognized as any other language reaches the agent as [unintelligible speech]. Language is detected per utterance, so a short or heavily accented phrase in one of the agent's languages can occasionally be detected as another language and replaced too. With deepgram:nova-3, speech in another language is usually not transcribed at all. Only enable it when you explicitly need to stop the agent from understanding other languages.",
             "title": "Strict Language",
             "type": "boolean"
           },
@@ -52349,6 +52584,14 @@
             "title": "Speaking Language",
             "type": "string"
           },
+          "additional_voices": {
+            "description": "Languages the agent may switch to mid-call besides voice.speaking_language, which it starts in, each with the voice it speaks that language in: when the call switches language, the voice switches too. Both language and voice_id are required in every entry. Written lists keep the first entry of each language and never contain voice.speaking_language: setting the speaking language to one of them takes that entry, voice included, out of the list. While the list is not empty, asr.multilingual is on, and publishing checks that the speech model and the speech recognition model handle every language and that each language's voice speaks it: the live3 speech model's own voices only for English (422 with reason `incompatible_languages` otherwise). Default `[]` leaves language as it was: on fish_tts the agent still follows a caller who speaks another language, in the same voice, and on live3 a call stays in one language. A session created with overrides.voice.speaking_language and no overrides.voice.additional_voices speaks only that language and does not switch to these; overrides.voice.additional_voices replaces them for one session. A session that overrides voice or asr is checked on the languages it ends up with.",
+            "items": {
+              "$ref": "#/components/schemas/AgentAdditionalVoice"
+            },
+            "title": "Additional Voices",
+            "type": "array"
+          },
           "expressive": {
             "default": false,
             "title": "Expressive",
@@ -52373,7 +52616,7 @@
           },
           "engine": {
             "default": "fish_tts",
-            "description": "Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech model on the call: it listens while it speaks and takes turns on its own. It speaks English, and in a Voice Library voice or a clone also Japanese, Chinese, Korean, Spanish, French, German and Portuguese (ja, zh, ko, es, fr, de, pt). The speech model's own voices are English: an agent on one of them runs sessions in another language on fish_tts, and so does every agent for a session in a language outside these eight. fish_tts speaks the model's text through Fish TTS in the agent's voice, and is what agents from before the engine existed run. While the engine is live3, speech recognition is managed automatically by the platform, and switching to live3 turns asr.multilingual on unless the same patch sets it. An agent still on the default voice also starts on the speech model's voice Clara at the switch, unless it had one of the speech model's voices before or the same patch picks a voice. An agent with a voice of its own keeps speaking it.",
+            "description": "Speech engine. live3 (the default for new agents) puts the Fish full-duplex speech model on the call: it listens while it speaks and takes turns on its own. It speaks English, and in a Voice Library voice or a clone also Japanese, Chinese, Korean, Spanish, French, German and Portuguese (ja, zh, ko, es, fr, de, pt). The speech model's own voices are English: an agent on one of them runs sessions in another language on fish_tts, and so does every agent for a session in a language outside these eight. fish_tts speaks the model's text through Fish TTS in the agent's voice, and is what agents from before the engine existed run. While the engine is live3, speech recognition is managed automatically by the platform, and switching to live3 turns asr.multilingual on unless the same patch sets it. While voice.additional_voices is not empty, asr.multilingual stays on, whatever the patch sets. An agent still on the default voice also starts on the speech model's voice Clara at the switch, unless it had one of the speech model's voices before or the same patch picks a voice. An agent with a voice of its own keeps speaking it.",
             "enum": [
               "fish_tts",
               "live3"
