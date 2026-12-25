@@ -10,7 +10,9 @@ Everything the SDKs do rides a small, versioned wire protocol: two JSON message 
 <Note>
   This is an escape hatch. For web and React apps, use the [Web
   SDK](/agents/deploy/web-sdk) or [React SDK](/agents/deploy/react-sdk)
-  instead. They implement everything below (connection, reconnection, message
+  instead. For mobile apps, use the [iOS](/agents/deploy/ios),
+  [Android](/agents/deploy/android) or [React
+  Native](/agents/deploy/react-native) SDK. They implement everything below (connection, reconnection, message
   parsing, tool dispatch) and stay current as the protocol evolves.
 </Note>
 
@@ -112,23 +114,39 @@ room.on(RoomEvent.DataReceived, (payload, participant, kind, topic) => {
 room.registerTextStreamHandler('lk.transcription', async (reader, participant) => {
   const segmentId = reader.info.attributes?.['lk.segment_id'];
   const isUser = participant.identity === room.localParticipant.identity;
-  const text = await reader.readAll(); // resolves when the stream closes
+  let text = '';
+  let complete = true;
+  try {
+    for await (const chunk of reader) text += chunk;
+  } catch {
+    complete = false; // the stream was cut off; keep what arrived
+  }
   // An agent segment is final once its stream closes; a user segment carries a flag
-  const isFinal = !isUser || reader.info.attributes?.['lk.transcription_final'] === 'true';
+  const flagged = reader.info.attributes?.['lk.transcription_final'] === 'true';
+  const isFinal = !isUser || (complete && flagged);
 });
 
 // Agent state and readiness: sticky participant attributes
 let markAgentReady = () => {};
-const agentReady = new Promise<void>((resolve) => (markAgentReady = resolve));
+let failAgentReady = (error: Error) => {};
+const agentReady = new Promise<void>((resolve, reject) => {
+  markAgentReady = resolve;
+  failAgentReady = reject;
+});
+let readyFallback: ReturnType<typeof setTimeout> | undefined;
 
 function readAgentAttributes(attributes: Record<string, string>) {
-  if (attributes['lk.agent.state']) console.log(attributes['lk.agent.state']);
   if (attributes['fish.agent.ready']) markAgentReady();
+  if (attributes['lk.agent.state']) {
+    console.log(attributes['lk.agent.state']);
+    readyFallback ??= setTimeout(markAgentReady, 8000);
+  }
 }
 room.on(RoomEvent.ParticipantConnected, (p) => readAgentAttributes(p.attributes));
 room.on(RoomEvent.ParticipantAttributesChanged, (changed, participant) => {
   if (!participant.isLocal) readAgentAttributes(changed);
 });
+room.on(RoomEvent.Disconnected, () => failAgentReady(new Error('The call has ended')));
 
 // Audio readiness: 'pending' until the agent's speech plays, then a timestamp
 let audioReadyAt: number | undefined;
@@ -136,7 +154,9 @@ function reportAudioReadiness() {
   room.localParticipant
     .setAttributes({ 'fish.client.audio_ready': String(audioReadyAt ?? 'pending') })
     .catch(console.warn);
-  if (audioReadyAt) send({ type: 'client.audio_ready', at: audioReadyAt });
+  if (audioReadyAt) {
+    send({ type: 'client.audio_ready', at: audioReadyAt }).catch(console.warn);
+  }
 }
 room.on(RoomEvent.Reconnected, reportAudioReadiness);
 
@@ -148,11 +168,15 @@ room.on(RoomEvent.TrackSubscribed, (track, publication) => {
   element.addEventListener(
     'playing',
     () => {
+      if (audioReadyAt) return; // report once, also after a reconnect
       audioReadyAt = Date.now();
       reportAudioReadiness();
     },
     { once: true },
   );
+});
+room.on(RoomEvent.TrackUnsubscribed, (track) => {
+  track.detach().forEach((element) => element.remove());
 });
 
 // Now connect, using `livekit_url` and `token` from the
@@ -160,6 +184,9 @@ room.on(RoomEvent.TrackSubscribed, (track, publication) => {
 await room.connect(livekitUrl, token);
 if (!audioReadyAt) reportAudioReadiness();
 room.remoteParticipants.forEach((p) => readAgentAttributes(p.attributes));
+setTimeout(() => {
+  if (room.remoteParticipants.size === 0) room.disconnect(); // no agent joined
+}, 15000);
 await room.localParticipant.setMicrophoneEnabled(true);
 
 // Client events: publish JSON on the `client-event` topic
@@ -170,7 +197,7 @@ function send(event: object) {
   );
 }
 
-await agentReady; // an event sent before the agent is listening is lost
+await agentReady; // an event sent before this can be lost
 await send({ type: 'user.message', text: "What's my balance?" });
 ```
 
@@ -178,13 +205,13 @@ await send({ type: 'user.message', text: "What's my balance?" });
 
 Two sticky attributes tell each side when the other is ready. Timestamps are in epoch milliseconds.
 
-**`fish.agent.ready`** is set by the agent once it can receive your events. Queue everything you publish on `client-event` until then, except `client.audio_ready`: a message sent before the agent is listening is lost. Show the call as connected on this signal too. `lk.agent.state` appears first and only shows that the agent joined. If the state is there but `fish.agent.ready` has not followed after 8 seconds, treat the agent as ready. If no agent joins within 15 seconds, end the call.
+**`fish.agent.ready`** is set by the agent once it can receive your events. Queue everything you publish on `client-event` until then, except `client.audio_ready`: a message sent before it can be lost. Show the call as connected on this signal too. `lk.agent.state` appears first and only shows that the agent joined. If the state is there but `fish.agent.ready` has not followed after 8 seconds, treat the agent as ready. If no agent joins within 15 seconds, end the call.
 
 **`fish.client.audio_ready`** is set by you, so the agent does not speak its opening line before the user can hear it:
 
-1. Set it to `pending` as soon as the room is connected. The agent then holds its opening line for a limited time.
-2. When the agent's microphone-source track is playing, set it to the current time and send [`client.audio_ready`](#client-events-client-event) with the same value. In a browser, playback can be blocked until the user interacts with the page. In a native app, report as soon as the track is subscribed.
-3. After a reconnect, set the attribute again: a full reconnect drops the attributes you set.
+1. Set it to `pending` as soon as the room is connected. On Android, wait for the `Connected` event: an attribute set before it is dropped. The agent then holds its opening line for a limited time.
+2. When the agent's microphone-source track is playing, set it to the current time and send [`client.audio_ready`](#client-events-client-event) with the same value. If the browser blocks playback, call `room.startAudio()` from a click handler. In a native app, report as soon as the track is subscribed.
+3. After a reconnect, set the attribute again to the same value, because a full reconnect drops the attributes you set. Read the agent's attributes again too.
 
 Send both forms. LiveKit delays attribute updates from a participant that has not published a track, such as a session with the microphone off, while the message arrives at once.
 
@@ -193,7 +220,11 @@ Send both forms. LiveKit delays attribute updates from a participant that has no
 You can describe the microphone by setting `fish.client.audio_input` to a JSON string. Update it when the microphone changes, and set it again after a reconnect. Never put the raw device label in it.
 
 ```json fish.client.audio_input
-{ "micClass": "headset", "echoCancellation": true, "sampleRate": 48000 }
+{
+  "micClass": "headset",
+  "echoCancellation": true,
+  "sampleRate": 48000
+}
 ```
 
 | Field                                                                       | Type    | Notes                                                                                                      |
@@ -239,7 +270,12 @@ These events are on by default and their payloads travel to the end user's clien
 ### `error`
 
 ```json error
-{ "type": "error", "code": "provider_error", "stage": "llm", "recovered": false }
+{
+  "type": "error",
+  "code": "provider_error",
+  "stage": "llm",
+  "recovered": false
+}
 ```
 
 `code` is a coarse category only: `provider_error` (an upstream model or voice provider failed) or `internal_error` (the runtime failed). The message deliberately carries no raw error detail.
@@ -249,7 +285,7 @@ These events are on by default and their payloads travel to the end user's clien
 | `stage`     | string  | Optional. What failed: `llm`, `stt`, `tts`, or `runtime` (the platform's own code)                                                                              |
 | `recovered` | boolean | Optional. `true`: the agent still answers this turn by itself, so a light "retrying" hint is enough. `false`: the turn is lost and the user has to say it again |
 
-An `error` never means the session has ended. Only `session.ended` or a disconnect does.
+An `error` never means the session has ended. See [Detect the end of a call](#detect-the-end-of-a-call).
 
 ### `session.ended`
 
@@ -257,9 +293,14 @@ An `error` never means the session has ended. Only `session.ended` or a disconne
 { "type": "session.ended", "reason": "conversation_timeout" }
 ```
 
-Sent once, right before the server ends the call (before the agent leaves the room or the room is deleted), so a client learns the cause instead of inferring it from the disconnect. `reason` is `user_hangup` (the user hung up, or a backend ended the session through the API, which the session record shows as `api_hangup`), `agent_hangup` (the agent hung up or the workflow reached an end node), `conversation_timeout` (the session reached its maximum duration), `escalated` (the call was transferred to a human), `llm_endpoint_failure` (from 0.4.0: a [custom LLM](/agents/build/custom-llm) failed repeatedly and the agent hung up), or `internal_error` (from 1.0.0: the runtime itself failed and closed the session, for example its process was stopped for exceeding its memory limit). The values match `end_reason` on the [session record](/agents/monitor/conversation-history#status-and-end-reason); treat the set as open, per the [compatibility rules](#compatibility-rules). A call that drops without this message has no announced reason: the SDKs report `connection_lost` once reconnection fails.
+Sent once, right before the server ends the call (before the agent leaves the room or the room is deleted), so a client learns the cause instead of inferring it from the disconnect. `reason` is `user_hangup` (the user hung up, or a backend ended the session through the API, which the session record shows as `api_hangup`), `agent_hangup` (the agent hung up or the workflow reached an end node), `conversation_timeout` (the session reached its maximum duration), `escalated` (the call was transferred to a human), `llm_endpoint_failure` (from 0.4.0: a [custom LLM](/agents/build/custom-llm) failed repeatedly and the agent hung up), or `internal_error` (from 1.0.0: the runtime itself failed and closed the session, for example its process was stopped for exceeding its memory limit). The other values match `end_reason` on the [session record](/agents/monitor/conversation-history#status-and-end-reason). The set is open: if you don't recognize a `reason`, ignore the message and rely on the disconnect.
 
-When you end the call yourself, with `user.hangup` or through the API, the connection can close before this message arrives. Don't wait for it.
+### Detect the end of a call
+
+- **You hang up**: send `user.hangup`, then leave the room. The connection can close before `session.ended` arrives, so don't wait for it. The reason is `user_hangup`.
+- **`session.ended` arrives**: keep its `reason`. The room usually closes right after. Leave it yourself if it is still open after 10 seconds.
+- **The agent leaves, or the room is deleted or closed, with no `session.ended`**: end the call. The SDKs report `agent_hangup`. A reconnect also clears the participant list for a moment, so check that the room is still connected before you act on a missing agent.
+- **The connection drops and cannot be restored**: the SDKs report `connection_lost`.
 
 ## Client events: `client-event`
 
@@ -279,7 +320,7 @@ Publish these on the `client-event` topic. The agent ignores malformed JSON and 
 ```
 
 ```json client.audio_ready
-{ "type": "client.audio_ready", "at": 1798202568797 }
+{ "type": "client.audio_ready", "at": 1767225600000 }
 ```
 
 ```json client_tool.result
@@ -291,7 +332,7 @@ Publish these on the `client-event` topic. The agent ignores malformed JSON and 
 ```
 
 - `user.message` gets **no server echo**: you already hold the text, so render the bubble locally. Add `"audio": false` to have the agent answer that turn in text only: no speech is synthesized and the reply arrives over transcription. When the field is absent the agent speaks as usual; note the web SDK's `sendUserMessage` sends `"audio": false` unless called with `audio: true`.
-- `client_tool.result` may carry `result` (any JSON value) or `"isError": true` to report the tool as failed to the model. Results for unknown or already-settled `callId`s are ignored. Keep the serialized message under about 60 KB: the data channel rejects larger packets.
+- `client_tool.result` may carry `result` (any JSON value). Add `"isError": true` to report the tool as failed to the model, with a short reason in `result`. Results for unknown or already-settled `callId`s are ignored. Keep the serialized message under about 60 KB: the data channel rejects larger packets. If a result is too large, report it as an error instead.
 
 ## Transcription and agent state
 
@@ -299,7 +340,7 @@ These ride the transport's built-in mechanisms rather than custom messages.
 
 **Transcription** arrives as [text streams](https://docs.livekit.io/home/client/data/text-streams/) on the `lk.transcription` topic. Segments are identified by the `lk.segment_id` stream attribute; `lk.transcription_final: "true"` marks a user segment as final, and an agent segment is final when its stream closes. Roles are distinguished by sender identity: the user's segments are sent under the user's own participant identity, the agent's under the agent participant.
 
-- Agent segments stream incrementally, paced to audio playback. An interrupted segment closes containing only the words actually spoken; there is no residual text.
+- Agent segments stream incrementally, usually paced to audio playback. Text-only replies and fixed lines can arrive all at once. An interrupted segment closes containing only the words actually spoken; there is no residual text.
 - User segments are interim until final; each interim update **replaces the entire segment text** under the same segment id.
 
 **Agent state** is published as the sticky `lk.agent.state` [participant attribute](https://docs.livekit.io/home/client/state/participant-attributes/) with values `initializing`, `idle`, `listening`, `thinking`, and `speaking`. Sticky means a client that connects late or reconnects reads the current value immediately. The SDKs derive their three public modes from this attribute plus transcript segment open/close.
