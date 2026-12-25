@@ -1252,7 +1252,7 @@
           {
             "in": "query",
             "name": "call_sid",
-            "description": "Exact-match carrier call id (Twilio's CallSid on inbound calls through a Twilio number), the call_sid the conversation_init request carries, for finding the session behind that request.",
+            "description": "Exact-match carrier call id (Twilio's CallSid on calls through a Twilio number), the call_sid the conversation_init request carries, for finding the session behind that request.",
             "required": false,
             "schema": {
               "anyOf": [
@@ -32910,7 +32910,7 @@
     "/v1/agent/integration-providers": {
       "get": {
         "summary": "List Integration Providers",
-        "description": "List the third-party providers an agent can connect to: how each one\nauthenticates, what the token form asks for, the tools it adds to an agent\nand the options it offers. A provider with a `credential` takes a pasted\ntoken; one without it connects in the dashboard, through OAuth or, for a\nremote MCP server (`auth_kind` `mcp`), by its address. An MCP server lists\nits own tools, so `tools` is empty for it here. The catalogue is short, so\nit comes back in one page: `has_more` is always false.",
+        "description": "List the third-party providers an agent can connect to: how each one\nauthenticates, what the token form asks for, the tools it adds to an agent\nand the options it offers. `auth_kind` is how a new connection is made.\nWith `api_key` or `bearer_token` you paste a token in Create Integration\nConnection, and `credential` says what the token form asks for. With\n`oauth2_authorization_code` the user signs in at the provider, which you\nstart with Create Integration Authorization. A remote MCP server\n(`auth_kind` `mcp`) connects in the dashboard, by its address, and lists\nits own tools, so `tools` is empty for it here. A provider that moved from\na token to OAuth keeps its `credential`, for the connections that were\nmade with a token: they keep working and can still replace it. The\ncatalogue is short, so it comes back in one page: `has_more` is always\nfalse.",
         "security": [
           {
             "BearerAuth": []
@@ -33331,7 +33331,7 @@
       },
       "post": {
         "summary": "Create Integration Connection",
-        "description": "Connect a provider with a token you paste: Cal.com or Calendly. Fish checks\nthe token with the provider first, read-only, and stores it encrypted only\nif the check passes. The connection is created in `workspace_id`, or in the\ndefault workspace of the API key's owner when you leave it out, and comes\nback without the token. A `workspace_id` that is not one of your team's\nreturns 404.\n\nOnly providers that take a token can be created here: Cal.com and\nCalendly. Google Calendar connects through OAuth; connect it in the\ndashboard (asking for it here returns 422 with reason `oauth_provider`).\nA `provider_key` Fish does not know also returns 422, as does a token the\nprovider refuses: the response carries `reason` (for example\n`not_connected` or `missing_scope`) and a `message` you can show.\n\nEach team can make 30 of these calls per minute; the 31st within the same\nminute returns 429 and the count starts again the next minute.",
+        "description": "Connect a provider with a token you paste, such as Calendly. Fish checks\nthe token with the provider first, read-only, and stores it encrypted only\nif the check passes. The connection is created in `workspace_id`, or in the\ndefault workspace of the API key's owner when you leave it out, and comes\nback without the token. A `workspace_id` that is not one of your team's\nreturns 404.\n\nOnly a provider whose `auth_kind` in List Integration Providers is\n`api_key` or `bearer_token` can be created here. Google Calendar and\nCal.com connect through OAuth: start them with Create Integration\nAuthorization (asking for one here returns 422 with reason\n`oauth_provider`). A Cal.com connection that was made with an API key\nkeeps working, and Replace Integration Connection Token still takes a new\nkey for it.\nA `provider_key` Fish does not know also returns 422, as does a token the\nprovider refuses: the response carries `reason` (for example\n`not_connected` or `missing_scope`) and a `message` you can show.\n\nEach team can make 30 of these calls per minute; the 31st within the same\nminute returns 429 and the count starts again the next minute.",
         "security": [
           {
             "BearerAuth": []
@@ -33683,7 +33683,7 @@
           {
             "lang": "bash",
             "label": "Create Integration Connection",
-            "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/agent/integration-connections \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"provider_key\": \"calcom\",\n    \"name\": \"Front desk calendar\",\n    \"credential\": \"your-cal-com-api-key\"\n  }'"
+            "source": "curl --request POST \\\n  --url https://api.fish.audio/v1/agent/integration-connections \\\n  --header 'Authorization: Bearer <token>' \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"provider_key\": \"calendly\",\n    \"name\": \"Front desk calendar\",\n    \"credential\": \"your-calendly-personal-access-token\"\n  }'"
           }
         ],
         "operationId": "agents.integrations.connections.create"
@@ -42583,6 +42583,7 @@
       },
       "post": {
         "summary": "Create Model for Users via API",
+        "description": "Send multipart/form-data with one binary voices part per clip. Let the\nHTTP client set the multipart boundary. A 415 means the request was\nrejected before creation. Correct the encoding before resubmitting.",
         "security": [
           {
             "BearerAuth": []
@@ -42591,496 +42592,7 @@
         "requestBody": {
           "required": true,
           "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "visibility": {
-                    "default": "private",
-                    "description": "Model visibility. Public requests are downgraded to private; use the web publish flow to publish publicly. Unlist allows anyone with the link to access, while private is visible only to the creator.",
-                    "enum": [
-                      "public",
-                      "unlist",
-                      "private"
-                    ],
-                    "title": "Visibility",
-                    "type": "string"
-                  },
-                  "type": {
-                    "const": "tts",
-                    "description": "Model type, tts is for text to speech",
-                    "title": "Type",
-                    "type": "string"
-                  },
-                  "title": {
-                    "description": "Model title or name",
-                    "title": "Title",
-                    "type": "string"
-                  },
-                  "description": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Model description",
-                    "title": "Description"
-                  },
-                  "cover_image": {
-                    "anyOf": [
-                      {
-                        "format": "binary",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Model cover image, this is required if the model is public",
-                    "title": "Cover Image"
-                  },
-                  "train_mode": {
-                    "const": "fast",
-                    "description": "Model train mode, for TTS model, fast means model instantly available after creation",
-                    "title": "Train Mode",
-                    "type": "string"
-                  },
-                  "voices": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "format": "binary",
-                          "type": "string"
-                        },
-                        "maxItems": 20,
-                        "minItems": 1,
-                        "type": "array"
-                      },
-                      {
-                        "format": "binary",
-                        "type": "string"
-                      }
-                    ],
-                    "description": "Upload voices files that will be used to tune the model",
-                    "title": "Voices"
-                  },
-                  "texts": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "type": "string"
-                        },
-                        "maxItems": 20,
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Texts corresponding to the voices, if unspecified, ASR will be performed on the voices",
-                    "title": "Texts"
-                  },
-                  "voice_design_signatures": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Signatures from /v1/voice-design candidates, one per voice in the same order. When every uploaded voice verifies, the model is stamped source=voice_design; an invalid signature rejects the request.",
-                    "title": "Voice Design Signatures"
-                  },
-                  "tags": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "Model tags",
-                    "title": "Tags"
-                  },
-                  "enhance_audio_quality": {
-                    "default": true,
-                    "description": "Enhance audio quality",
-                    "title": "Enhance Audio Quality",
-                    "type": "boolean"
-                  },
-                  "generate_sample": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Verified Voice Design uploads reuse the first preview unless false. Other uploads generate a new sample only when true.",
-                    "title": "Generate Sample"
-                  }
-                },
-                "required": [
-                  "type",
-                  "title",
-                  "train_mode",
-                  "voices"
-                ],
-                "type": "object"
-              }
-            },
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "properties": {
-                  "visibility": {
-                    "default": "private",
-                    "description": "Model visibility. Public requests are downgraded to private; use the web publish flow to publish publicly. Unlist allows anyone with the link to access, while private is visible only to the creator.",
-                    "enum": [
-                      "public",
-                      "unlist",
-                      "private"
-                    ],
-                    "title": "Visibility",
-                    "type": "string"
-                  },
-                  "type": {
-                    "const": "tts",
-                    "description": "Model type, tts is for text to speech",
-                    "title": "Type",
-                    "type": "string"
-                  },
-                  "title": {
-                    "description": "Model title or name",
-                    "title": "Title",
-                    "type": "string"
-                  },
-                  "description": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Model description",
-                    "title": "Description"
-                  },
-                  "cover_image": {
-                    "anyOf": [
-                      {
-                        "format": "binary",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Model cover image, this is required if the model is public",
-                    "title": "Cover Image"
-                  },
-                  "train_mode": {
-                    "const": "fast",
-                    "description": "Model train mode, for TTS model, fast means model instantly available after creation",
-                    "title": "Train Mode",
-                    "type": "string"
-                  },
-                  "voices": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "format": "binary",
-                          "type": "string"
-                        },
-                        "maxItems": 20,
-                        "minItems": 1,
-                        "type": "array"
-                      },
-                      {
-                        "format": "binary",
-                        "type": "string"
-                      }
-                    ],
-                    "description": "Upload voices files that will be used to tune the model",
-                    "title": "Voices"
-                  },
-                  "texts": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "type": "string"
-                        },
-                        "maxItems": 20,
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Texts corresponding to the voices, if unspecified, ASR will be performed on the voices",
-                    "title": "Texts"
-                  },
-                  "voice_design_signatures": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Signatures from /v1/voice-design candidates, one per voice in the same order. When every uploaded voice verifies, the model is stamped source=voice_design; an invalid signature rejects the request.",
-                    "title": "Voice Design Signatures"
-                  },
-                  "tags": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "Model tags",
-                    "title": "Tags"
-                  },
-                  "enhance_audio_quality": {
-                    "default": true,
-                    "description": "Enhance audio quality",
-                    "title": "Enhance Audio Quality",
-                    "type": "boolean"
-                  },
-                  "generate_sample": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Verified Voice Design uploads reuse the first preview unless false. Other uploads generate a new sample only when true.",
-                    "title": "Generate Sample"
-                  }
-                },
-                "required": [
-                  "type",
-                  "title",
-                  "train_mode",
-                  "voices"
-                ],
-                "type": "object"
-              }
-            },
             "multipart/form-data": {
-              "schema": {
-                "properties": {
-                  "visibility": {
-                    "default": "private",
-                    "description": "Model visibility. Public requests are downgraded to private; use the web publish flow to publish publicly. Unlist allows anyone with the link to access, while private is visible only to the creator.",
-                    "enum": [
-                      "public",
-                      "unlist",
-                      "private"
-                    ],
-                    "title": "Visibility",
-                    "type": "string"
-                  },
-                  "type": {
-                    "const": "tts",
-                    "description": "Model type, tts is for text to speech",
-                    "title": "Type",
-                    "type": "string"
-                  },
-                  "title": {
-                    "description": "Model title or name",
-                    "title": "Title",
-                    "type": "string"
-                  },
-                  "description": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Model description",
-                    "title": "Description"
-                  },
-                  "cover_image": {
-                    "anyOf": [
-                      {
-                        "format": "binary",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Model cover image, this is required if the model is public",
-                    "title": "Cover Image"
-                  },
-                  "train_mode": {
-                    "const": "fast",
-                    "description": "Model train mode, for TTS model, fast means model instantly available after creation",
-                    "title": "Train Mode",
-                    "type": "string"
-                  },
-                  "voices": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "format": "binary",
-                          "type": "string"
-                        },
-                        "maxItems": 20,
-                        "minItems": 1,
-                        "type": "array"
-                      },
-                      {
-                        "format": "binary",
-                        "type": "string"
-                      }
-                    ],
-                    "description": "Upload voices files that will be used to tune the model",
-                    "title": "Voices"
-                  },
-                  "texts": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "type": "string"
-                        },
-                        "maxItems": 20,
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Texts corresponding to the voices, if unspecified, ASR will be performed on the voices",
-                    "title": "Texts"
-                  },
-                  "voice_design_signatures": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Signatures from /v1/voice-design candidates, one per voice in the same order. When every uploaded voice verifies, the model is stamped source=voice_design; an invalid signature rejects the request.",
-                    "title": "Voice Design Signatures"
-                  },
-                  "tags": {
-                    "anyOf": [
-                      {
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "Model tags",
-                    "title": "Tags"
-                  },
-                  "enhance_audio_quality": {
-                    "default": true,
-                    "description": "Enhance audio quality",
-                    "title": "Enhance Audio Quality",
-                    "type": "boolean"
-                  },
-                  "generate_sample": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Verified Voice Design uploads reuse the first preview unless false. Other uploads generate a new sample only when true.",
-                    "title": "Generate Sample"
-                  }
-                },
-                "required": [
-                  "type",
-                  "title",
-                  "train_mode",
-                  "voices"
-                ],
-                "type": "object"
-              }
-            },
-            "application/msgpack": {
               "schema": {
                 "properties": {
                   "visibility": {
@@ -43528,6 +43040,24 @@
               }
             }
           },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorMessage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ModelProtectedNameError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "401": {
             "description": "No permission -- see authorization schemes",
             "headers": {},
@@ -43596,6 +43126,187 @@
                   "required": [
                     "status",
                     "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing matches the given URI",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request timed out; try again later",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Entity is too large",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Entity body in unsupported format",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "errors": {
+                      "items": {
+                        "$ref": "#/components/schemas/ValidationErrorItem"
+                      },
+                      "title": "Errors",
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "errors"
                   ],
                   "type": "object"
                 }
@@ -60567,7 +60278,7 @@
       },
       "PublicIntegrationConnectionCreate": {
         "additionalProperties": false,
-        "description": "Connect Cal.com or Calendly with a pasted token. The provider goes in\nthe body; unknown fields are rejected.",
+        "description": "Connect a provider with a pasted token. The provider goes in the body,\nand unknown fields are rejected.",
         "properties": {
           "name": {
             "anyOf": [
@@ -60604,7 +60315,7 @@
             "title": "Options"
           },
           "provider_key": {
-            "description": "`calcom` or `calendly`. `google_calendar` connects through OAuth in the dashboard.",
+            "description": "A provider whose `auth_kind` in List Integration Providers is `api_key` or `bearer_token`, such as `calendly`. One that connects through OAuth, such as `google_calendar` and `calcom`, is started with Create Integration Authorization.",
             "maxLength": 64,
             "minLength": 1,
             "title": "Provider Key",
@@ -62486,7 +62197,7 @@
         "type": "object"
       },
       "ProsodyControl": {
-        "description": "Controls for adjusting the prosody (rhythm and intonation) of generated speech.",
+        "description": "Controls for adjusting the prosody (rhythm and intonation) of generated speech. Free developer models (`s3-pro-free`, `s2.1-pro-free`) only support default speed (1.0) and volume (0.0) and return 400 if custom speed or volume values are passed.",
         "properties": {
           "speed": {
             "default": 1,
@@ -64390,6 +64101,30 @@
           "audio"
         ],
         "title": "SampleEntity",
+        "type": "object"
+      },
+      "ModelProtectedNameError": {
+        "properties": {
+          "code": {
+            "const": "protected_name",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "name"
+        ],
+        "title": "ModelProtectedNameError",
         "type": "object"
       }
     }
