@@ -10,39 +10,11 @@ import { AudioTranscript } from '/snippets/audio-transcript.jsx';
   <AudioTranscript page="best-practices-real-time-streaming" />
 </Visibility>
 
+Use the WebSocket when the text is still being written, such as a reply from a language model: the speech starts before the reply is complete. If you already have the whole text, [HTTP streaming](/features/text-to-speech/realtime#stream-text-you-already-have) is simpler.
 
-## Overview
+## Stream a reply
 
-Real-time streaming lets you generate speech as you type or speak, perfect for chatbots, virtual assistants, and live applications.
-
-## When to Use Streaming
-
-**Perfect for:**
-- Live chat applications
-- Virtual assistants
-- Interactive storytelling
-- Real-time translations
-- Gaming dialogue
-
-**Not ideal for:**
-- Pre-recorded content
-- Batch processing
-
-## Getting Started
-
-### Web Playground
-
-Try real-time streaming instantly:
-
-1. Visit [fish.audio](https://fish.audio)
-2. Enable "Streaming Mode"
-3. Start typing and hear voice generation in real-time
-
-### Using the SDK
-
-Stream text as it's being written:
-
-Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`.
+Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`. Replace the text source with your language model's stream, and use one stream for the whole reply.
 
 <Tabs>
   <Tab title="Python">
@@ -54,7 +26,7 @@ Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`.
 
     # Stream text word by word
     def stream_text():
-        text = "[warmly] Hello, this is being generated in real time."
+        text = "[excited] Hello, this is being generated in real time."
         for word in text.split():
             yield word + " "
 
@@ -62,7 +34,7 @@ Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`.
     audio_stream = client.tts.stream_websocket(
         stream_text(),
         model="s3-pro",
-        latency="balanced",
+        latency="low",
     )
 
     with open("output.mp3", "wb") as f:
@@ -70,7 +42,7 @@ Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`.
             f.write(audio_chunk)
     ```
   </Tab>
-  <Tab title="JavaScript">
+  <Tab title="JavaScript (Node.js)">
     ```javascript
     // Save as stream.mjs: import needs an ES module
     import { FishAudioClient, RealtimeEvents } from "fish-audio";
@@ -96,11 +68,13 @@ Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`.
       // Add reference_id to speak in a voice from the Voice Library or your clone.
       const request = {
         text: "",
+        latency: "low",
       };
 
       const connection = await client.textToSpeech.convertRealtime(
         request,
-        makeTextStream()
+        makeTextStream(),
+        "s3-pro"
       );
 
       // Collect audio and write to a file when the stream ends
@@ -112,7 +86,6 @@ Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`.
           chunks.push(Buffer.from(audio));
         }
       });
-      // Needs fish-audio 0.5.0 or later, which also reports a text source that throws.
       connection.on(RealtimeEvents.ERROR, (err) => {
         failed = true; // for example "Reference not found"; CLOSE follows
         console.error("WebSocket error:", err);
@@ -136,401 +109,96 @@ Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`.
   </Tab>
 </Tabs>
 
-## Configuration Options
+`convertRealtime` runs in Node.js only. To connect from a browser, use a [one-time token](/developer-guide/getting-started/ephemeral-tokens) with the [WebSocket](/api-reference/endpoint/websocket/tts-live).
 
-### Speed vs Quality
+## When audio starts
 
-**Latency Modes:**
-- **Normal:** Best quality, higher latency
-- **Balanced:** Good quality, lower latency
-- **Low:** Earliest first audio on `s3-pro`; on `s3-pro-free`, accepted without error and runs at `balanced` latency
+In English, audio starts once the server has about 50 characters and the text ends a sentence; Chinese needs fewer. Until then, the text usually waits for more text, the end of the stream, or a flush: a message that tells the server to speak what it has now.
 
-<Tabs>
-  <Tab title="Python">
-    ```python
-    # Use latency parameter with stream_websocket
-    audio_stream = client.tts.stream_websocket(
-        text_chunks(),
-        latency="balanced"  # For faster response
-    )
-    ```
-  </Tab>
-  <Tab title="JavaScript">
-    ```javascript
-    const request = {
-      text: "",
-      latency: "balanced", // For faster response
-    };
-    ```
-  </Tab>
-</Tabs>
+- **Pass text on as your model writes it.** Collecting it into larger pieces delays the first audio.
+- **Keep punctuation and spaces.** The server and the SDKs use them to find the end of a sentence.
+- **Most pauses are handled for you.** When the text so far ends a sentence and your source is quiet for 300 ms, the SDKs send a flush.
+- **Before any other pause, send the flush yourself.** The SDKs don't send one after text that ends with a number, such as "The total is 45.", or that stops inside a sentence. See [Control where audio generates](/features/text-to-speech/realtime#control-where-audio-generates).
 
-### Voice Control
+## Latency mode
 
-On `s3-pro` the service sets the sampling: `temperature` and `top_p` are accepted but don't change the audio. Steer the delivery with `[bracket]` directions in the text instead, as in the example above.
+| `latency`  | Use it for                                          |
+| ---------- | --------------------------------------------------- |
+| `low`      | The earliest first audio on `s3-pro`                |
+| `balanced` | The default                                         |
+| `normal`   | Narration, where quality matters more than the wait |
 
-On older models, pass them in `TTSConfig`. `stream_websocket()` has no `temperature` or `top_p` argument of its own.
+## Voice, speed and delivery
 
-**Temperature** (0.0 - 1.0, default 0.7):
-- Lower: More consistent, predictable
-- Higher: More varied, expressive
-
-**Top-p** (0.0 - 1.0, default 0.7):
-- Lower: More focused
-- Higher: More diverse
-
-```python
-from fishaudio.types import TTSConfig
-
-audio_stream = client.tts.stream_websocket(
-    stream_text(),
-    model="s2.1-pro",
-    config=TTSConfig(temperature=0.5, top_p=0.7),
-)
-```
-
-## Real-time Applications
-
-### Chatbot Integration
-
-Stream responses as they're generated:
+Set the voice and speed when the stream starts. To change either, start a new stream.
 
 <Tabs>
   <Tab title="Python">
     ```python
-    def chatbot_response(user_input):
-        # Get AI response (streaming): your function, yielding text chunks
-        ai_text = get_ai_response(user_input)
+    from fishaudio import FishAudio
 
-        # Convert to speech in real-time: one stream for the whole reply
-        audio_stream = client.tts.stream_websocket(ai_text)
-        for audio_chunk in audio_stream:
-            play_audio(audio_chunk)  # your player
+    client = FishAudio()
+
+    def speak(text, voice, path):
+        audio_stream = client.tts.stream_websocket(
+            [text],
+            model="s3-pro",
+            reference_id=voice,
+            speed=1.2,  # 1.0 is normal
+        )
+        with open(path, "wb") as f:
+            for audio_chunk in audio_stream:
+                f.write(audio_chunk)
+
+    # Public voices from the Voice Library; replace them with your own voice ids
+    speak("Hello from voice one.", "9a9cf47702da476aa4629e2506d4a857", "one.mp3")
+    speak("[excited] And now voice two!", "933563129e564b19a115bedd57b7406a", "two.mp3")
     ```
   </Tab>
-  <Tab title="JavaScript">
+  <Tab title="JavaScript (Node.js)">
     ```javascript
-    // client: a FishAudioClient, as in the first example
-    async function chatbotResponse(userInput) {
-      // Get AI response (streaming): your function, an async iterable of strings
-      const aiTextStream = getAiResponse(userInput);
+    // Save as voices.mjs: top-level await needs an ES module
+    import { FishAudioClient, RealtimeEvents } from "fish-audio";
+    import { writeFile } from "fs/promises";
 
-      // Convert to speech in real-time: one stream for the whole reply
+    const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
+
+    async function speak(text, voice, path) {
+      async function* source() {
+        yield text;
+      }
       const connection = await client.textToSpeech.convertRealtime(
-        { text: "" },
-        aiTextStream
+        { text: "", reference_id: voice, prosody: { speed: 1.2 } }, // 1.0 is normal
+        source(),
+        "s3-pro"
       );
-      connection.on(RealtimeEvents.AUDIO_CHUNK, (audioChunk) => {
-        playAudio(audioChunk); // your player
+      const chunks = [];
+      connection.on(RealtimeEvents.AUDIO_CHUNK, (audio) => chunks.push(Buffer.from(audio)));
+      await new Promise((resolve, reject) => {
+        connection.on(RealtimeEvents.ERROR, reject);
+        connection.on(RealtimeEvents.CLOSE, resolve);
       });
-      connection.on(RealtimeEvents.ERROR, (err) => console.error(err));
-      // Wait until the whole reply has arrived
-      await new Promise((done) => connection.on(RealtimeEvents.CLOSE, done));
+      await writeFile(path, Buffer.concat(chunks));
     }
+
+    // Public voices from the Voice Library; replace them with your own voice ids
+    await speak("Hello from voice one.", "9a9cf47702da476aa4629e2506d4a857", "one.mp3");
+    await speak("[excited] And now voice two!", "933563129e564b19a115bedd57b7406a", "two.mp3");
     ```
   </Tab>
 </Tabs>
 
-### Live Translation
-
-Translate and speak simultaneously:
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    def live_translate(source_audio, target_language):
-        # transcribe, translate and play_audio are your functions
-        # Transcribe source audio
-        text = transcribe(source_audio)
-        
-        # Translate text
-        translated = translate(text, target_language)
-        
-        # Stream translated speech
-        for chunk in client.tts.stream(text=translated):
-            play_audio(chunk)
-    ```
-  </Tab>
-  <Tab title="JavaScript">
-    ```javascript
-    // client: a FishAudioClient, as in the first example
-    async function liveTranslate(sourceAudio, targetLanguage) {
-      // transcribe, translate and playAudio are your functions
-      // Transcribe source audio
-      const text = await transcribe(sourceAudio);
-
-      // Translate text
-      const translated = await translate(text, targetLanguage);
-
-      // Stream translated speech
-      const audio = await client.textToSpeech.convert({ text: translated });
-      for await (const chunk of audio) {
-        playAudio(chunk);
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
-
-## Best Practices
-
-### Text Buffering
-
-**Do:**
-- Send complete words with spaces
-- Use punctuation for natural pauses
-- Buffer 5-10 words for smoothness
-
-**Don't:**
-- Send individual characters
-- Forget spaces between words
-- Send huge chunks at once
-
-### Connection Management
-
-1. **Keep connections alive** for multiple generations
-2. **Handle disconnections** gracefully
-3. **Implement retry logic** for reliability
-
-### Audio Playback
-
-For smooth playback:
-- Buffer 2-3 audio chunks
-- Use cross-fading between chunks
-- Handle network delays gracefully
-
-## Common Use Cases
-
-### Interactive Story
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    def interactive_story():
-        story_parts = [
-            "Once upon a time,",
-            "in a land far away,",
-            "there lived a brave knight..."
-        ]
-        
-        for part in story_parts:
-            # Generate and play each part
-            stream_speech(part)
-            # Wait for user input
-            user_choice = get_user_input()
-            # Continue based on choice
-    ```
-  </Tab>
-  <Tab title="JavaScript">
-    ```javascript
-    function interactiveStory() {
-      const storyParts = [
-        "Once upon a time,",
-        "in a land far away,",
-        "there lived a brave knight...",
-      ];
-
-      for (const part of storyParts) {
-        // Generate and play each part
-        streamSpeech(part);
-        // Wait for user input
-        const userChoice = getUserInput();
-        // Continue based on choice
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
-
-### Virtual Assistant
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    def virtual_assistant():
-        while True:
-            # Listen for wake word
-            if detect_wake_word():
-                # Start streaming response
-                response = process_command()
-                stream_speech(response)
-    ```
-  </Tab>
-  <Tab title="JavaScript">
-    ```javascript
-    async function virtualAssistant() {
-      while (true) {
-        // Listen for wake word
-        if (detectWakeWord()) {
-          // Start streaming response
-          const response = processCommand();
-          streamSpeech(response);
-        }
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
-
-### Live Commentary
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    def live_commentary(event_stream):
-        for event in event_stream:
-            # Generate commentary
-            commentary = generate_commentary(event)
-            # Stream immediately
-            stream_speech(commentary)
-    ```
-  </Tab>
-  <Tab title="JavaScript">
-    ```javascript
-    async function liveCommentary(eventStream) {
-      for await (const event of eventStream) {
-        // Generate commentary
-        const commentary = generateCommentary(event);
-        // Stream immediately
-        streamSpeech(commentary);
-      }
-    }
-    ```
-  </Tab>
-</Tabs>
+Steer the delivery with `[bracket]` cues in the text: see [Emotion Control](/developer-guide/core-features/emotions). On `s3-pro`, `temperature`, `top_p` and `chunk_length` are accepted but [have no effect](/developer-guide/models-pricing/models/s3-pro#generation-settings).
 
 ## Troubleshooting
 
-### Audio Gaps
-
-**Problem:** Gaps between audio chunks<br />
-**Solution:** 
-- Increase buffer size
-- Use balanced latency mode
-- Check network connection
-
-### Delayed Response
-
-**Problem:** Long wait before audio starts<br />
-**Solution:**
-- Use balanced latency mode
-- Send initial text immediately
-- Reduce chunk size
-
-### Choppy Playback
-
-**Problem:** Audio cuts in and out<br />
-**Solution:**
-- Buffer more chunks before playing
-- Check network stability
-- Use consistent chunk sizes
-
-## Advanced Features
-
-### Dynamic Voice Switching
-
-The set of voices is fixed when a stream starts: one `reference_id`, or, in JavaScript (`fish-audio` 0.5.0), a list of them for a multi-speaker dialogue. The Python SDK (`fish-audio-sdk` 1.8.1) officially supports one id per stream. To speak in a voice outside that set, start a new stream with its `reference_id`. These fragments use `client` from the examples above; `play_audio` and `streamSpeech` stand for your own playback and stream functions; `streamSpeech` returns a promise that resolves when its audio has finished playing, so each turn waits for the one before it.
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    # Start with one voice
-    def text1():
-        yield "Hello from voice one."
-
-    # Public voices from the Voice Library; replace them with your own voice ids
-    audio1 = client.tts.stream_websocket(text1(), reference_id="9a9cf47702da476aa4629e2506d4a857")
-    for chunk in audio1:
-        play_audio(chunk)
-
-    # Switch to another
-    def text2():
-        yield "And now voice two!"
-
-    audio2 = client.tts.stream_websocket(text2(), reference_id="933563129e564b19a115bedd57b7406a")
-    for chunk in audio2:
-        play_audio(chunk)
-    ```
-  </Tab>
-  <Tab title="JavaScript">
-    {/* example: skip only calls your own streamSpeech function */}
-    ```javascript
-    // Fragment: streamSpeech(text, request) stands for your own function that runs
-    // one realtime stream, like the example above, and resolves after playback ends.
-    // Start with one voice
-    // Public voices from the Voice Library; replace them with your own voice ids
-    const request1 = { reference_id: "9a9cf47702da476aa4629e2506d4a857" };
-    await streamSpeech("Hello from voice one.", request1);
-
-    // Switch to another
-    const request2 = { reference_id: "933563129e564b19a115bedd57b7406a" };
-    await streamSpeech("And now voice two!", request2);
-    ```
-  </Tab>
-</Tabs>
-
-### Emotion Injection
-
-Add emotions dynamically:
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    def emotional_speech(text, emotion):
-        emotional_text = f"[{emotion}] {text}"
-        stream_speech(emotional_text)
-    ```
-  </Tab>
-  <Tab title="JavaScript">
-    ```javascript
-    function emotionalSpeech(text, emotion) {
-      const emotionalText = `[${emotion}] ${text}`;
-      streamSpeech(emotionalText);
-    }
-    ```
-  </Tab>
-</Tabs>
-
-### Speed Control
-
-Adjust speaking speed:
-
-<Tabs>
-  <Tab title="Python">
-    ```python
-    from fishaudio.types import Prosody
-
-    # Use speed and volume with stream_websocket
-    audio_stream = client.tts.stream_websocket(
-        text_chunks(),
-        speed=1.5  # 1.5x speed
-    )
-    # Note: For full prosody control including volume, use TTSConfig
-    ```
-  </Tab>
-  <Tab title="JavaScript">
-    ```javascript
-    const request = {
-      text: "",
-      prosody: {
-        speed: 1.5, // 1.5x speed
-        volume: 0,  // Normal volume
-      },
-    };
-    ```
-  </Tab>
-</Tabs>
-
-## Performance Tips
-
-1. **Pre-load voices** for instant start
-2. **Use connection pooling** for multiple streams
-3. **Monitor latency** and adjust settings
-4. **Cache common phrases** for instant playback
+| Problem                       | What to do                                                                                                                                                             |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Long wait before audio starts | Check [when audio starts](#when-audio-starts): pass text on at once, and flush before a pause. Don't use `latency="normal"`                                             |
+| Gaps between audio chunks     | Send all chunks of a reply to one player. They are pieces of one MP3 stream, not separate clips: see the [`ffplay` example](/features/text-to-speech/realtime#stream-from-an-llm) |
+| Silence in the middle         | Your text source paused before the server had enough text to speak. Send a flush                                                                                      |
 
 ## Get Support
-
-Need help with streaming?
 
 - **Discord Community:** [Join our Discord](https://discord.gg/fish-audio)
 - **Email Support:** support@fish.audio
