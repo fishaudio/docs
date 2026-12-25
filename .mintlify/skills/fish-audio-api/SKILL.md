@@ -459,6 +459,8 @@ Returns `{total, items: ModelEntity[]}`.
 
 ### Create: `POST /model` (multipart/form-data)
 
+Send each audio file in a separate `voices` part. Let the HTTP library set the boundary. If migrating from MessagePack, move each binary clip into a file part. HTTP 415 rejects the request before creation. Fix the encoding first. If the outcome is unknown, check your existing voices before retrying.
+
 Required: `type=tts`, `title`, `train_mode=fast`, `voices` (one or more audio file uploads).
 
 Optional: `visibility` (`private` | `unlist` | `public`; the API default is `private`, and `public` is stored as `private`), `description`, `cover_image`, `texts` (transcripts matching each voice; if omitted, ASR is run on the audio), `tags` (string or array), `enhance_audio_quality` (bool, default `true`).
