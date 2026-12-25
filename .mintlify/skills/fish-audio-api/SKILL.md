@@ -645,7 +645,7 @@ S2-Pro and the S2.1-Pro models use free-form `[bracket]` natural-language tags i
   - 400 → fix the request; do not retry. Codes: `invalid_request` (unreadable body, missing or repeated `audio`), `invalid_parameter` (bad or conflicting field values), `invalid_audio` (undecodable or unsupported format), `audio_too_long` (over 60 minutes), `audio_too_short` (a clip of a few hundredths of a second).
   - 413 → request too large (`request_too_large`). It may come from the network edge without a JSON body. Send compressed audio.
   - 415 → unsupported `Content-Type` (`unsupported_media_type`). Use `multipart/form-data` or `application/msgpack`.
-  - 429 → usually your account is at its concurrency limit, shared by all its API keys; each `/v1/asr` request holds a slot until its response returns. No `Retry-After` header is sent; retry with exponential backoff.
+  - 429 → usually your account is at its speech-to-text concurrency limit, shared by all its API keys (text to speech, Realtime and Voice Design each have a separate limit); each `/v1/asr` request holds a slot until its response returns. No `Retry-After` header is sent; retry with exponential backoff.
   - 500 (`internal_error`), 502, 503 (`upstream_unavailable`, `upstream_timeout`, `excessive_repetition`, `diarization_failed`), 504 → temporary; retry with exponential backoff.
   - Any other 4xx (`upstream_rejected`, rare) → do not retry.
 
