@@ -77,7 +77,7 @@ Filled: Fish Audio runs it. Dashed: you or [LiveKit Agents](https://github.com/l
 
 ## Installation
 
-You need a [Fish Audio API key](https://fish.audio/app/api-keys) and Python 3.10 or later. The command installs two LiveKit plugins: `fishaudio`, 1.9.3 or later for this page, and `openai`.
+You need a [Fish Audio API key](https://fish.audio/app/api-keys) and Python 3.10 or later. This page needs version 1.9.3 or later of the `fishaudio` plugin. LiveKit's `openai` plugin comes with it.
 
 ```bash
 pip install "livekit-agents[fishaudio]"
@@ -206,7 +206,7 @@ python agent.py console         # talk
 python agent.py console --text  # type
 ```
 
-LiveKit has deprecated `console` in favor of its CLI's [`lk agent console`](https://docs.livekit.io/agents/server/startup-modes#console-mode), but it still works in `livekit-agents` 1.9.7. The warning `using the local turn detector` is normal without a LiveKit account.
+With [LiveKit's CLI](https://docs.livekit.io/agents/server/startup-modes#console-mode), use `lk agent console agent.py` instead: LiveKit plans to remove the commands built into `agent.py`. The warning `using the local turn detector` is normal without a LiveKit account.
 
 ### Connect it to a LiveKit server
 
@@ -283,6 +283,7 @@ LiveKit's `turn_detection`, `endpointing` (with `min_delay`) and `interruption` 
 | --- | --- |
 | `noise_cancellation` in `ConverseModel()` and in LiveKit's `AudioInputOptions` | Keep the plugin's. It is on by default |
 | `turn_detection` in `turn_handling`, and `RealtimeModel()` or `ConverseModel()` | Remove it from `turn_handling`. Only one is used |
+| `mode` in `interruption`, and `RealtimeModel()` | Remove `mode`. With it, LiveKit ends the turn, not Fish Audio |
 | `"stt"` as `turn_detection`, and `"manual"` as `turn_detection_mode` in `STT()` | Remove `"manual"`. With it, the caller gets no answer |
 | `"stt"` as `turn_detection`, and `min_delay` | Leave `min_delay` unset. It overlaps with Fish Audio's own wait |
 | `{"enabled": False}` as `interruption`, and `RealtimeModel()` or `ConverseModel()` | Remove it. With it, the session does not start (`ValueError`) |
@@ -297,8 +298,8 @@ Sample rates need no setting: LiveKit and the plugin convert them.
 | --- | --- |
 | `RealtimeModel()` | Fish Audio. To wait longer: `eagerness="low"` |
 | `ConverseModel()` | Fish Audio. Nothing to set |
-| `STT()` | LiveKit. To wait longer: raise `min_delay` |
-| `STT()`, `turn_detection` `"stt"` | Fish Audio. To wait longer: leave out `"stt"`, raise `min_delay` |
+| `STT()` | LiveKit. To wait longer: raise `min_delay`, and `max_delay` for a pause in mid-sentence |
+| `STT()`, `turn_detection` `"stt"` | Fish Audio. To wait longer: remove `"stt"`, so that LiveKit ends the turn, and raise the delays |
 
 In `agent.py`, add the imports and replace `session`. All LiveKit options go in one `TurnHandlingOptions`:
 
@@ -331,7 +332,8 @@ session = AgentSession(
     llm=openai.LLM(model="gpt-6.1-terra"),
     tts=fishaudio.TTS(),
     turn_handling=TurnHandlingOptions(
-        endpointing={"min_delay": 0.5},  # default: 0.3 seconds
+        # Seconds. Defaults: 0.3 and 2.5
+        endpointing={"min_delay": 0.5, "max_delay": 4.0},
     ),
 )
 ```
@@ -374,7 +376,7 @@ If a check fails, the [next table](#when-a-call-goes-wrong) says what to change.
 | --- | --- |
 | [It cuts people off](/features/fix-a-bad-call#it-cuts-people-off) | `RealtimeModel()`: [`eagerness="low"`](#who-ends-the-turn)<br />`STT()`: [wait longer](#who-ends-the-turn)<br />`ConverseModel()`: [send us the call](/features/fix-a-bad-call#still-wrong-send-us-the-call) |
 | [It stops at "mm-hm"](/features/fix-a-bad-call#it-stops-when-the-caller-says-mm-hm) | `STT()`: [set `interruption`](#ignore-mm-hm-with-stt)<br />The others: [send us the call](/features/fix-a-bad-call#still-wrong-send-us-the-call) |
-| [It keeps talking when you interrupt](/features/fix-a-bad-call#it-keeps-talking-when-the-caller-interrupts) | `STT()` with `min_words`: [one word does not interrupt](#ignore-mm-hm-with-stt)<br />Otherwise: [send us the call](/features/fix-a-bad-call#still-wrong-send-us-the-call) |
+| [It keeps talking when you interrupt](/features/fix-a-bad-call#it-keeps-talking-when-the-caller-interrupts) | `STT()`: remove [`min_words`](#ignore-mm-hm-with-stt), so that one word interrupts<br />Otherwise: [send us the call](/features/fix-a-bad-call#still-wrong-send-us-the-call) |
 | It ignores you while it says its first words | `AgentSession()`: lower `aec_warmup_duration` from 3 seconds<br />Outbound phone calls: leave it unset |
 | [It answers itself](/features/fix-a-bad-call#it-answers-or-interrupts-itself) | Try headphones. If that helps, [cancel the echo](/features/echo-cancellation) in your app |
 | [It takes too long to answer](/features/fix-a-bad-call#it-takes-too-long-to-answer) | `ConverseModel()`: a faster LLM<br />`STT()`: a faster LLM, or `latency_mode="low"` in `TTS()`<br />`RealtimeModel()`: no `eagerness="low"` |
@@ -386,7 +388,7 @@ Still wrong? [Send us the call](/features/fix-a-bad-call#still-wrong-send-us-the
 
 With the keys of a LiveKit Cloud project, LiveKit can tell "mm-hm" from a [real interruption](https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling).
 
-Without them, as on a self-hosted server, set a minimum of two words. A single "stop" then no longer interrupts.
+Without them, as on a self-hosted server, set a minimum of two words. A single "stop" then no longer interrupts. It works with `turn_detection="stt"` too: put both in the same `TurnHandlingOptions`.
 
 <CodeGroup>
 
@@ -489,6 +491,7 @@ asyncio.run(main())
 | --- | --- |
 | `voice` | A voice ID: 32 lowercase hexadecimal characters. Any other value is ignored, and without one you get the default voice |
 | `language` | A tag such as `en` or `ja`. Without one, the language of each sentence is detected |
+| `turn_detection` | How long it waits before it answers: [`eagerness`](#who-ends-the-turn). In Node.js: `turnDetection` |
 | `api_key` | Your key, if it is not in `FISH_API_KEY`. In Node.js: `apiKey` |
 
 For Node.js, start from [this file](#run-it-in-node-js).
