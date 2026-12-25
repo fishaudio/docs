@@ -5,41 +5,27 @@ description: "Stream audio as it generates for the lowest latency"
 icon: "volume-high"
 ---
 
-Start playing audio before the whole clip is ready. Fish Audio streams speech in chunks, so your users hear the first words in a fraction of a second, essential for voice agents and live narration. Two modes: **HTTP streaming** for text you already have, and **WebSocket** for text that arrives incrementally (like LLM tokens).
+Start playing speech before the whole clip is ready, so your users hear the first words in a fraction of a second. Pick the mode by where your text comes from:
 
-<Tip>
-  This page covers text to speech. To transcribe live audio, see
-  [Streaming Speech to Text](/features/speech-to-text/realtime).
-</Tip>
+| Your text                                                  | Use                                                                         | SDK method                                                          |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| You have all of it: narration, a prepared reply            | [HTTP streaming](#stream-text-you-already-have), the simplest               | `tts.stream` (JavaScript: `textToSpeech.convert`)                   |
+| It is still being written: a language model, live captions | [WebSocket](#stream-from-an-llm). Speech starts before the text is complete | `tts.stream_websocket` (JavaScript: `textToSpeech.convertRealtime`) |
 
-<CardGroup cols={3}>
+<CardGroup cols={2}>
   <Card title="API reference" icon="brackets-curly" href="/api-reference/endpoint/websocket/tts-live">
     The live TTS WebSocket protocol.
   </Card>
   <Card title="Cookbooks" icon="book-open" href="/developer-guide/sdk-guide/cookbook/realtime-llm-to-speech">
     LLM-to-speech and voice agents.
   </Card>
-  <Card title="Best practices" icon="gauge-high" href="/developer-guide/best-practices/real-time-streaming">
-    Tuning latency for production.
-  </Card>
 </CardGroup>
 
-## When to use it
-
-<CardGroup cols={2}>
-  <Card title="Voice agents" icon="headset">
-    Conversational AI where time-to-first-audio matters.
-  </Card>
-  <Card title="LLM to speech" icon="robot">
-    Speak tokens as your model produces them.
-  </Card>
-  <Card title="Live narration" icon="tower-broadcast">
-    Long-form content that should start playing immediately.
-  </Card>
-  <Card title="Interactive apps" icon="bolt">
-    Anywhere a few hundred milliseconds of latency is noticeable.
-  </Card>
-</CardGroup>
+<Tip>
+  This page covers text to speech. To talk with a voice model, see [Fish
+  Realtime](/features/fish-realtime). To transcribe live audio, see [Streaming
+  Speech to Text](/features/speech-to-text/realtime).
+</Tip>
 
 ## Stream text you already have
 
@@ -97,7 +83,7 @@ file.end();
 
 ## Stream from an LLM
 
-When text arrives token by token, feed a generator to `stream_websocket` (in JavaScript, to `textToSpeech.convertRealtime`). It opens a WebSocket, sends text as you produce it, and yields audio chunks back, so speech keeps pace with your model. The Python example plays the reply with `ffplay`, which comes with [FFmpeg](https://ffmpeg.org/download.html); install FFmpeg so that `ffplay` is on your `PATH`.
+When text arrives token by token, feed a generator to `stream_websocket` (in JavaScript, to `textToSpeech.convertRealtime`). It opens a WebSocket, sends text as you produce it, and yields audio chunks back, so speech keeps pace with your model. Use one stream for the whole reply. The Python example plays the reply with `ffplay`, which comes with [FFmpeg](https://ffmpeg.org/download.html); install FFmpeg so that `ffplay` is on your `PATH`.
 
 <CodeGroup>
 ```python Python
@@ -171,28 +157,18 @@ connection.on(RealtimeEvents.CLOSE, () => file.end()); // the stream is over
 ```
 </CodeGroup>
 
-The JavaScript example needs `fish-audio` 0.7.0 or later (`npm install fish-audio`) and runs in Node.js only; `err.traceId` needs 0.21.0. Always attach an `ERROR` listener: when a stream fails, `ERROR` comes before `CLOSE`, and an `error` event with no listener is thrown. `RealtimeTTSError` is new in 0.7.0; earlier versions report a failed stream, and a refused connection, as a plain `Error` without a status. After a stream the server finished, the connection stays open for another `StartEvent` but does not keep Node.js running; after a failure, call `convertRealtime()` again.
-
-The samples on this page use the default voice. To speak in another voice, pass its id as `reference_id`, for example `reference_id="9a9cf47702da476aa4629e2506d4a857"` (a public English voice; replace it with any voice from the [Voice Library](/overview/platform) or your own [clone](/features/voice-cloning)). The id is the last part of the voice's page URL (`https://fish.audio/m/<id>`). If no voice has that id, the server answers with an `error` event (`Reference not found`) and sends no audio. Since `fish-audio-sdk` 1.9.0, `stream_websocket` raises `WebSocketError` on that event (with `e.trace_id` since 1.10.0); in the JavaScript SDK, `ERROR` gets a `RealtimeTTSError`. With `fish-audio-sdk` 1.8.1 and earlier, `stream_websocket` does not raise on that event and waits for as long as the connection stays open, which the server does not always close. To catch a wrong id before you stream, look it up first: `client.voices.get(voice_id)` (with `AsyncFishAudio`, `await client.voices.get(voice_id)`) raises `NotFoundError` for an id that doesn't exist.
+The JavaScript example needs `fish-audio` 0.7.0 or later (`npm install fish-audio`) and runs in Node.js only; `err.traceId` needs 0.21.0. To connect from a browser, use a [one-time token](/developer-guide/getting-started/ephemeral-tokens) with the [WebSocket](/api-reference/endpoint/websocket/tts-live). Always attach an `ERROR` listener: when a stream fails, `ERROR` comes before `CLOSE`, and an `error` event with no listener is thrown. `RealtimeTTSError` is new in 0.7.0; earlier versions report a failed stream, and a refused connection, as a plain `Error` without a status. After a stream the server finished, the connection stays open for another `StartEvent` but does not keep Node.js running; after a failure, call `convertRealtime()` again.
 
 `fishaudio.utils.play()` is not a streaming player: it collects every chunk it is given before it starts playing, and each call starts a new player. Calling it per chunk plays fragments one after another with a gap, and calling it on the stream waits for the last chunk.
 
-## Implementation details
-
-### Which mode to use
-
-- **HTTP streaming (`tts.stream`)**: you have the full text up front and want low time-to-first-audio. Simplest option.
-- **WebSocket (`tts.stream_websocket`)**: text is still being produced (LLM output, live captions). Lets you start speaking before the sentence is finished.
-
-### Lower the latency further
-
-- Use a streaming-friendly format like `mp3` or `pcm`.
-- Keep the connection warm for back-to-back generations.
-- Pair with a cloned voice via `reference_id` (see [Voice Cloning](/features/voice-cloning)).
-
 ## Control where audio generates
 
-The WebSocket buffers incoming text and generates audio once it has enough context for natural-sounding speech, so you don't need to batch tokens yourself. Two things to know when your text arrives with pauses:
+The WebSocket buffers incoming text and generates audio once it has enough context for natural-sounding speech, so you don't need to batch tokens yourself:
+
+- **Pass text on as your model writes it.** Collecting it into larger pieces delays the first audio.
+- **Keep punctuation and spaces.** The server and the SDKs use them to find the end of a sentence.
+
+Two things to know when your text arrives with pauses:
 
 - In English, the server starts generating once it has about 50 characters and the text ends a sentence; Chinese needs fewer.
 - Until then, the text usually waits for more text, a `flush` event, or the end of the stream.
@@ -201,7 +177,7 @@ So when your text source stays open but quiet, for example while your LLM runs a
 
 Flush at the end of a sentence or right before a pause. A flush after a complete sentence keeps the words; at most it makes that sentence break a little longer. A flush inside a sentence adds pauses and can change the words: "The fee is 3." followed by a flush and "5 dollars" is read "three, five dollars".
 
-The SDKs send this flush for you: when the text sent so far ends a sentence and your text source then gives nothing for 300 ms, they send one `flush`. They flush only at the end of a sentence, never after a number such as "3."; an abbreviation such as "Dr." just before a pause counts as an end. This needs `fish-audio-sdk` 1.11.0 (Python), `fish-audio` 0.8.0 (JavaScript) or `fish-audio-go` 1.5.0; turn it off with `auto_flush=False`, `{ autoFlush: false }` or `WebSocketOptions.AutoFlush`. When a line before a pause ends without punctuation, or you want every flush under your own control, put a flush in the text stream yourself, at the place where the server should speak what it has:
+The SDKs send this flush for you: when the text sent so far ends a sentence and your text source then gives nothing for 300 ms, they send one `flush`. They flush only at the end of a sentence, never after a number such as "3."; an abbreviation such as "Dr." just before a pause counts as an end. This needs `fish-audio-sdk` 1.11.0 (Python), `fish-audio` 0.8.0 (JavaScript) or `fish-audio-go` 1.5.0; turn it off with `auto_flush=False`, `{ autoFlush: false }` or `WebSocketOptions.AutoFlush`. When a line before a pause ends with a number, such as "The total is 45.", or has no end punctuation, such as "Let me check that for you", or when you want every flush under your own control, put a flush in the text stream yourself, at the place where the server should speak what it has:
 
 <CodeGroup>
 
@@ -257,12 +233,14 @@ Both streaming paths take a `latency` mode:
 
 - `latency="balanced"` (default): low time-to-first-audio. Use it for voice agents and live LLM output.
 - `latency="normal"`: higher latency, best audio quality. Use it for narration and other output where you can wait for the first audio. On `s3-pro`, you receive no audio until the whole first chunk of text has been turned into audio, so a long first chunk (about 400–600 characters) can delay the first audio by several seconds. If time to first audio matters, use `balanced` or `low`.
-- `"latency": "low"`: lowest latency, in the API request body, with the JavaScript SDK, or with the Python SDK: `TTSConfig(latency="low")` and the `LatencyMode` type accept it from `fish-audio-sdk` 1.8.1; in 1.8.0, `latency="low"` passed directly to a method is already sent, while `TTSConfig` rejects it. On `s3-pro-free`, `latency: "low"` is accepted without error and runs at `balanced` latency.
+- `latency="low"`: the earliest first audio on `s3-pro`. Set it in the API request body, with the JavaScript SDK, or with the Python SDK: `TTSConfig(latency="low")` and the `LatencyMode` type accept it from `fish-audio-sdk` 1.8.1; in 1.8.0, `latency="low"` passed directly to a method is already sent, while `TTSConfig` rejects it. On `s3-pro-free`, `latency: "low"` is accepted without error and runs at `balanced` latency.
 
 ```python
-for chunk in client.tts.stream_websocket(llm_tokens(), latency="balanced"):
+for chunk in client.tts.stream_websocket(llm_tokens(), model="s3-pro", latency="low"):
     ...
 ```
+
+Two more things lower the latency: a streaming-friendly format such as `mp3` or `pcm`, and a connection you keep warm for back-to-back generations.
 
 For finer control, pass a `TTSConfig` with chunk tuning. Smaller chunks emit audio sooner (lower latency); larger chunks give the model more context (smoother prosody):
 
@@ -279,7 +257,75 @@ for chunk in client.tts.stream(text="Streaming keeps latency low.", config=confi
     ...
 ```
 
-On `s3-pro`, chunking is managed automatically by the service: `chunk_length` and `min_chunk_length` are still validated but don't change how the text is split.
+On `s3-pro`, chunking is managed automatically by the service: `chunk_length` and `min_chunk_length` are still validated but don't change how the text is split. `temperature` and `top_p` are accepted too and [have no effect](/developer-guide/models-pricing/models/s3-pro#generation-settings).
+
+## Set the voice, speed and delivery
+
+The other samples on this page use the default voice. To speak in another voice, pass its id as `reference_id`, for example `reference_id="9a9cf47702da476aa4629e2506d4a857"` (a public English voice; replace it with any voice from the [Voice Library](/overview/platform) or your own [clone](/features/voice-cloning)). The id is the last part of the voice's page URL (`https://fish.audio/m/<id>`).
+
+Set the voice and speed when the stream starts. To change either, start a new stream:
+
+<Tabs>
+  <Tab title="Python">
+    ```python
+    from fishaudio import FishAudio
+
+    client = FishAudio()
+
+    def speak(text, voice, path):
+        audio_stream = client.tts.stream_websocket(
+            [text],
+            model="s3-pro",
+            reference_id=voice,
+            speed=1.2,  # 1.0 is normal
+        )
+        with open(path, "wb") as f:
+            for audio_chunk in audio_stream:
+                f.write(audio_chunk)
+
+    # Public voices from the Voice Library; replace them with your own voice ids
+    speak("Hello from voice one.", "9a9cf47702da476aa4629e2506d4a857", "one.mp3")
+    speak("[excited] And now voice two!", "933563129e564b19a115bedd57b7406a", "two.mp3")
+    ```
+  </Tab>
+  <Tab title="JavaScript (Node.js)">
+    ```javascript
+    // Save as voices.mjs: top-level await needs an ES module
+    import { FishAudioClient, RealtimeEvents } from "fish-audio";
+    import { writeFile } from "fs/promises";
+
+    const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
+
+    async function speak(text, voice, path) {
+      async function* source() {
+        yield text;
+      }
+      const connection = await client.textToSpeech.convertRealtime(
+        { text: "", reference_id: voice, prosody: { speed: 1.2 } }, // 1.0 is normal
+        source(),
+        "s3-pro"
+      );
+      const chunks = [];
+      connection.on(RealtimeEvents.AUDIO_CHUNK, (audio) => chunks.push(Buffer.from(audio)));
+      await new Promise((resolve, reject) => {
+        connection.on(RealtimeEvents.ERROR, reject);
+        connection.on(RealtimeEvents.CLOSE, resolve);
+      });
+      await writeFile(path, Buffer.concat(chunks));
+    }
+
+    // Public voices from the Voice Library; replace them with your own voice ids
+    await speak("Hello from voice one.", "9a9cf47702da476aa4629e2506d4a857", "one.mp3");
+    await speak("[excited] And now voice two!", "933563129e564b19a115bedd57b7406a", "two.mp3");
+    ```
+  </Tab>
+</Tabs>
+
+Steer the delivery with `[bracket]` cues in the text: see [Emotion Control](/developer-guide/core-features/emotions).
+
+### If the voice id is wrong
+
+If no voice has the id you send, the server answers with an `error` event (`Reference not found`) and sends no audio. Since `fish-audio-sdk` 1.9.0, `stream_websocket` raises `WebSocketError` on that event (with `e.trace_id` since 1.10.0); in the JavaScript SDK, `ERROR` gets a `RealtimeTTSError`. With `fish-audio-sdk` 1.8.1 and earlier, `stream_websocket` does not raise on that event and waits for as long as the connection stays open, which the server does not always close. To catch a wrong id before you stream, look it up first: `client.voices.get(voice_id)` (with `AsyncFishAudio`, `await client.voices.get(voice_id)`) raises `NotFoundError` for an id that doesn't exist.
 
 ## Stream asynchronously
 
@@ -333,17 +379,27 @@ with httpx.stream(
 
 For the full WebSocket frame sequence, see the [live TTS protocol reference](/api-reference/endpoint/websocket/tts-live).
 
+## Troubleshooting
+
+| Problem                       | What to do                                                                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Long wait before audio starts | [Pass text on at once](#control-where-audio-generates), and flush before a pause. Don't use `latency="normal"`                                   |
+| Gaps between audio chunks     | Send all chunks of a reply to one player. They are pieces of one MP3 stream, not separate clips: see the [`ffplay` example](#stream-from-an-llm) |
+| Silence in the middle         | Your text source paused before the server had enough text to speak. [Send a flush](#control-where-audio-generates)                               |
+
+If the problem stays, check the [status page](https://status.fish.audio) or [get help](/resources/overview).
+
 ## Going further
 
 <CardGroup cols={2}>
   <Card title="Text to Speech" icon="volume-high" href="/features/text-to-speech">
     Voices, formats, and prosody for every generation.
   </Card>
+  <Card title="Emotion Control" icon="masks-theater" href="/developer-guide/core-features/emotions">
+    Cues that change how a line is spoken.
+  </Card>
   <Card title="WebSocket reference" icon="plug" href="/api-reference/endpoint/websocket/tts-live">
     The live TTS protocol, message by message.
-  </Card>
-  <Card title="Streaming best practices" icon="gauge-high" href="/developer-guide/best-practices/real-time-streaming">
-    Tuning latency for production voice apps.
   </Card>
   <Card title="Python reference" icon="python" href="/api-reference/sdk/python/resources">
     `tts.stream` and `tts.stream_websocket`.
