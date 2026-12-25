@@ -82,11 +82,12 @@ You need a [Fish Audio API key](https://fish.audio/app/api-keys) and Python 3.10
 ```bash
 pip install "livekit-agents[fishaudio]"
 export FISH_API_KEY=your_api_key_here
+export OPENAI_API_KEY=your_openai_key  # only for the files that use an LLM
 ```
 
 ## Run a complete agent
 
-Save the first file as `agent.py`: it needs only your Fish Audio key. The other two use your own LLM, so set `OPENAI_API_KEY` too.
+Save the first file as `agent.py`: it needs only your Fish Audio key. The other two use your own LLM, so they need `OPENAI_API_KEY` too. For Node.js, see [below](#run-it-in-node-js).
 
 <CodeGroup>
 
@@ -220,6 +221,51 @@ python agent.py start
 
 LiveKit's own guides show how callers join: [web and mobile apps](https://docs.livekit.io/frontends), [phone](https://docs.livekit.io/telephony).
 
+### Run it in Node.js
+
+You need Node.js 22 or later, and `@livekit/agents-plugin-fishaudio` 1.12.1 or later:
+
+```bash
+npm install @livekit/agents @livekit/agents-plugin-fishaudio
+```
+
+Save this file as `agent.mjs`. It is the same Fish Realtime agent:
+
+```javascript agent.mjs
+import { ServerOptions, cli, defineAgent, voice } from "@livekit/agents";
+import { realtime } from "@livekit/agents-plugin-fishaudio";
+
+export default defineAgent({
+  entry: async ctx => {
+    const session = new voice.AgentSession({
+      llm: new realtime.RealtimeModel({ language: "en" }),
+    });
+    const agent = new voice.Agent({
+      instructions:
+        "You are a friendly assistant. " +
+        "Answer in one or two short sentences.",
+    });
+
+    await session.start({ agent, room: ctx.room });
+    await ctx.connect();
+    session.generateReply({
+      instructions: "Greet the user and offer your help.",
+    });
+  },
+});
+
+cli.runApp(new ServerOptions({ agent: import.meta.filename }));
+```
+
+Set `FISH_API_KEY` and the three `LIVEKIT_` variables above, then run it. It needs a LiveKit server from the start:
+
+```bash
+node agent.mjs dev    # while you build
+node agent.mjs start  # in production
+```
+
+For text to speech only, the same package exports `TTS`, whose voice option is `voiceId`.
+
 ## Settings that conflict
 
 Some jobs can be done by LiveKit or by the plugin. Let only one do each.
@@ -324,7 +370,7 @@ If a check fails, the [next table](#when-a-call-goes-wrong) says what to change.
 | [It keeps talking when you interrupt](/api-reference/fix-a-bad-call#it-keeps-talking-when-the-caller-interrupts) | `STT()` with `min_words`: [one word does not interrupt](#ignore-mm-hm-with-stt)<br />Otherwise: [send us the call](/api-reference/fix-a-bad-call#still-wrong-send-us-the-call) |
 | It ignores you while it says its first words | `AgentSession()`: lower `aec_warmup_duration` from 3 seconds<br />Outbound phone calls: leave it unset |
 | [It answers itself](/api-reference/fix-a-bad-call#it-answers-or-interrupts-itself) | Try headphones. If that helps, [cancel the echo](/developer-guide/best-practices/echo-cancellation) in your app |
-| [It takes too long to answer](/api-reference/fix-a-bad-call#it-takes-too-long-to-answer) | `ConverseModel()`: a faster LLM, `eager_turns=True`<br />`STT()`: a faster LLM, `eager_eot=True`<br />`RealtimeModel()`: no `eagerness="low"` |
+| [It takes too long to answer](/api-reference/fix-a-bad-call#it-takes-too-long-to-answer) | `ConverseModel()`: a faster LLM<br />`STT()`: a faster LLM, or `latency_mode="low"` in `TTS()`<br />`RealtimeModel()`: no `eagerness="low"` |
 | [It does not connect](/api-reference/errors#find-your-error) | Look up the status, such as `401`, `402` or `403` |
 
 Still wrong? [Send us the call](/api-reference/fix-a-bad-call#still-wrong-send-us-the-call).
@@ -438,22 +484,31 @@ asyncio.run(main())
 | `language` | A tag such as `en` or `ja`. Without one, the language of each sentence is detected |
 | `api_key` | Your key, if it is not in `FISH_API_KEY`. In Node.js: `apiKey` |
 
-[LiveKit Agents for Node.js](https://github.com/livekit/agents-js) runs it too, from `@livekit/agents-plugin-fishaudio` 1.12.1 on Node.js 22 or later. The [plugin README](https://github.com/livekit/agents-js/tree/main/plugins/fishaudio) has the other options:
+For Node.js, start from [this file](#run-it-in-node-js).
 
-```bash
-npm install @livekit/agents @livekit/agents-plugin-fishaudio
+## Duplex API model
+
+`ConverseModel` is the [Duplex API](/features/duplex-api) (Live 3) with your own LLM.
+
+```python
+from livekit.plugins import fishaudio, openai
+
+model = fishaudio.realtime.ConverseModel(
+    llm=openai.LLM(model="gpt-6.1-terra"),
+    voice="933563129e564b19a115bedd57b7406a",  # Sarah
+)
 ```
 
-```typescript
-import { voice } from "@livekit/agents";
-import { realtime } from "@livekit/agents-plugin-fishaudio";
-
-const session = new voice.AgentSession({
-  llm: new realtime.RealtimeModel({ voice: "933563129e564b19a115bedd57b7406a" }),
-});
-```
-
-`ConverseModel` takes as `llm` a LiveKit LLM, or the name of a [LiveKit Inference](https://docs.livekit.io/agents/models) model such as `"google/gemma-4-31b-it"`.
+| Option | Default | What it does |
+| --- | --- | --- |
+| `llm` | Required | A LiveKit LLM, or a [LiveKit Inference](https://docs.livekit.io/agents/models) model name such as `"google/gemma-4-31b-it"` |
+| `voice` | Our default voice | A voice ID from the [Voice Library](https://fish.audio/discovery/) |
+| `language` | `"en"` | The language it speaks: `en`, `zh`, `ja`, `es`, `pt`, `fr`, `de` or `ko`. Tell your LLM to write in it |
+| `own_speech` | `"natural"` | `"quiet"` stops its own "mm-hm" and breaths |
+| `backchannel_strength` | Set by us | How readily it says "mm-hm", from `1` to `10` |
+| `eager_turns` | `True` | Starts your LLM when the caller pauses |
+| `noise_cancellation` | `True` | Removes noise from the caller's audio |
+| `api_key` | `FISH_API_KEY` | Your Fish Audio key |
 
 ## Resources
 
