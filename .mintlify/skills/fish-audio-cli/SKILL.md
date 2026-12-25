@@ -198,8 +198,10 @@ fa asr --live meeting.mp3 --use-api-key --jsonl
 ### Speech models and voices
 
 - Run `fa models --json`. Select `items[]` by `task` (`tts` or `asr`), `supported_by_cli` and ASR `mode` (`file` or `live`). Prefer `is_default` and skip entries marked `deprecated` for new work. Pass `id` to `--model`. Inspect an engine with `fa models get ID --json`. Entries from `source: "cli"` have no catalog metadata. Agent language models use `fa agent list-llm-models --json`.
+- With `s3-pro-free` or `s2.1-pro-free`, omit speed and volume or pass `--speed 1 --volume 0`. Ask before choosing a paid model.
 - For `--voice`, use a speaker ID from `fa voice list --json`. Filter public voices by `--author-id AUTHOR_ID` from `items[].author.id`. For workspace voices use `--mine` on list and get. Keep the same workspace and credentials throughout.
 - Save a signed design with `fa voice create --from-design design.json --title "Narrator" --wait --json`, or replace `--from-design design.json` with `--audio sample.wav` for an authorized recording. Use the returned `id`.
+- For raw `POST /model`, send multipart form data with one binary `voices` part per sample. On HTTP 415, correct the encoding before resubmitting.
 - After a timeout or connection error, use `error.voice_id` from stderr to resume with `fa voice wait VOICE_ID --json`. If the ID is missing, check `fa voice list --mine` first. For `error.code: "training_failed"`, stop polling and check the recording and transcript. Never repeat creation automatically.
 - Voices are private by default. Get approval before making a voice accessible by link with `--visibility unlist`. On `fa voice update`, `--tag` replaces all tags, `--clear-tags` removes them, and omitting both preserves them.
 
