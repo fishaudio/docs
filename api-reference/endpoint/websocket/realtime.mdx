@@ -43,7 +43,7 @@ If the gateway refuses the connection, it answers the upgrade request with an HT
 
 | Status | Meaning                                                                                                                                                                                 |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | The request is malformed: for example, the `model` header and `?model=` disagree (`x-fish-error-code: conflicting_model`), or the `model` value is invalid (`invalid_model_parameter`). |
+| 400    | The request is malformed: for example, the `model` header and `?model=` disagree (`x-fish-error-code: conflicting_model`), or `?model=` is malformed or sent twice (`invalid_model_parameter`). |
 | 401    | The API key is missing or invalid.                                                                                                                                                      |
 | 402    | Not enough API credit, or the API key reached its spend limit.                                                                                                                          |
 | 403    | `insufficient_scope`: the Scoped API key or token doesn't have the `realtime:write` scope. [Grant `realtime:write` on fish.audio](/developer-guide/getting-started/api-keys-and-scopes#which-console-to-create-a-key-in) or mint a token with that scope. `origin_not_allowed`: check the token's `allowed_origins`. |
@@ -642,7 +642,7 @@ An object you send replaces the previous one as a whole. A `turn_detection` obje
       "thinking": true,
       "include_reasoning": false,
       "audio_lead_ms": 100,
-      "no_backchannel": false
+      "backchannel_strength": 0
     }
   }
 }
@@ -665,7 +665,8 @@ An object you send replaces the previous one as a whole. A `turn_detection` obje
 | `fish.audio_lead_ms`         | `100`                                                                                                | Number from `0` to `500` (milliseconds). How far ahead of playback time each piece of agent audio is sent. Applies immediately and is echoed in `session.created` / `session.updated`. See [Playing the agent's audio](#playing-the-agent’s-audio).                                                                                                                                                                               |
 | `fish.language`              | `"auto"`                                                                                             | The language the agent speaks in. Echoed in `session.created` / `session.updated`. See [Language](#language).                                                                                                                                                                                                                                                                                                                   |
 | `fish.clock`                 | `"wall"`                                                                                             | How the session keeps time (`"wall"` or `"input"`). `"wall"` follows real time and suits every live client, including one that pauses sending while the agent talks. `"input"` follows input audio received; use it only for tests that stream recorded audio continuously faster than real time. Fixed once audio starts; echoed in `session.created` / `session.updated`.                                                     |
-| `fish.no_backchannel`        | `false`                                                                                              | Boolean. Set to `true` in the first `session.update` to disable live conversational backchannel styling on English calls and use standard TTS synthesis for the session. Echoed in `session.created` / `session.updated`.                                                                                                                                                                                                       |
+| `fish.backchannel_strength`  | `0`                                                                                                  | Whole number from `0` to `10`; any other value is ignored. How readily the agent says a short "mm-hmm" or "okay" while the caller talks. `0` turns this off. To turn it on, send `1` to `10` in the first `session.update`, before any audio; a later change is echoed but does not affect the call. It needs automatic turn detection, and `fish.language` or a voice in English, Japanese, Chinese, Korean, Spanish, French, German, or Portuguese.                                                                                                |
+| `fish.no_backchannel`        | `true`                                                                                               | Deprecated: use `fish.backchannel_strength`. Sending `true` or `false` without `fish.backchannel_strength` sets the strength to `0`. Echoed as `true` when the strength is `0`.                                                                                                                                                                                                                                                 |
 
 The older positions also work: `voice`, `turn_detection`, `input_audio_transcription`, `input_audio_format`, `output_audio_format`, and `modalities` at the top level of `session`.
 
@@ -677,11 +678,11 @@ All audio is mono and base64-encoded in the JSON events.
 
 | Format                                 | Audio                                                                                                                         |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `{"type": "audio/pcm", "rate": 24000}` | 16-bit little-endian PCM. `rate` is a whole number of Hz from `8000` to `48000` (default `24000`). Other rates are ignored. |
+| `{"type": "audio/pcm", "rate": 24000}` | 16-bit little-endian PCM. `rate` is a whole number of Hz from `8000` to `48000` (default `24000`).                          |
 | `{"type": "audio/pcmu"}`               | G.711 μ-law, 8 kHz, as used on phone lines.                                                                                   |
 | `{"type": "audio/pcma"}`               | G.711 A-law, 8 kHz.                                                                                                           |
 
-The strings `"pcm16"`, `"g711_ulaw"`, and `"g711_alaw"` work in place of these objects. Any other format returns an `error` event with the code `dispatch_failed`, and the rest of that `session.update` may not be applied: send it again with a supported format.
+The strings `"pcm16"`, `"g711_ulaw"`, and `"g711_alaw"` work in place of these objects. Any other format returns an `error` event with the code `invalid_audio_format`, and any other PCM rate returns `invalid_sample_rate`. Nothing in that `session.update` is applied: send it again with a supported format.
 
 ### Turn detection
 
@@ -880,7 +881,9 @@ An `error` event looks like this, and the session stays open unless the table sa
 | `input_audio_buffer_commit_empty` | Manual turns: the commit had less than 100 ms of audio.                                                                                                                                                                                                   |
 | `item_delete_in_progress`         | The item belongs to a response in progress or to a tool call that is waiting for its result.                                                                                                                                                              |
 | `item_delete_invalid_item_id`     | `item_id` is missing, or no item has that ID.                                                                                                                                                                                                             |
-| `dispatch_failed`                 | The server couldn't process a client event: for example, it wasn't valid JSON, or a `session.update` named an unsupported audio format.                                                                                                                   |
+| `invalid_audio_format`            | A `session.update` named an unsupported audio format. See [Audio formats](#audio-formats).                                                                                                                                                                |
+| `invalid_sample_rate`             | A `session.update` named an unsupported PCM rate.                                                                                                                                                                                                         |
+| `dispatch_failed`                 | The server couldn't process a client event: for example, it wasn't valid JSON.                                                                                                                                                                            |
 
 Codes that come in other events:
 
@@ -904,7 +907,7 @@ When an error is caused by a client event that included an `event_id`, `error.ev
 - After tool results, the agent continues by itself, and one caller turn can span several sequential responses. A `response.create` sent by an SDK after tool outputs is accepted without triggering a duplicate reply.
 - `conversation.item.truncate` has no effect: the server cuts interrupted turns itself.
 - Audio deltas arrive at playback pace (`fish.audio_lead_ms` ahead of schedule), not faster than real time. See [Playing the agent's audio](#playing-the-agent’s-audio).
-- Voices are Fish Audio voice IDs. `fish.thinking`, `fish.include_reasoning`, `fish.audio_lead_ms`, `fish.language`, `fish.clock`, and `fish.no_backchannel` are Fish Audio extensions echoed in `session.created` / `session.updated`.
+- Voices are Fish Audio voice IDs. `fish.thinking`, `fish.include_reasoning`, `fish.audio_lead_ms`, `fish.language`, `fish.clock`, `fish.backchannel_strength`, and `fish.no_backchannel` are Fish Audio extensions echoed in `session.created` / `session.updated`.
 - The transcription model is fixed (`transcribe-2-pro`), and the agent doesn't use the transcripts.
 - `temperature`, `max_output_tokens`, `noise_reduction`, `truncation`, `include`, `conversation.item.retrieve`, `previous_item_id` on `conversation.item.create`, and `response.create` with `conversation: "none"` or `input` are not supported (unknown client events are ignored without an error).
 - `usage` reports `total_tokens`, `input_tokens`, and `output_tokens` only (no token-detail breakdowns).
@@ -939,7 +942,7 @@ If your team has zero data retention (ZDR), the Realtime service's call records 
     icon="gauge"
     href="/developer-guide/models-pricing/pricing-and-rate-limits"
   >
-    Concurrency limits shared by all your API requests.
+    Prices, and the concurrency limit of each product.
   </Card>
   <Card
     title="LiveKit Agents"
