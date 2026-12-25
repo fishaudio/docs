@@ -531,9 +531,9 @@ In your own agent, replace the code that records with `audio.microphone()`, the 
 
 The phone network removes echo made by its own lines. It does not remove the agent's voice when a caller's speakerphone plays it back into the microphone: that is up to the caller's phone, and some let it through.
 
-Speakerphones and some carriers return the agent's voice noticeably late. The agent then interrupts or answers itself, and it can be slow to notice that the caller has finished a short answer, because the echo had already opened a turn.
+In 20 simulated calls with a loudspeaker-style echo, the agent's own voice cut off its greeting every time. It also did in 5 of 5 calls with noise cancellation on.
 
-In 20 simulated calls with a loudspeaker-style echo, the agent's own voice cut off its greeting every time. Noise cancellation did not prevent it.
+On speakerphones and some carriers, the agent's voice can come back noticeably late. The agent then interrupts or answers itself, and it can be slow to notice that the caller has finished a short answer, because the echo had already opened a turn.
 
 1. **Call on speakerphone.** Turn the volume up and stay silent through three long replies.
 2. **Listen to the caller's side alone.** On the Agent Platform, download the [`user` track](/agents/monitor/conversation-history#download-recordings) of the call. In your own backend, save the audio you receive from the phone provider.
@@ -552,7 +552,7 @@ from collections import deque
 
 from livekit import rtc
 
-RATE = 8000  # 16-bit mono PCM, in both directions
+RATE = 8000  # 16-bit mono PCM
 STEP = RATE // 100 * 2  # bytes in 10 ms
 
 
@@ -561,8 +561,8 @@ class PhoneEcho:
 
     def __init__(self):
         self.agent = bytearray()
-        # Each finds echo up to half a second late. The first gets the
-        # agent's audio 450 ms late: together, almost a second.
+        # One canceller finds echo up to half a second late.
+        # The first gets the agent 450 ms late, to reach further.
         self.cancellers = [
             (
                 rtc.AudioProcessingModule(echo_cancellation=True),
@@ -572,23 +572,26 @@ class PhoneEcho:
         ]
 
     def play(self, pcm):
-        """Pass the same agent audio that you send to the call."""
+        """Pass the agent audio you send to the call."""
         self.agent.extend(pcm)
 
     def stop(self):
-        """Call when you clear the audio the call has not played."""
+        """Call when you clear audio not played yet."""
         self.agent.clear()
 
     def clean(self, caller):
-        """Return the caller's audio without the agent's voice."""
+        """Return the caller without the agent's voice."""
         clean = bytearray()
-        for start in range(0, len(caller), STEP):
-            playing = bytes(self.agent[:STEP]).ljust(STEP, b"\0")
-            del self.agent[:STEP]
-            heard = self.frame(caller[start : start + STEP])
+        for i in range(0, len(caller), STEP):
+            # The next 10 ms of the agent, or silence
+            ready = min(STEP, len(self.agent) // 2 * 2)
+            playing = bytes(self.agent[:ready]).ljust(STEP, b"\0")
+            del self.agent[:ready]
+            heard = self.frame(caller[i : i + STEP])
             for canceller, held in self.cancellers:
                 held.append(playing)
-                canceller.process_reverse_stream(self.frame(held.popleft()))
+                agent = self.frame(held.popleft())
+                canceller.process_reverse_stream(agent)
                 canceller.process_stream(heard)
             clean += heard.data
         return bytes(clean)
@@ -600,11 +603,13 @@ class PhoneEcho:
 
 - **Agent to caller:** pass every chunk you send to the call to `play()` too. When you clear the provider's buffer on an interruption, call `stop()`.
 - **Caller to agent:** send Fish Audio what `clean()` returns, for every chunk, also while the agent is silent. Chunks must be a multiple of 10 ms.
-- **Format:** decode the call's audio to 16-bit PCM first; phone providers often send μ-law.
+- **Format:** `play()` and `clean()` take 16-bit mono PCM at 8 kHz, and `clean()` returns it. Phone providers often use μ-law: convert it before both.
 
-In simulated calls with a late echo, the greeting was cut off in 5 of 5 calls without this file and in 0 of 5 with it. We have not tested it on real phone lines, so repeat the speakerphone test on yours.
+It removes echo that comes back within about 0.9 seconds. In simulated calls with echo, the greeting was cut off in 5 of 5 calls without this file and in 0 of 20 with it.
 
-LiveKit Agents and Pipecat have no echo canceller for phone audio, and their mute settings end soon after the agent stops, so the end of a late echo can still get through. If you mute in your own backend, send silence until the late echo has passed, not only for half a second.
+We have not tested it on real phone lines, so repeat the speakerphone test on yours.
+
+LiveKit Agents and Pipecat do not remove phone echo before the audio reaches Fish Audio, and this file does not plug into them. Ask your phone provider for acoustic echo cancellation, or [mute](#if-echo-remains); the end of a late echo can still get through, because their mute ends soon after the agent stops.
 
 ## Check that the echo is gone
 
@@ -654,7 +659,9 @@ On Android, try the other echo canceller first. Muting is the surest fix, but th
 
 Echo guard protects the agent's first 3 seconds, and is off by default for outbound phone calls. The caller cannot interrupt during them.
 
-**To mute, send silence** in place of the user's audio until half a second after the agent's last sound has played. In a browser, `agent` is what `startAgentAudio()` returned and `chunk` is an `ArrayBuffer`:
+**To mute, send silence** in place of the user's audio until half a second after the agent's last sound has played. On a phone call, wait at least as long as the echo delay in your recording.
+
+In a browser, `agent` is what `startAgentAudio()` returned and `chunk` is an `ArrayBuffer`:
 
 {/* example: skip needs a browser and a microphone */}
 
