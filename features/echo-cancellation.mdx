@@ -531,88 +531,15 @@ In your own agent, replace the code that records with `audio.microphone()`, the 
 
 The phone network removes echo made by its own lines. It does not remove the agent's voice when a caller's speakerphone plays it back into the microphone: that is up to the caller's phone, and some let it through.
 
-When the echo gets through, the agent's own voice can cut off its greeting. Noise cancellation does not prevent this.
-
-On speakerphones and some carriers, the agent's voice can come back noticeably late. The agent then interrupts or answers itself, and it can be slow to notice that the caller has finished a short answer, because the echo had already opened a turn.
+On speakerphones and some carriers, the agent's voice can come back noticeably late. The agent then interrupts or answers itself, and it can be slow to notice that the caller has finished a short answer, because the echo had already opened a turn. Noise cancellation does not remove echo.
 
 1. **Call on speakerphone.** Turn the volume up and stay silent through three long replies.
 2. **Listen to the caller's side alone.** On the Agent Platform, download the [`user` track](/agents/monitor/conversation-history#download-recordings) of the call. In your own backend, save the audio you receive from the phone provider.
-3. **Any agent voice in it is echo.** Ask callers to hold the phone to their ear, ask your phone provider about _acoustic_ echo cancellation (line echo cancellation does not help here), or use the settings [below](#if-echo-remains). If your own backend handles the audio, [cancel it there](#cancel-phone-echo-in-your-backend).
+3. **Any agent voice in it is echo.** Ask callers to hold the phone to their ear, ask your phone provider about _acoustic_ echo cancellation (line echo cancellation does not help here), or use the settings [below](#if-echo-remains).
+
+LiveKit Agents and Pipecat do not remove phone echo before the audio reaches Fish Audio. With either one, ask your phone provider for acoustic echo cancellation, or [mute while the agent talks](#if-echo-remains). Their mute ends soon after the agent stops, so the end of a late echo can still get through.
 
 No echo, but still slow? On the Duplex API, turn on `turns.eager`, which is off by default, and [prepare the reply during the pause](/features/duplex-api#2-prepare-a-response-during-a-pause).
-
-### Cancel phone echo in your backend
-
-Use this in Python code that sends and receives the call's audio itself. Install the canceller with `pip install livekit`; you need no LiveKit account or server.
-
-{/* example: skip needs the audio of a phone call */}
-
-```python phone_echo.py
-from collections import deque
-
-from livekit import rtc
-
-RATE = 8000  # 16-bit mono PCM
-STEP = RATE // 100 * 2  # bytes in 10 ms
-
-
-class PhoneEcho:
-    """Create one for each call."""
-
-    def __init__(self):
-        self.agent = bytearray()
-        # One canceller finds echo up to half a second late.
-        # The first gets the agent 450 ms late, to reach further.
-        self.cancellers = [
-            (
-                rtc.AudioProcessingModule(echo_cancellation=True),
-                deque([bytes(STEP)] * wait),
-            )
-            for wait in (45, 0)
-        ]
-
-    def play(self, pcm):
-        """Pass the agent audio you send to the call."""
-        self.agent.extend(pcm)
-
-    def stop(self):
-        """Call when you clear audio not played yet."""
-        self.agent.clear()
-
-    def clean(self, caller):
-        """Return the caller without the agent's voice."""
-        clean = bytearray()
-        for i in range(0, len(caller), STEP):
-            # The next 10 ms of the agent, or silence
-            ready = min(STEP, len(self.agent) // 2 * 2)
-            playing = bytes(self.agent[:ready]).ljust(STEP, b"\0")
-            del self.agent[:ready]
-            heard = self.frame(caller[i : i + STEP])
-            for canceller, held in self.cancellers:
-                held.append(playing)
-                agent = self.frame(held.popleft())
-                canceller.process_reverse_stream(agent)
-                canceller.process_stream(heard)
-            clean += heard.data
-        return bytes(clean)
-
-    @staticmethod
-    def frame(pcm):
-        return rtc.AudioFrame(pcm, RATE, 1, STEP // 2)
-```
-
-- **Agent to caller:** pass every chunk you send to the call to `play()` too. When you clear the provider's buffer on an interruption, call `stop()`.
-- **Caller to agent:** send Fish Audio what `clean()` returns, for every chunk, also while the agent is silent. Chunks must be a multiple of 10 ms.
-- **Format:** `play()` and `clean()` take 16-bit mono PCM at 8 kHz, and `clean()` returns it. Phone providers often use μ-law: convert it before both.
-
-It covers echo that returns within about 0.9 seconds.
-
-<Note>
-  Echo varies by carrier and handset. Run the [speakerphone
-  check](#phone-calls) on your own line before you go live.
-</Note>
-
-LiveKit Agents and Pipecat do not remove phone echo before the audio reaches Fish Audio, and this file does not plug into them. Ask your phone provider for acoustic echo cancellation, or [mute](#if-echo-remains); the end of a late echo can still get through, because their mute ends soon after the agent stops.
 
 ## Check that the echo is gone
 
