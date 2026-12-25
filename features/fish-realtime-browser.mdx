@@ -29,7 +29,7 @@ icon: "microphone-lines"
 
 1. **Your server** swaps your API key for a one-time token, good for one connection, and hands it to your page.
 2. **Your page** sends your voice to **Fish Audio**, which runs the agent (`realtime-1-mini`). The agent's voice comes back on the same connection.
-3. With headphones on, you can interrupt: Fish Audio tells your page, and it stops playing.
+3. You can interrupt at any time: Fish Audio tells your page, and it stops playing.
 
 ## Before you start
 
@@ -37,7 +37,7 @@ icon: "microphone-lines"
 - A **Scoped** API key. On [fish.audio](https://fish.audio/app/api-keys/), click **Create API key**, keep **Scoped**, choose **Custom**, and turn on **Full Duplex** (`realtime:write`) and **Mint Client Tokens** (`tokens:mint`). The fish.ai console does not offer them.
 - **API credit** on that account: add it on [API Billing](https://fish.audio/app/developers/billing/). Without it, the page says only `Closed (1006).`
 
-Tested in Chromium 158 on a computer, with recorded speech as the microphone. Not tested in Safari, Firefox or on a phone.
+Tested in Chromium 158 on a computer, with recorded speech as the microphone. Not tested yet: a real microphone and loudspeakers together, Safari, Firefox, phones.
 
 ## 1. The server: swap your key for a one-time token
 
@@ -118,10 +118,6 @@ The page sends audio all the time, even silence: the model needs it to know when
   <body>
     <button id="start">Start</button>
     <button id="stop" disabled>Stop</button>
-    <label>
-      <input type="checkbox" id="headphones" />
-      I wear headphones, so let me interrupt
-    </label>
     <p id="status">Press Start and allow the microphone.</p>
     <p id="error"></p>
     <p>Transcript of what you said:</p>
@@ -181,11 +177,6 @@ The page sends audio all the time, even silence: the model needs it to know when
 
       function sendMicrophone({ data: pcm }) {
         if (ws?.readyState !== WebSocket.OPEN) return;
-        // On loudspeakers the microphone hears the agent: send silence until
-        // half a second after its last sound, or it answers itself.
-        const delay = (ctx.outputLatency || 0) + 0.5;
-        const agentIsHeard = ctx.currentTime < playUntil + delay;
-        if (agentIsHeard && !$("headphones").checked) pcm.fill(0);
         const bytes = new Uint8Array(pcm.buffer);
         ws.send(
           JSON.stringify({
@@ -221,7 +212,11 @@ The page sends audio all the time, even silence: the model needs it to know when
 
       async function start() {
         mic = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, autoGainControl: false },
+          audio: {
+            echoCancellation: true, // takes the agent's voice out of the microphone
+            noiseSuppression: true,
+            autoGainControl: false,
+          },
         });
         ctx = new AudioContext(); // the device's own sample rate
         if (ctx.sampleRate > 48000)
@@ -310,11 +305,11 @@ node --env-file=.env server.mjs
 
 Open `http://localhost:3000` and check three things:
 
-| Do this                                            | You should get                              |
-| -------------------------------------------------- | ------------------------------------------- |
-| Press **Start**                                    | The agent says hello                        |
-| When it has finished, ask a question               | A spoken answer, and your words on the page |
-| Put on headphones, tick the box, talk over a reply | The agent goes quiet and listens            |
+| Do this                              | You should get                              |
+| ------------------------------------ | ------------------------------------------- |
+| Press **Start**                      | The agent says hello                        |
+| When it has finished, ask a question | A spoken answer, and your words on the page |
+| Talk over a reply                    | The agent goes quiet and listens            |
 
 Speak English for this check: the model has been [evaluated on English calls only](/api-reference/endpoint/websocket/realtime#language).
 
@@ -330,18 +325,11 @@ If the page shows something else:
 
 A browser does not say why a connection was refused. It can be your credit, our service, too many calls at once, or a page address that differs from `ORIGIN`: see [every reason and close code](/api-reference/endpoint/websocket/realtime#connect).
 
-## Headphones or loudspeakers
+## If the agent interrupts itself
 
-On loudspeakers, the microphone hears the agent too. Until you tick the box, the page sends silence while the agent talks.
+On loudspeakers, the microphone hears the agent too. The page asks the browser to remove the agent's voice from the microphone, so you can interrupt without headphones.
 
-| You listen on | Box        | Can you talk over the agent?                       |
-| ------------- | ---------- | -------------------------------------------------- |
-| Headphones    | Ticked     | Yes                                                |
-| Loudspeakers  | Not ticked | No: wait until it finishes, or your words are lost |
-
-Without that silence, the agent can interrupt and answer itself (tested with a simulated echo in Chromium 158).
-
-We have not measured how well browsers remove the agent's voice on this page. Before you tick the box on loudspeakers, [check that the echo is gone](/developer-guide/best-practices/echo-cancellation#check-that-the-echo-is-gone) in each browser you support.
+If the agent still stops or answers when nobody spoke, turn the volume down or use headphones, then [check for echo](/features/echo-cancellation#check-that-the-echo-is-gone).
 
 ## Change the voice, the language, or add a tool
 
