@@ -46,25 +46,30 @@ Stop your voice agent from hearing itself through the loudspeaker, then interrup
   </table>
 </div>
 
-Echo cancellation runs on the device that records and plays, before the audio is sent. It compares the microphone with the sound the agent is making, so it needs both.
+Cancel echo on the device that records and plays, before you send the audio. The [Duplex API](/features/duplex-api) (Live 3) and [realtime speech to text](/api-reference/endpoint/websocket/asr-realtime) do not remove it on the server.
+
+## Signs of echo
+
+- The agent stops mid-sentence, and nobody spoke.
+- The agent answers its own words.
+- The transcript shows the agent's words as the user's.
+
+Put on headphones. If this stops, the cause was echo; if not, look at [background sound and turn settings](/developer-guide/sdk-guide/cookbook/realtime-voice-agent#handle-interruptions-and-backchannels).
 
 ## Find your setup
 
-| Where you record the user                                                                                                                                       | Do this                                                                  |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| [Browser](#cancel-echo-in-a-browser)                                                                                                                            | Turn on `echoCancellation`, play in the same page, test                  |
-| [iOS app](#cancel-echo-on-ios)                                                                                                                                  | Turn on voice processing                                                 |
-| [Android app](#cancel-echo-on-android)                                                                                                                          | Record with `VOICE_COMMUNICATION`                                        |
-| [Python on a laptop, kiosk or robot](#cancel-echo-in-python)                                                                                                    | Add one file, `echo_free_audio.py`                                       |
-| Node.js on a laptop, kiosk or robot                                                                                                                             | Record and play in a [browser page](#cancel-echo-in-a-browser)           |
-| Fish Audio Agents SDK: [web](/agents/deploy/web-sdk), [React Native](/agents/deploy/react-native), [iOS](/agents/deploy/ios), [Android](/agents/deploy/android) | Nothing: it is on by default                                             |
-| LiveKit app: JavaScript, Swift, Android                                                                                                                         | Nothing: `echoCancellation` is on by default                             |
-| Pipecat with `LocalAudioTransport`                                                                                                                              | It has none: [mute the microphone](#mute-the-microphone-if-echo-remains) |
-| App or page that sends audio through your server                                                                                                                | Fix the app or page, not the server                                      |
-| Phone call                                                                                                                                                      | Usually nothing: the phone network removes it                            |
-| Headphones                                                                                                                                                      | Nothing: the microphone cannot hear the agent                            |
-
-On the Agent Platform, [Echo guard](/agents/build/configuration#echo-guard) (`conversation.echo_guard`) also stops leftover echo from cutting off the agent's first 3 seconds.
+| Where you record the user                                              | Do this                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Web page or app: [Browser](#browser), [iOS](#ios), [Android](#android) | Add the code for your platform                                                                                                                                                                                                                                                                                                 |
+| [Python](#python) on a laptop, kiosk or robot                          | Add one file, `echo_free_audio.py`                                                                                                                                                                                                                                                                                             |
+| Node.js on a laptop, kiosk or robot                                    | Record and play in a [browser page](#browser)                                                                                                                                                                                                                                                                                  |
+| Fish Audio Agents SDK                                                  | Nothing: on by default ([web, React Native](https://github.com/fishaudio/fish-agent-sdk/blob/main/packages/client/src/transport/livekit.ts), [iOS](https://github.com/fishaudio/fish-agent-ios/blob/main/docs/ios.md), [Android](https://github.com/fishaudio/fish-agent-android/blob/main/docs/android.md#echo-cancellation)) |
+| LiveKit agent, web or mobile client                                    | Nothing: the JavaScript, Swift and Android clients do it by default                                                                                                                                                                                                                                                            |
+| Pipecat agent, web or mobile client                                    | Nothing with [Daily](https://docs.daily.co/docs/guides/features/dial-in-dial-out#echo-cancellation-and-noise-suppression-on-phone-and-sip-audio); otherwise add the code for your platform                                                                                                                                     |
+| Pipecat with `LocalAudioTransport`                                     | It has none: [mute while the agent talks](#if-echo-remains)                                                                                                                                                                                                                                                                    |
+| App or page that sends audio through your server                       | Fix the app or page, not the server                                                                                                                                                                                                                                                                                            |
+| Phone call, with any of these agents                                   | [Test on speakerphone](#phone-calls), then act on what you hear                                                                                                                                                                                                                                                                |
+| Headphones                                                             | Nothing: the microphone cannot hear the agent                                                                                                                                                                                                                                                                                  |
 
 <Note>
   Noise cancellation and
@@ -73,7 +78,10 @@ On the Agent Platform, [Echo guard](/agents/build/configuration#echo-guard) (`co
   "mm-hm" from an interruption.
 </Note>
 
-## Cancel echo in a browser
+## Cancel echo in your app
+
+<Tabs>
+<Tab title="Browser" icon="globe">
 
 This file opens the microphone with echo cancellation and plays the agent in the same page. Call `startAgentAudio()` from a click, on an `https://` page or `localhost`.
 
@@ -88,7 +96,8 @@ export async function startAgentAudio() {
   if (track.getSettings().echoCancellation === false)
     console.warn("No echo cancellation: use headphones or mute");
 
-  const context = new AudioContext(); // no sampleRate, see below
+  // Leave sampleRate out: see below
+  const context = new AudioContext();
   await context.resume();
   const playing = new Set();
   let leftover = new Uint8Array(0);
@@ -137,11 +146,12 @@ export async function startAgentAudio() {
 
 - **Send `mic` to Fish Audio** as in [Capture from a browser microphone](/developer-guide/sdk-guide/cookbook/realtime-transcription#capture-from-a-browser-microphone).
 - **Leave `sampleRate` out of `new AudioContext()`.** With a forced rate, Firefox can play the agent where its echo canceller cannot hear it.
-- **Test every browser you support, phones included.** The [web standard](https://www.w3.org/TR/mediacapture-streams/#dom-echocancellationmodeenum) only requires browsers to cancel audio that arrives over WebRTC, and this file plays audio you received another way.
+- **Do not trust the flag.** `echoCancellation: true` in `getSettings()` means it is switched on, not that the echo is gone. The [web standard](https://www.w3.org/TR/mediacapture-streams/#dom-echocancellationmodeenum) only requires browsers to cancel audio that arrives over WebRTC, and this file plays audio you received another way. [Test](#check-that-the-echo-is-gone) every browser you support, phones included.
 
 `noiseSuppression` and `autoGainControl` do not remove echo. For their values, see [Wire Protocol](/agents/deploy/protocol#echo-cancellation) for the Agent Platform, or [Capture audio well](/developer-guide/sdk-guide/cookbook/realtime-voice-agent#capture-audio-well) for your own pipeline.
 
-## Cancel echo on iOS
+</Tab>
+<Tab title="iOS" icon="apple">
 
 Record and play with one `AVAudioEngine` that has voice processing on. Add `NSMicrophoneUsageDescription` to `Info.plist` first.
 
@@ -154,27 +164,63 @@ final class VoiceAudio {
         standardFormatWithSampleRate: 24000, channels: 1)!
     private let engine = AVAudioEngine()
     private let agent = AVAudioPlayerNode()
+    private var onMicrophone: (AVAudioPCMBuffer) -> Void = { _ in }
+    private var observers: [NSObjectProtocol] = []
 
     func start(
         onMicrophone: @escaping (AVAudioPCMBuffer) -> Void
     ) throws {
+        self.onMicrophone = onMicrophone
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .voiceChat)
         try session.setActive(true)
-        try useLoudspeakerIfNoHeadset()
-
-        let microphone = engine.inputNode
         // Turns echo cancellation on; do it before engine.start()
-        try microphone.setVoiceProcessingEnabled(true)
+        try engine.inputNode.setVoiceProcessingEnabled(true)
         engine.attach(agent)
         engine.connect(
             agent, to: engine.mainMixerNode, format: agentFormat)
+        try run()
+
+        // A headset plugged in or out can stop the engine
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: engine, queue: .main
+            ) { [weak self] _ in
+                do { try self?.run() } catch {
+                    print("Audio did not restart:", error)
+                }
+            },
+            center.addObserver(
+                forName: AVAudioSession.routeChangeNotification,
+                object: nil, queue: .main
+            ) { [weak self] _ in
+                try? self?.useLoudspeakerIfNoHeadset()
+            },
+        ]
+    }
+
+    private func run() throws {
+        try useLoudspeakerIfNoHeadset()
+        let microphone = engine.inputNode
+        let format = microphone.outputFormat(forBus: 0)
+        microphone.removeTap(onBus: 0)
         microphone.installTap(
-            onBus: 0, bufferSize: 8192,
-            format: microphone.outputFormat(forBus: 0)
-        ) { buffer, _ in onMicrophone(buffer) }
+            onBus: 0,
+            bufferSize: AVAudioFrameCount(format.sampleRate / 10),
+            format: format
+        ) { [onMicrophone] buffer, _ in onMicrophone(buffer) }
         try engine.start()
         agent.play()
+    }
+
+    private func useLoudspeakerIfNoHeadset() throws {
+        let session = AVAudioSession.sharedInstance()
+        let output = session.currentRoute.outputs.first?.portType
+        if output == .builtInReceiver {
+            try session.overrideOutputAudioPort(.speaker)
+        }
     }
 
     func play(_ speech: AVAudioPCMBuffer) {
@@ -187,25 +233,26 @@ final class VoiceAudio {
         agent.play()
     }
 
-    // Call this again on AVAudioSession.routeChangeNotification
-    func useLoudspeakerIfNoHeadset() throws {
-        let session = AVAudioSession.sharedInstance()
-        let output = session.currentRoute.outputs.first?.portType
-        if output == .builtInReceiver {
-            try session.overrideOutputAudioPort(.speaker)
-        }
+    // Call this when the conversation ends
+    func stop() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        engine.stop()
     }
 }
 ```
 
-Use `AVAudioConverter` to turn microphone buffers into 16-bit mono PCM before you send them, and the agent's PCM into `agentFormat` before you play it.
+Use `AVAudioConverter` to turn microphone buffers into 16-bit mono PCM before you send them, and the agent's PCM into `agentFormat` before you play it. The microphone's format can change when a headset is connected, so read it from each buffer.
 
-## Cancel echo on Android
+</Tab>
+<Tab title="Android" icon="android">
 
-Record from `VOICE_COMMUNICATION` and play the agent as voice communication too. Add `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS` to the manifest, and ask the user for `RECORD_AUDIO`.
+Record from `VOICE_COMMUNICATION` and play the agent as voice communication too. Add `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS` to the manifest, and create `VoiceAudio` only after the user has granted `RECORD_AUDIO`.
 
 ```kotlin VoiceAudio.kt
+import android.annotation.SuppressLint
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -217,6 +264,8 @@ import android.media.audiofx.AcousticEchoCanceler
 private const val RATE = 16000 // microphone and agent, mono
 private const val PCM16 = AudioFormat.ENCODING_PCM_16BIT
 
+// Create this after the user grants RECORD_AUDIO. Needs API 31.
+@SuppressLint("MissingPermission")
 class VoiceAudio(private val manager: AudioManager) {
     // Read the user with microphone.read()
     val microphone = AudioRecord(
@@ -225,6 +274,12 @@ class VoiceAudio(private val manager: AudioManager) {
         2 * AudioRecord.getMinBufferSize(
             RATE, AudioFormat.CHANNEL_IN_MONO, PCM16),
     )
+
+    init {
+        check(microphone.state == AudioRecord.STATE_INITIALIZED) {
+            "No microphone: is RECORD_AUDIO granted?"
+        }
+    }
 
     // Play the agent with agent.write()
     val agent: AudioTrack = AudioTrack.Builder()
@@ -246,28 +301,47 @@ class VoiceAudio(private val manager: AudioManager) {
             AcousticEchoCanceler.create(microphone.audioSessionId)
         else null
 
+    // Read it after start(). False: the phone has no echo canceller
+    val hasEchoCanceller: Boolean
+        get() = canceler?.enabled == true
+
+    private val outputs = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(
+            added: Array<out AudioDeviceInfo>) = chooseOutput()
+        override fun onAudioDevicesRemoved(
+            removed: Array<out AudioDeviceInfo>) = chooseOutput()
+    }
+
     fun start() {
         manager.mode = AudioManager.MODE_IN_COMMUNICATION
+        manager.registerAudioDeviceCallback(outputs, null)
         chooseOutput()
         canceler?.enabled = true
         microphone.startRecording()
         agent.play()
     }
 
-    // A headset if there is one, else the loudspeaker, not the ear.
-    // Call it again from an AudioDeviceCallback. Needs API 31.
-    fun chooseOutput() {
+    // Call this when the user interrupts
+    fun stopAgent() {
+        agent.pause()
+        agent.flush()
+        agent.play()
+    }
+
+    // A connected device if there is one, else the loudspeaker
+    private fun chooseOutput() {
         val devices = manager.availableCommunicationDevices
         val speaker = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
         val earpiece = AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-        val headset = devices.find {
+        val connected = devices.find {
             it.type != speaker && it.type != earpiece
         }
-        val output = headset ?: devices.find { it.type == speaker }
+        val output = connected ?: devices.find { it.type == speaker }
         if (output != null) manager.setCommunicationDevice(output)
     }
 
     fun release() {
+        manager.unregisterAudioDeviceCallback(outputs)
         canceler?.release()
         microphone.release()
         agent.release()
@@ -277,9 +351,10 @@ class VoiceAudio(private val manager: AudioManager) {
 }
 ```
 
-When the user interrupts, call `agent.pause()`, `agent.flush()` and `agent.play()`. Not every phone has an echo canceller, and quality differs between phones, so test on real ones.
+If `hasEchoCanceller` is `false`, the phone has none: ask for headphones or [mute while the agent talks](#if-echo-remains). Quality differs between phones, so test on real ones.
 
-## Cancel echo in Python
+</Tab>
+<Tab title="Python" icon="python">
 
 Use this on the computer that has the microphone and the loudspeaker. The `livekit` package brings WebRTC's echo canceller; you need no LiveKit account or server.
 
@@ -355,15 +430,16 @@ def microphone():
             yield clean_mic.get() + clean_mic.get()
 ```
 
-This program uses the file and tests it. Set `FISH_API_KEY` to your [API key](/developer-guide/getting-started/api-key) first.
+This program tests it. Set `FISH_API_KEY` to your [API key](/developer-guide/getting-started/api-key) first.
 
-1. Run it and stay silent. You should hear the agent to the end, and nothing should print. A single word can slip through at the start; whole sentences mean the echo is still there.
+1. Run it and stay silent. You should hear the agent to the end, then see `Passed: no echo heard.`
 2. Run it again and talk over the agent. It should stop, and your words should print.
 
 {/* example: skip needs a microphone and a loudspeaker */}
 
 ```python check_echo.py
 import threading
+import time
 
 from fishaudio import FishAudio
 from fishaudio.types import TTSConfig
@@ -372,21 +448,35 @@ import echo_free_audio as audio
 
 client = FishAudio()  # reads FISH_API_KEY
 interrupted = threading.Event()
+finished = threading.Event()
 
 
 def speak():
     text = "I am your agent, and I should not hear my own voice. " * 6
     config = TTSConfig(format="pcm", sample_rate=audio.RATE)
-    for chunk in client.tts.stream(text=text, config=config):
-        if interrupted.is_set():
-            break  # drop the rest of this reply
-        audio.play(chunk)
+    try:
+        for chunk in client.tts.stream(text=text, config=config):
+            if interrupted.is_set():
+                break  # drop the rest of this reply
+            audio.play(chunk)
+        while audio.agent_audio:
+            time.sleep(0.1)  # still playing
+        time.sleep(5)  # let the last words arrive
+    finally:
+        finished.set()
+
+
+def microphone():
+    for chunk in audio.microphone():
+        if finished.is_set():
+            break  # ends the program
+        yield chunk
 
 
 threading.Thread(target=speak, daemon=True).start()
 
 for event in client.asr.stream_websocket(
-    audio.microphone(),
+    microphone(),
     model="transcribe-stream-2",
     sample_rate=audio.RATE,
     diarize=False,
@@ -395,51 +485,90 @@ for event in client.asr.stream_websocket(
         interrupted.set()
         audio.stop()
     elif event.type == "committed" and event.user_turn:
+        interrupted.set()
         print("Heard a user:", event.text)
+
+if interrupted.is_set():
+    print("If nobody spoke, that was echo.")
+else:
+    print("Passed: no echo heard.")
 ```
 
 Ask for the agent's speech at 16 kHz, as `TTSConfig` does here. At another rate it plays too slow or too fast.
 
-In your own agent, replace the code that records with `microphone()`, the code that plays with `play()`, and stop as this program does. In `asyncio` code, get each chunk with `await asyncio.to_thread(next, mic)`, where `mic = audio.microphone()`.
+In your own agent, replace the code that records with `audio.microphone()`, the code that plays with `audio.play()`, and stop as this program does. In `asyncio` code, get each chunk with `await asyncio.to_thread(next, mic)`, where `mic = audio.microphone()`.
+
+</Tab>
+</Tabs>
+
+## Phone calls
+
+The phone network removes echo made by its own lines. It does not remove the agent's voice when a caller's speakerphone plays it back into the microphone: that is up to the caller's phone, and some let it through.
+
+1. **Call on speakerphone.** Turn the volume up and stay silent through three long replies.
+2. **Listen to the caller's side alone.** On the Agent Platform, download the [`user` track](/agents/monitor/conversation-history#download-recordings) of the call. In your own backend, save the audio you receive from the phone provider.
+3. **Any agent voice in it is echo.** Ask callers to hold the phone to their ear, ask your phone provider about _acoustic_ echo cancellation (line echo cancellation does not help here), or use the settings [below](#if-echo-remains).
 
 ## Check that the echo is gone
 
+Print every user turn where your code receives these events. It works the same for browsers, iOS, Android and phone calls.
+
+| You use                   | A user turn is                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------------- |
+| Realtime speech to text   | `committed` with `user_turn: true`                                                  |
+| Duplex API                | `turn.committed`                                                                    |
+| Fish Realtime             | `input_audio_buffer.committed`                                                      |
+| Fish Audio Agents SDK     | `message` with `role: "user"`                                                       |
+| Agent Platform phone call | `user` messages in the [conversation history](/agents/monitor/conversation-history) |
+| LiveKit agent             | `user_input_transcribed` with `is_final`                                            |
+| Pipecat agent             | `on_user_turn_stopped` on the user aggregator                                       |
+
 <Steps>
-  <Step title="Put headphones on and talk to the agent">
-    If it stops interrupting itself, the cause was echo. If it does not, look at
-    [background sound and turn
-    settings](/developer-guide/sdk-guide/cookbook/realtime-voice-agent#handle-interruptions-and-backchannels)
-    instead.
+  <Step title="Stay silent">
+    Play three long replies at full volume, without headphones. Pass: the agent
+    finishes each one, and no user turn prints. One stray word at the very start
+    can slip through; whole sentences are echo.
   </Step>
-  <Step title="Take them off, play a long reply loudly and stay silent">
-    The agent should finish, and its sentences should not appear as user turns.
-    If they do, check that the same page, engine or file both records and plays;
-    if echo still remains, [mute the
-    microphone](#mute-the-microphone-if-echo-remains).
+  <Step title="Change the sound device">
+    Repeat on the loudspeaker, on Bluetooth, and after connecting or
+    disconnecting a headset during the call.
   </Step>
   <Step title="Talk over the agent">
-    It should stop, and the transcript should hold all your words, the first
-    ones included. If the first words are missing, turn the loudspeaker down.
+    It should stop, and all your words should print, the first ones included. If
+    the first words are missing, turn the loudspeaker down.
   </Step>
 </Steps>
 
-## Mute the microphone if echo remains
+If it fails, first check that the same page, engine or file both records and plays.
 
-Send silence in place of the microphone until half a second after the agent's last sound. The user can then no longer interrupt the agent, so step 3 above cannot pass.
+## If echo remains
 
-**Python:** set `MUTE_WHILE_PLAYING = True` in `echo_free_audio.py`.
+These settings keep the agent talking through echo. All but the first two also stop the user from interrupting while the agent talks.
 
-**Browser:** where you send a chunk of microphone audio, choose what to send. `agent` is what `startAgentAudio()` returned, and `chunk` is an `ArrayBuffer`.
+| Your agent                             | Do this                                                                                                                                            |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent Platform                         | Turn on [Echo guard](/agents/build/configuration#echo-guard); set [`interruption_sensitivity`](/agents/build/configuration#interruptions) to `low` |
+| Agents SDK for Android, 1.1.0 or later | Use [`EchoCancellationMode.SOFTWARE`](https://github.com/fishaudio/fish-agent-android/blob/main/docs/android.md#echo-cancellation)                 |
+| Python                                 | Set `MUTE_WHILE_PLAYING = True` in `echo_free_audio.py`                                                                                            |
+| LiveKit agent                          | `AgentSession(turn_handling={"interruption": {"enabled": False}})`                                                                                 |
+| Pipecat agent                          | Add a [mute strategy](https://docs.pipecat.ai/pipecat/fundamentals/user-input-muting), below                                                       |
+| Your own app or backend                | Send silence, below                                                                                                                                |
+
+Echo guard covers the agent's first 3 seconds, and is off by default for outbound phone calls.
+
+**Send silence** in place of the user's audio until half a second after the agent's last sound has played. In a browser, `agent` is what `startAgentAudio()` returned and `chunk` is an `ArrayBuffer`:
 
 {/* example: skip needs a browser and a microphone */}
 
 ```javascript
 const audio = agent.isPlaying()
-  ? new ArrayBuffer(chunk.byteLength) // the same length of silence
+  ? new ArrayBuffer(chunk.byteLength) // silence
   : chunk;
 ```
 
-**Pipecat:** use a [mute strategy](https://docs.pipecat.ai/pipecat/fundamentals/user-input-muting).
+Elsewhere, find when the last sound has played: `.dataPlayedBack` in `scheduleBuffer` on iOS, `playbackHeadPosition` on Android, or a [`mark` message](https://www.twilio.com/docs/voice/media-streams/websocket-messages#send-a-mark-message) on Twilio.
+
+**Pipecat mute strategy:**
 
 {/* example: skip needs pipecat-ai */}
 
