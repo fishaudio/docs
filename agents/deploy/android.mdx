@@ -43,14 +43,16 @@ It has no UI. You build the screen, and the SDK gives you the state to show.
 
 ## Install
 
-The SDK is built on LiveKit, and one of LiveKit's dependencies is only published on JitPack. Add JitPack to the repositories in `settings.gradle.kts`:
+The SDK is built on LiveKit, and one of LiveKit's dependencies is only published on JitPack. Add JitPack to the repositories in `settings.gradle.kts`. The filter makes Gradle ask JitPack for `com.github.…` artifacts only:
 
 ```kotlin settings.gradle.kts
 dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io")
+        maven("https://jitpack.io") {
+            content { includeGroupByRegex("com\\.github\\..*") }
+        }
     }
 }
 ```
@@ -59,7 +61,7 @@ Then add the SDK to your app module:
 
 ```kotlin build.gradle.kts
 dependencies {
-    implementation("com.fishaudio.agent:agent-android-core:1.0.0")
+    implementation("com.fishaudio.agent:agent-android-core:1.1.0")
 }
 ```
 
@@ -169,27 +171,35 @@ One object for your app's calls. It can make any number of calls, one at a time.
 Conversation(context, defaults = SessionOptions(), options = ConversationOptions())
 ```
 
-| Member                                     | Description                                                                                                                                                                |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `status: StateFlow<ConversationStatus>`    | `IDLE` before the first call and after a failed start. Stays `ENDED` after a call until the next one starts                                                                |
-| `mode: StateFlow<AgentMode>`               | What the agent is doing: `LISTENING`, `THINKING`, or `SPEAKING`                                                                                                            |
-| `micMuted: StateFlow<Boolean>`             | Whether the microphone is muted                                                                                                                                            |
-| `audioOutput: StateFlow<AudioOutputRoute>` | The route that was asked for, not the device audio is playing on                                                                                                           |
-| `messages: StateFlow<List<ChatMessage>>`   | The chat log of the current call, streaming entries included (`isFinal` is false while one is streaming). It stays after the call and is emptied when the next call starts |
-| `endReason: StateFlow<EndReason?>`         | Why the last call ended                                                                                                                                                    |
-| `events: SharedFlow<ConversationEvent>`    | What happened. Nothing is replayed; see [Events](#events)                                                                                                                  |
-| `sessionId`, `isSpeaking`                  | The id of the current or last call's session, and whether `mode` is `SPEAKING`                                                                                             |
-| `transcript: List<TranscriptSegment>`      | Every transcript segment of the current or last call, in conversation order. A snapshot: later segments are not added to it                                                |
-| `suspend startSession(auth, configure)`    | Starts a call. Returns the session id once connected                                                                                                                       |
-| `suspend endSession()`                     | Hangs up. Safe at any time                                                                                                                                                 |
-| `suspend setMicMuted(muted)`               | Mutes or unmutes the microphone                                                                                                                                            |
-| `sendUserMessage(text, audio = false)`     | Sends a typed message. The agent answers in text only unless `audio` is true                                                                                               |
-| `sendUserActivity()`, `interrupt()`        | Tells the agent the user is active (typing, for example), or stops the agent's current reply                                                                               |
-| `setAudioOutput(route)`                    | `AUTO`, `SPEAKER`, or `EARPIECE`, during a call or before one                                                                                                              |
-| `registerClientTool(name, handler)`        | Registers a client tool for the current call and every later one                                                                                                           |
-| `close()`                                  | Ends the call and releases the conversation                                                                                                                                |
+| Member                                      | Description                                                                                                                                                                |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status: StateFlow<ConversationStatus>`     | `IDLE` before the first call and after a failed start. Stays `ENDED` after a call until the next one starts                                                                |
+| `mode: StateFlow<AgentMode>`                | What the agent is doing: `LISTENING`, `THINKING`, or `SPEAKING`                                                                                                            |
+| `micMuted: StateFlow<Boolean>`              | Whether the microphone is muted                                                                                                                                            |
+| `audioOutput: StateFlow<AudioOutputRoute>`  | The route that was asked for, not the device audio is playing on                                                                                                           |
+| `outputLevel: StateFlow<Float>`             | How loud the agent's voice is, from 0 to 1. Measured only while collected; see [Audio levels](#audio-levels)                                                               |
+| `inputLevel: StateFlow<Float>`              | How loud the microphone is, on the same scale and under the same rule. 0 while muted                                                                                       |
+| `outputVolume: StateFlow<Float>`            | How loud the agent plays in this conversation's calls, from 0 to 1. Starts at 1                                                                                            |
+| `messages: StateFlow<List<ChatMessage>>`    | The chat log of the current call, streaming entries included (`isFinal` is false while one is streaming). It stays after the call and is emptied when the next call starts |
+| `endReason: StateFlow<EndReason?>`          | Why the last call ended                                                                                                                                                    |
+| `events: SharedFlow<ConversationEvent>`     | What happened. Nothing is replayed; see [Events](#events)                                                                                                                  |
+| `sessionId`, `isSpeaking`                   | The id of the current or last call's session, and whether `mode` is `SPEAKING`                                                                                             |
+| `transcript: List<TranscriptSegment>`       | Every transcript segment of the current or last call, in conversation order. A snapshot: later segments are not added to it                                                |
+| `suspend startSession(auth, configure)`     | Starts a call. Returns the session id once connected                                                                                                                       |
+| `suspend endSession()`                      | Hangs up. Safe at any time                                                                                                                                                 |
+| `suspend setMicMuted(muted)`                | Mutes or unmutes the microphone, also while a call starts: a call muted then captures nothing until it is unmuted                                                          |
+| `sendUserMessage(text, audio = false)`      | Sends a typed message. The agent answers in text only unless `audio` is true                                                                                               |
+| `sendUserActivity()`, `interrupt()`         | Tells the agent the user is active (typing, for example), or stops the agent's current reply                                                                               |
+| `setAudioOutput(route)`                     | `AUTO`, `SPEAKER`, or `EARPIECE`, during a call or before one                                                                                                              |
+| `setOutputVolume(volume)`                   | How loud the agent plays, from 0 to 1, during a call or before one. See [Agent volume](#agent-volume)                                                                      |
+| `setAgentAudioFrameListener(listener)`      | Who receives the agent's audio as PCM, or `null`. See [Call audio as PCM](#call-audio-as-pcm)                                                                              |
+| `setMicrophoneAudioFrameListener(listener)` | The same for the microphone's audio                                                                                                                                        |
+| `registerClientTool(name, handler)`         | Registers a client tool for the current call and every later one                                                                                                           |
+| `unregisterClientTool(name)`                | Removes a client tool, for the current call and every later one                                                                                                            |
+| `setFallbackClientTool(handler)`            | The tool for calls to tools that have no handler of their own. `null` removes it. See [A fallback tool](#a-fallback-tool)                                                  |
+| `close()`                                   | Ends the call and releases the conversation                                                                                                                                |
 
-`SessionOptions` has the same fields as the Web SDK's [session options](/agents/deploy/web-sdk#options): `origin`, `serverUrl`, `language`, `timezone`, `context`, `overrides`, `dynamicVariables`, `endUserId`, `metadata`, `toolEvents`, `clientTools`, `clientToolTimeout`, and `microphone`. `clientToolTimeout` is a `kotlin.time.Duration` (`15.seconds` by default) where the Web SDK counts milliseconds. `ConversationOptions` holds what the phone needs around calls: `audioOutput` (an `AudioOutputRoute`, in the package `com.fishaudio.agent.audio`) and `callNotification`.
+`SessionOptions` has the same fields as the Web SDK's [session options](/agents/deploy/web-sdk#options): `origin`, `serverUrl`, `language`, `timezone`, `context`, `overrides`, `dynamicVariables`, `endUserId`, `metadata`, `toolEvents`, `clientTools`, `clientToolTimeout`, and `microphone`, and one of its own, `fallbackClientTool` (see [A fallback tool](#a-fallback-tool)). `clientToolTimeout` is a `kotlin.time.Duration` (`15.seconds` by default) where the Web SDK counts milliseconds. `ConversationOptions` holds what the phone needs around calls: `audioOutput` (an `AudioOutputRoute`, in the package `com.fishaudio.agent.audio`), `callNotification`, `echoCancellation` (see [Echo cancellation](#echo-cancellation)), and `mutedSpeechDetection` (see [Speech into a muted microphone](#speech-into-a-muted-microphone)).
 
 Options are built in a block, and a call can adjust the conversation's defaults the same way:
 
@@ -205,17 +215,40 @@ conversation.startSession(auth) { microphone = false }
 
 Inside a block, a name is the option. When a variable of yours has the same name, write `this.origin = origin`. A nested block (`overrides = SessionOverrides { … }`) sets only its own options, and naming one of the outer block there does not compile.
 
-The same rules as the other SDKs apply:
+How a call goes:
 
-- A second `startSession` while one is on its way, or during a live call, joins that call.
+- A second `startSession` while one is on its way, or during a live call, joins that call. While a call is being hung up, `startSession` starts the next one, which waits for the call before to leave the room.
+- `endSession` shows the call as ended at once: `status` is `ENDED`, with `endReason` `USER_HANGUP` for a call that had connected. Nothing more is sent to it, and no client tool runs: one the agent calls then is not run, and one at work sends no result. `endSession` returns once the call has left the room and released the phone.
 - `endSession` during a start stops it where it is, before the microphone is captured if the call had not got that far: `startSession` throws `ConversationStartCancelledException`, and the session, if one was created, is closed.
 - A failed start puts `status` back to `IDLE`.
-- `sendUserMessage`, `sendUserActivity`, and `interrupt` do nothing when there is no call.
+- `sendUserMessage` and `setMicMuted` also work while a call starts. A message is held until the agent is ready, and a mute is made before the microphone is captured. `sendUserActivity` and `interrupt` do nothing until the call has connected. None of them does anything when there is no call, or once it is hung up.
 - The start belongs to the conversation. Cancelling the coroutine that called `startSession` stops the wait, not the call. Call `endSession` to hang up.
 
 ### Events
 
-`events` carries the same events as the Web SDK's [event reference](/agents/deploy/web-sdk#events), as subclasses of `ConversationEvent`. It replays nothing: an event emitted before you started collecting is gone, so read state from the flows. A collector that falls more than 256 events behind loses the oldest ones.
+`events` carries the same events as the Web SDK's [event reference](/agents/deploy/web-sdk#events), as subclasses of `ConversationEvent`, and one of its own, `MutedSpeech` (see [Speech into a muted microphone](#speech-into-a-muted-microphone)). It replays nothing: an event emitted before you started collecting is gone, so read state from the flows. A collector that falls more than 256 events behind loses the oldest ones.
+
+### Audio levels
+
+`outputLevel` follows how loud the agent's voice is, for a waveform or an orb, and `inputLevel` how loud the microphone is, to show the user that they are heard. A level is the RMS of the audio over the last 30 ms, measured on the phone: silence reads 0 and a full-scale sine wave 0.71. Speech stays far below full scale, so a meter usually magnifies the value.
+
+A level is measured only while its flow is collected, and it then changes about 30 times a second. It is 0 when nobody collects it (reading `value` alone always gives 0), while its side is silent, and when there is no call. Collect it only while the meter is on screen:
+
+```kotlin
+lifecycleScope.launch {
+    repeatOnLifecycle(Lifecycle.State.STARTED) {
+        conversation.outputLevel.collect { level -> orb.scaleX = 1f + level; orb.scaleY = 1f + level }
+    }
+}
+```
+
+`inputLevel` is measured on the audio as the phone captures it: after the phone's own processing, and before WebRTC's echo canceller, noise suppression, and gain control. So it is not exactly what the agent hears. Where the phone's own echo canceller is not in use (with `EchoCancellationMode.SOFTWARE`, before Android 10, and on phones without one), the agent's voice coming out of the loudspeaker shows in it. It is 0 while the microphone is muted, and during a call started without the microphone until the first unmute.
+
+### Agent volume
+
+`setOutputVolume(volume)` sets how loud the agent plays, from 0 (silent) to 1 (as its audio arrives, the default), for a volume slider of your own. A value outside that range is brought into it, and `outputVolume` has the new value when the call returns. It applies to the call in progress and to every later call of the conversation; set before a call, it is that call's volume from its first sound.
+
+It is a gain on the agent's audio in this conversation's calls and nothing else: the phone's volume setting and other apps' audio stay as they are, and the phone's volume buttons work on top of it. `outputLevel` is measured before the gain, so a meter keeps moving when the agent is turned down.
 
 ### One call per app
 
@@ -230,13 +263,98 @@ You can call the methods from any thread. The flows are updated on the main thre
 Options are built in blocks and events are made only by the SDK, so a new option or a new field on an event does not break an app built against an older version. What can gain cases in a minor release is shaped so that your code already handles a case it does not know.
 
 - **Events.** `ConversationEvent` is not a sealed class, so a `when` over events has an `else` branch.
-- **End reasons, error codes, error stages, tool sources, and audio routes.** `EndReason`, `FishAgentErrorCode`, `FishAgentErrorStage`, `ToolCallSource`, and `AudioOutputRoute` are classes with constants, not enums. Compare with the constants (`reason == EndReason.USER_HANGUP`) and keep an `else` branch. Their `value` is the text the API and the other SDKs use (`"user_hangup"`), which is also how this page writes them.
+- **End reasons, error codes, error stages, tool sources, audio routes, and echo cancellation modes.** `EndReason`, `FishAgentErrorCode`, `FishAgentErrorStage`, `ToolCallSource`, `AudioOutputRoute`, and `EchoCancellationMode` are classes with constants, not enums. Compare with the constants (`reason == EndReason.USER_HANGUP`) and keep an `else` branch. Their `value` is the text the API and the other SDKs use (`"user_hangup"`), which is also how this page writes them.
 
 `ConversationStatus`, `AgentMode`, and `MessageRole` are enums. They are closed sets, and a minor release adds no value to them, so a `when` over one of them needs no `else` branch.
 
 ### What is left out
 
-As in the React Native SDK, the browser-only members are not there: `startAudio`, `setOutputVolume`, `setInputDevice`, `setOutputDevice`, audio levels, and the screen wake lock. There is also no `getRoom()`: no LiveKit type appears in the SDK's API, so your app can move to a newer LiveKit 2.x without the SDK changing.
+As in the React Native SDK, the browser-only members are not there: `startAudio`, `setInputDevice`, `setOutputDevice`, the frequency data, and the screen wake lock. The levels have other names: `inputLevel` and `outputLevel` are the Web SDK's `getInputVolume()` and `getOutputVolume()`, because on Android volume is how loud something plays. There is also no `getRoom()`: no LiveKit type appears in the SDK's API, so your app can move to a newer LiveKit 2.x without the SDK changing.
+
+## Echo cancellation
+
+On a loudspeaker, the microphone picks up the agent's voice. An echo canceller takes it out again, so the agent does not hear itself. Which one a call uses is `ConversationOptions.echoCancellation`, an `EchoCancellationMode`:
+
+| Mode             | Description                                                                                                                   |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `AUTO` (default) | The phone's own echo canceller on Android 10 and later when the phone has one, and WebRTC's software echo canceller otherwise |
+| `SOFTWARE`       | WebRTC's software echo canceller on every phone. The phone's own is not put on the microphone                                 |
+
+```kotlin
+val conversation = Conversation(
+    context,
+    options = ConversationOptions { echoCancellation = EchoCancellationMode.SOFTWARE },
+)
+```
+
+Use `SOFTWARE` when users of some phones report that the agent cuts itself off or answers its own words, mostly on the loudspeaker. The phone's echo canceller is then letting the agent's voice through, and the agent takes it for the user speaking. Phones differ in how good theirs is, so keep `AUTO` until you see the problem: the software canceller uses some more CPU during a call. Your app can choose by phone model, since the mode is set when the `Conversation` is created.
+
+The mode is read each time a call starts, and it is the same for every call of the conversation. A call in progress keeps the mode it started with. To use another one, create another `Conversation`. Noise suppression is the same in both modes.
+
+## Speech into a muted microphone
+
+People forget that they are muted and go on talking. With `mutedSpeechDetection` on, the SDK tells you when that happens, so that your app can say "you are muted":
+
+```kotlin
+val conversation = Conversation(
+    context,
+    options = ConversationOptions { mutedSpeechDetection = true },
+)
+
+conversation.events.collect { event ->
+    if (event is ConversationEvent.MutedSpeech) showMutedHint()
+}
+```
+
+`MutedSpeech` is emitted when the muted microphone picks up sound above a fixed loudness (-35 dB of full scale) for 40 ms, and then at most once every 3 seconds. A user who goes on talking gives you one event every 3 seconds, so show the hint for a few seconds each time. `level` is how loud the sound was, on the scale of `inputLevel`.
+
+The SDK compares loudness; it does not recognize speech, so a slammed door or loud music near the phone also counts. The loudness and the timing cannot be changed. All of this happens on the phone, and the audio goes nowhere. A microphone that has not been captured yet, in a call started without it or muted before it connected, is not listened to until it is first unmuted.
+
+The option is off by default because it changes how mute works:
+
+| `mutedSpeechDetection` | How a call is muted                                                                                   | What the agent's side receives     |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `false` (default)      | The microphone's track is muted                                                                       | A muted microphone                 |
+| `true`                 | The microphone stays on in the call, and the SDK replaces its audio with silence before it is encoded | A microphone that is on and silent |
+
+In both, nothing the user says while muted leaves the phone, `micMuted` is what your app chose, and `inputLevel` reads 0 while muted. With the option on, the SDK has to hear the microphone to do its work, so the phone goes on capturing it while muted. Unmuting brings the audio back with the next 10 ms of capture.
+
+The option is the same for every call of the conversation. To change it, create another `Conversation`.
+
+## Call audio as PCM
+
+To record a call, draw a waveform from the samples, or analyze the audio, set a listener for the agent's audio, the microphone's, or both:
+
+```kotlin
+conversation.setAgentAudioFrameListener { frame ->
+    // On an audio thread: copy the samples and return.
+    val samples = ByteArray(frame.buffer.remaining())
+    frame.buffer.get(samples)
+    recorder.offer(samples, frame.sampleRate, frame.channelCount)
+}
+conversation.setMicrophoneAudioFrameListener(microphoneRecorder)
+```
+
+An `AudioFrame` is a short piece of audio, 10 ms as a rule. `buffer` holds 16-bit signed PCM, little-endian, from its position to its limit, with the channels interleaved; it is read-only. `sampleRate` and `channelCount` say how to read it, and `sampleCount` is the number of samples per channel. Read the format from each frame: it is not the same for the two sides, and it can change between calls. `AudioFrame` and `AudioFrameListener` are in the package `com.fishaudio.agent.audio`.
+
+<Warning>
+  The listener runs on an audio thread, about 100 times a second, and the call's
+  audio waits for it to return. Keep it quick: no file or network access, no
+  waiting for a lock, no work on the samples. Copy them, as above, and do the
+  rest on a thread of your own. A slow listener is heard: as glitches in the
+  agent's voice, or by the agent as glitches in the user's.
+</Warning>
+
+The frame and its buffer are valid only until the listener returns, since the memory is used again for the audio that follows.
+
+Each side has one listener, and `null` removes it. A listener can be set at any time, also before the first call, and it stays for every later call. Once the setter has returned, the listener it replaced is not called again, and no listener is called after `endSession` has returned, until the next call. Called from another thread while a listener is at work, the setter waits for it to return. A listener that throws does not end the call: the failure is logged once, under the tag `FishAgent`, and the listener goes on being called. While no listener is set, the SDK does not touch the audio at all.
+
+What each side delivers:
+
+- **The agent's** frames are its voice as it arrives, before `outputVolume` is applied.
+- **The microphone's** frames are the audio as the phone captures it, as for `inputLevel`: after the phone's own processing, and before WebRTC's echo canceller, noise suppression, and gain control. The listener is not called while the microphone is muted, nor during a call started without the microphone until the first unmute.
+
+Frames carry no timestamps. To record both sides into one file, line them up by when they arrive.
 
 ## Client tools
 
@@ -256,6 +374,33 @@ val conversation = Conversation(
 ```
 
 Arguments and results are plain Kotlin values: `Map<String, Any?>`, `List<Any?>`, `String`, `Boolean`, `Long` or `Double`, and `null`. Returning `null` sends no result. Throwing reports a failure to the agent.
+
+A tool can be added and removed later. Both apply to the current call, also one that is still starting, and to every later one:
+
+```kotlin
+conversation.registerClientTool("get_cart") { _, _ -> cart.items.size }
+conversation.unregisterClientTool("get_cart")
+```
+
+A call that is already running when its tool is removed still sends its result. Tools passed to one call, `startSession(auth) { clientTools = … }`, are added to the conversation's tools for that call and win over a tool of the same name.
+
+### A fallback tool
+
+A fallback tool answers every call to a tool that has no handler of its own. Use it when the tools are only known at run time, for example when your backend decides them:
+
+```kotlin
+SessionOptions {
+    fallbackClientTool = ClientToolHandler { params, tool ->
+        toolRouter.run(tool.toolName, params)
+    }
+}
+```
+
+`conversation.setFallbackClientTool(handler)` sets it later, and `null` removes it. One call can have its own, or none: `startSession(auth) { fallbackClientTool = null }`.
+
+A tool with a handler of its own never reaches the fallback. The fallback follows the rules of any tool: it runs on the main thread, it gets the same time, what it returns is the result, and throwing reports a failure.
+
+Without a fallback, a call to a tool with no handler fails. The agent is told that the tool is not registered, and an `Error` event with the code `tool_failed` is emitted.
 
 ## Background calls
 
