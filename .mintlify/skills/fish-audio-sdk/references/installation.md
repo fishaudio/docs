@@ -43,7 +43,7 @@ const client = new FishAudioClient(); // reads FISH_API_KEY
 const client2 = new FishAudioClient({ apiKey: process.env.MY_KEY }); // or pass explicitly
 ```
 
-Never hardcode a key in source. If neither the argument nor `FISH_API_KEY` is set, the Python client raises `ValueError` at construction time.
+Never hardcode a key in source. If neither the argument nor `FISH_API_KEY` is set, the client fails when it is made: Python raises `ValueError`, JavaScript throws `FishAudioError`.
 
 ### Other client options
 
@@ -51,7 +51,8 @@ Never hardcode a key in source. If neither the argument nor `FISH_API_KEY` is se
 | ------------------ | ----------------------------------- | ------------------------------------------ |
 | API key            | `api_key=`                          | `apiKey:`                                  |
 | Base URL           | `base_url="https://api.fish.audio"` | `baseUrl:` / `environment:`                |
-| Request timeout    | `timeout=240.0` (seconds)           | per-call `requestOptions.timeoutInSeconds` |
+| Request timeout    | `timeout=240.0` (seconds)           | `timeoutInSeconds:` (default 240)          |
+| Retries            | per call, `request_options`         | `maxRetries:` (default 2)                  |
 | Custom HTTP client | `httpx_client=`                     | (not exposed)                              |
 
 > Python caveat: if you pass your own `httpx_client`, your `timeout` is **not** applied to it (it keeps its own; httpx defaults to 5 s), and `base_url` is used only when that client has no base URL of its own. Pre-configure the timeout on the client you inject. The SDK still adds the `Authorization` header to every request.
@@ -74,7 +75,7 @@ brew install ffmpeg
 sudo apt-get install ffmpeg
 ```
 
-In a server or browser context, don't use `play()`. Use `save()` (Python) or write/stream the bytes yourself.
+On a server, don't use `play()`. Use `save()` (Python) or write/stream the bytes yourself.
 
 ## Verify a key works
 

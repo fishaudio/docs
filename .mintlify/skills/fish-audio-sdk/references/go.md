@@ -53,7 +53,7 @@ for stream.Next() {
 		return err
 	}
 }
-if err := stream.Err(); err != nil { // always check: the audio may be incomplete
+if err := stream.Err(); err != nil { // always check: passage.mp3 is then incomplete
 	return err
 }
 ```
@@ -146,7 +146,7 @@ for _, v := range voices.Items {
 }
 ```
 
-`Voices.Get`, `Voices.Update` and `Voices.Delete` take the voice ID.
+`Voices.Get`, `Voices.Update` and `Voices.Delete` take the voice ID. A delete cannot be undone: confirm with the user first.
 
 ### Clone a voice
 
@@ -200,7 +200,7 @@ fmt.Println(voice.ID)
 
 ## Errors
 
-Match with `errors.As`. Every HTTP error status is an `*fishaudio.APIError` (`StatusCode`, `Message`, `ErrorCode`, `TraceID`) and also its own type:
+Match with `errors.As`. Every HTTP error status is an `*fishaudio.APIError` (`StatusCode`, `Message`, `ErrorCode`, `TraceID`). These also have their own type; any other status, such as 413 or 415, is a plain `*APIError`:
 
 | Status | Type |
 | --- | --- |
@@ -228,5 +228,5 @@ case err != nil:
 }
 ```
 
-- Reads (`Voices.List`, `Voices.Get`, `Account.*`) are retried twice on 408, 429, 5xx and a failed connection. Text to speech, transcription and voice writes are sent once.
+- Reads (`Voices.List`, `Voices.Get`, `Account.*`) are retried up to twice on 408, 429, 5xx and a failed connection, but not after a timeout or when the API asks for a wait of more than 60 s. `fishaudio.WithMaxRetries(0)` turns this off. Text to speech, transcription and voice writes are sent once.
 - Limit a whole call with a deadline on `ctx`. A failed realtime stream reports through `Err()`.

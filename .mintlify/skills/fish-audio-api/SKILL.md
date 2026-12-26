@@ -1,11 +1,11 @@
 ---
 name: fish-audio-api
-description: Call the Fish Audio HTTP and WebSocket API directly, without an SDK, for text to speech, realtime streaming speech, speech to text, voice cloning, voice search and management, voice design, and account balance. Use for curl, for languages other than Python, JavaScript/TypeScript and Go, for runtimes that cannot install a package, or when the user asks for raw REST, WebSocket, MessagePack or multipart requests. For Python, Node.js or Go applications use `fish-audio-sdk` instead.
+description: Call the Fish Audio HTTP and WebSocket API directly, without an SDK, for text to speech, realtime streaming speech, speech to text, voice cloning, voice search and management, voice design, and account balance. Use for curl, for languages other than Python, JavaScript/TypeScript and Go, for runtimes that cannot install a package, or when the user asks for raw REST, WebSocket, MessagePack or multipart requests. For Python, Node.js or Go applications use `fish-audio-sdk` instead, except for voice design, which no SDK has.
 ---
 
 # Fish Audio Raw API
 
-Python, JavaScript/TypeScript and Go have official SDKs: use the `fish-audio-sdk` skill for those unless the user asks for raw requests.
+Python, JavaScript/TypeScript and Go have official SDKs: use the `fish-audio-sdk` skill for those unless the user asks for raw requests. Voice Design is the exception: no SDK has a method for it, so call it over HTTP in every language ([references/voices.md](references/voices.md)).
 
 ## References
 
@@ -27,7 +27,7 @@ For anything not covered here, the sources of truth are the REST schema `https:/
 
 When a Fish Audio MCP server is connected, prefer its tools for work that is not code:
 
-- **Account server** (`search_voices`, `text_to_speech`, `speech_to_text`, `create_voice_clone`): choose a voice with `search_voices` and put its ID in the code as `reference_id`. When the user wants one audio file or transcript and no code, call the tool instead of writing a script; `text_to_speech` with `dry_run: true` returns a quote first.
+- **Account server** (`search_voices`, `text_to_speech`, `speech_to_text`, `create_voice_clone` after the permission step below): choose a voice with `search_voices` and put its ID in the code as `reference_id`. When the user wants one audio file or transcript and no code, call the tool instead of writing a script; `text_to_speech` with `dry_run: true` returns a quote first.
 - **Docs server** (`search_fish_audio`, `query_docs_filesystem_fish_audio`): look up what this skill does not cover.
 
 When none is connected, carry on without it: find voices with `GET /model` and read the docs by URL.
@@ -35,9 +35,9 @@ When none is connected, carry on without it: find voices with `GET /model` and r
 ## Global facts
 
 - Base URL `https://api.fish.audio`, WebSocket base `wss://api.fish.audio`.
-- Every request: `Authorization: Bearer <FISH_API_KEY>`. Read the key from the environment. Keys: `https://fish.audio/app/api-keys`.
-- A browser or mobile app must not hold the key. Mint a one-time token on your server: `https://docs.fish.audio/developer-guide/getting-started/ephemeral-tokens.md`.
-- The model goes in the `model` **HTTP header**. Send it on every request.
+- Every request from a server: `Authorization: Bearer <FISH_API_KEY>`. Read the key from the environment. Keys: `https://fish.audio/app/api-keys`.
+- A browser or mobile app must not hold the key. Mint a one-time token on your server; a browser WebSocket, which cannot send headers, passes it as the subprotocol list `["bearer", token]` and the model as `?model=`: `https://docs.fish.audio/developer-guide/getting-started/ephemeral-tokens.md`.
+- The model goes in the `model` **HTTP header**, not in the body. Send it on every speech, transcription and Voice Design request.
 - A successful `POST /v1/tts` returns audio bytes, not JSON. Check the status before you write the file (`curl --fail`), or an error body is saved as audio.
 - Errors are JSON with `status` and `message`; other shapes are in [references/errors.md](references/errors.md).
 
@@ -54,8 +54,8 @@ When none is connected, carry on without it: find voices with `GET /model` and r
 | POST | `/v1/voice-design` | Generate voice candidates from a description |
 | GET, POST | `/model` | List voices; create (clone) a voice |
 | GET, PATCH, DELETE | `/model/{id}` | Get, update, delete a voice |
-| GET | `/wallet/self/api-credit` | API credit: `{_id, user_id, credit, created_at, updated_at, has_phone_sha256, has_free_credit}`. `has_free_credit` is `null` unless you pass `?check_free_credit=true` |
-| GET | `/wallet/self/package` | Subscription package: `{user_id, type, total, balance, created_at, updated_at, finished_at}` |
+| GET | `/wallet/self/api-credit` | API credit. Read `credit`, a decimal string in USD. `has_free_credit` is `null` unless you pass `?check_free_credit=true` |
+| GET | `/wallet/self/package` | Subscription package, with `type`, `total`, `balance` and `finished_at` |
 | GET | `/v1/billing/usage` | Cost per day and model: `https://docs.fish.audio/api-reference/endpoint/billing/get-billing-usage.md` |
 
 In `/wallet/self/...`, replace `self` with a `user_id` only if you have permission for it.
@@ -90,7 +90,7 @@ Cue list: `https://docs.fish.audio/developer-guide/core-features/emotions.md`.
 
 Only clone a voice the user has permission to use: their own, or that of someone who gave written permission. Never clone a voice from the internet, a celebrity or a public figure without permission (`https://docs.fish.audio/features/voice-cloning/record-a-sample.md`).
 
-Before you send a cloning request (`POST /model`, or `references` in `/v1/tts`), ask the user whose voice it is and whether they have that permission. Until they confirm, write the code but do not run it, and say what you are waiting for.
+Before you send a cloning request (`POST /model`, or `references` in any speech request, `/v1/tts/live` included) or call the MCP tool `create_voice_clone`, ask the user whose voice it is and whether they have that permission. Until they confirm, you can write the code, but do not run it and do not call the tool, and say what you are waiting for.
 
 ## Quick start
 
@@ -111,6 +111,7 @@ Add `"reference_id": "<voice id>"` to choose a voice. Find one with `GET /model?
 - Text that arrives in pieces → WebSocket `/v1/tts/live`.
 - A voice from a clip, once → `POST /v1/tts` with a **MessagePack** body and `references`: the audio is raw bytes, and a base64 string in JSON gets a `400`.
 - A voice to reuse → `POST /model` with `multipart/form-data`, then its `_id` as `reference_id`.
+- A voice from a description, with no clip → `POST /v1/voice-design`.
 - Dialogue → `reference_id` as an array, and `<|speaker:0|>`, `<|speaker:1|>` in `text`. Not on `s1`.
 - A transcript → `POST /v1/asr` with `multipart/form-data` (or MessagePack; no base64 JSON).
 - Live transcription → `/v1/asr/realtime`, with the `model` header from a server or `?model=transcribe-stream-2` in the URL from a browser.

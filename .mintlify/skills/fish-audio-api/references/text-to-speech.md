@@ -16,26 +16,27 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
 | `text` | string | — (required) | The text to synthesize. Use speaker tags `<\|speaker:0\|>`, `<\|speaker:1\|>` for multi-speaker. |
-| `reference_id` | string \| string[] \| null | null | Voice model ID. Array = multi-speaker (`s3-pro`, `s2-pro`, the S2.1-Pro family, and `drama-3`). |
-| `references` | ReferenceAudio[] \| ReferenceAudio[][] \| null | null | Inline zero-shot cloning samples. Send with `application/msgpack`: `audio` is raw bytes, and a base64 string in JSON gets a `400`. 2D array for multi-speaker. |
+| `reference_id` | string \| string[] \| null | null | Voice model ID. Array = multi-speaker (every model except `s1`). |
+| `references` | ReferenceAudio[] \| ReferenceAudio[][] | unset | Leave it out when you have none: `null` gets a `400`. Inline zero-shot cloning samples. Send with `application/msgpack`: `audio` is raw bytes, and a base64 string in JSON gets a `400`. 2D array for multi-speaker. |
 | `temperature` | number 0–1 | 0.7 | Expressiveness. No effect on `s3-pro`. |
-| `top_p` | number 0–1 | 0.7 | Nucleus sampling. No effect on `s3-pro`. |
-| `prosody.speed` | number 0.5–2 | 1 | Playback speed. |
-| `prosody.volume` | number (dB) | 0 | Loudness offset. |
-| `prosody.normalize_loudness` | bool | true | **`s2-pro` and the S2.1-Pro family.** |
+| `top_p` | number > 0, ≤ 1 | 0.7 | Nucleus sampling. `0` gets a `400` on every model. No effect on `s3-pro`. |
+| `prosody.speed` | number 0.5–2 | 1 | Speaking speed. `s3-pro-free` accepts only 1. |
+| `prosody.volume` | number (dB) | 0 | Loudness offset, -20 to 20. `s3-pro-free` accepts only 0. |
+| `prosody.normalize_loudness` | bool | true | Evens out the loudness of the output. No effect on `s1`. |
 | `chunk_length` | int 100–300 | 300 | Text segment size. Managed by the service on `s3-pro`. |
 | `min_chunk_length` | int 0–100 | 50 | Min chars before a new chunk. |
 | `normalize` | bool | true | Spell out numbers, dates, units and symbols before synthesis. Uses `language` when set, otherwise detects the language per chunk. |
-| `language` | string \| null | null (auto) | BCP-47 tag of the text, e.g. `en`, `es-MX`, `zh-CN`, `zh-TW`. Case-insensitive; `_` = `-`. Only affects normalization and word timestamps; never the voice, accent or audio quality. Omit, `""` or `"auto"` = detect per chunk. Tags without normalization rules skip normalization (no error); tag list: `https://docs.fish.audio/features/text-to-speech#supported-normalization-languages`. Spanish without a region uses Spain conventions; `es-MX` for Mexican readings. Leave unset for mixed-language text. With `normalize: false`, only word timestamps use it. Over 35 chars or chars outside `[A-Za-z0-9_-]` → 400. Which SDKs send it: `https://docs.fish.audio/features/text-to-speech#language`. |
+| `language` | string \| null | null (auto) | BCP-47 tag of the text, e.g. `en`, `es-MX`, `zh-CN`, `zh-TW`. Case-insensitive; `_` = `-`. Only affects normalization and word timestamps; never the voice, accent or audio quality. Omit, `""` or `"auto"` = detect per chunk. Tags without normalization rules skip normalization (no error); tag list: `https://docs.fish.audio/features/text-to-speech#supported-normalization-languages`. `s3-pro` normalizes a regional tag as its base language; on `s2.1-pro`, `s2-pro` and `s1`, Spanish without a region follows Spain conventions and `es-MX` gives Mexican readings. For Japanese on `s3-pro`, send `ja`: text written only in kanji is otherwise normalized as Chinese. Leave unset for mixed-language text. With `normalize: false`, only word timestamps use it. Over 35 chars or chars outside `[A-Za-z0-9_-]` → 400. Which SDKs send it: `https://docs.fish.audio/features/text-to-speech#language`. |
 | `format` | `wav` \| `pcm` \| `mp3` \| `opus` | `mp3` | Output format. |
-| `sample_rate` | int \| null | null (44100, or 48000 for opus) | Output sample rate. |
+| `sample_rate` | int \| null | null (44100, or 48000 for opus) | `mp3`: 32000 or 44100. `wav` and `pcm`: 8000, 16000, 24000, 32000 or 44100. `opus`: 48000. Another value gets a `400`. |
 | `mp3_bitrate` | 64 \| 128 \| 192 | 128 | Only when `format=mp3`. |
 | `opus_bitrate` | -1000 \| 24000 \| 32000 \| 48000 \| 64000 | -1000 (auto) | Opus bitrate in **bps**. Only when `format=opus`. |
-| `latency` | `low` \| `normal` \| `balanced` | `balanced` | Quality vs latency. |
+| `latency` | `low` \| `normal` \| `balanced` | `balanced` | `normal`: most stable output. `balanced`: earlier first audio. `low`: earliest first audio on `s3-pro`. |
 | `max_new_tokens` | int | 1024 | Per-chunk audio token cap. |
 | `repetition_penalty` | number | 1.2 | >1.0 reduces repeats. No effect on `s3-pro`. |
 | `condition_on_previous_chunks` | bool | true | Cross-chunk voice consistency. |
 | `early_stop_threshold` | number 0–1 | 1.0 | Batch early-stop. |
+| `features` | string[] | `[]` | Optional feature flags, such as `["quality-guard"]`. `null` gets a `400`. |
 | `pronunciation_dictionary` | array, up to 3 | null | Published dictionaries as `{id, version}`, or inline rules. Rules and limits: `https://docs.fish.audio/developer-guide/core-features/fine-grained-control/pronunciation-dictionaries.md`. |
 
 `ReferenceAudio` = `{ audio: <raw bytes>, text: <transcript string> }`. 10–30 s of clean speech works best.
@@ -44,7 +45,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 
 1. **Library / custom voice model** → set `reference_id` to the model `_id`. Simplest path.
 2. **Zero-shot from audio** (confirm permission to clone the voice first: see "Voice cloning needs permission" in `SKILL.md`) → set `references` (array of `{audio, text}`) and use a **MessagePack** body: `audio` is raw bytes, and a base64 string in JSON gets a `400`.
-3. **Multi-speaker dialogue (`s3-pro`, `s2-pro`, the S2.1-Pro family, and `drama-3`)** → `reference_id: [id0, id1, ...]` and embed `<|speaker:0|>` / `<|speaker:1|>` markers inside `text`. For zero-shot multi-speaker, `references` is an array-of-arrays, one inner array per speaker.
+3. **Multi-speaker dialogue (every model except `s1`)** → `reference_id: [id0, id1, ...]` and embed `<|speaker:0|>` / `<|speaker:1|>` markers inside `text`. For zero-shot multi-speaker, `references` is an array-of-arrays, one inner array per speaker.
 
 ## Single-speaker curl
 

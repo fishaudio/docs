@@ -116,7 +116,7 @@ connection.on(RealtimeEvents.CLOSE, async () => {
 });
 ```
 
-`RealtimeEvents`: `OPEN`, `AUDIO_CHUNK`, `ERROR`, `CLOSE`. `textStream` may be an `Iterable` or `AsyncIterable` of `string` or, from `fish-audio` 0.8.0, `FlushEvent`. The fourth argument takes `headers`, `timeoutInSeconds` (0.10.0+) and `autoFlush` (0.8.0+, default `true`).
+`RealtimeEvents`: `OPEN`, `AUDIO_CHUNK`, `ERROR`, `CLOSE`. `textStream` may be an `Iterable` or `AsyncIterable` of `string` or, from `fish-audio` 0.8.0, `FlushEvent`. The fourth argument takes `headers`, `timeoutInSeconds` (0.10.0+), `autoFlush` (0.8.0+, default `true`) and `abortSignal` (0.12.0+), which ends the stream at once.
 
 ## Protocol notes
 

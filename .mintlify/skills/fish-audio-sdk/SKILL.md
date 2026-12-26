@@ -1,6 +1,6 @@
 ---
 name: fish-audio-sdk
-description: Write Python, JavaScript/TypeScript (Node.js) or Go code with the official Fish Audio SDKs for text to speech, streaming speech from an LLM, speech to text (recordings and live audio), voice cloning, and choosing a voice or model. Use when an app, script or server in one of these languages needs Fish Audio, or when code imports `fishaudio`, `fish-audio` or `fish-audio-go`. For curl, other languages or raw HTTP/WebSocket requests use `fish-audio-api` instead.
+description: Write Python, JavaScript/TypeScript (Node.js) or Go code with the official Fish Audio SDKs for text to speech, streaming speech from an LLM, speech to text (recordings and live audio), voice cloning, and choosing a voice or model. Use when an app, script or server in one of these languages needs Fish Audio, or when code imports `fishaudio`, `fish-audio` or `fish-audio-go`. For curl, other languages, raw HTTP/WebSocket requests, or designing a new voice from a text description (no SDK has a method for it) use `fish-audio-api` instead.
 ---
 
 # Fish Audio SDKs
@@ -19,13 +19,14 @@ Read the reference for your task before you write code. **For Go, read [referenc
 
 | Task | Read |
 | --- | --- |
-| Go: every task below | [references/go.md](references/go.md) |
+| Go: speech, streaming, transcription, voices, errors | [references/go.md](references/go.md) |
 | Install, API key, playback, checking a key | [references/installation.md](references/installation.md) |
 | Speech from text: parameters, formats, HTTP streaming, word timestamps | [references/text-to-speech.md](references/text-to-speech.md) |
 | Speech while the text is still arriving, such as an LLM stream | [references/websocket.md](references/websocket.md) |
 | Transcribe a recording or live audio | [references/speech-to-text.md](references/speech-to-text.md) |
 | Clone, find, update or delete a voice | [references/voice-cloning.md](references/voice-cloning.md) |
 | Exceptions, retries, timeouts | [references/errors.md](references/errors.md) |
+| Design a voice from a text description | No SDK method: call `POST /v1/voice-design` over HTTP, as in "Voice Design" of the `fish-audio-api` skill: `https://raw.githubusercontent.com/fishaudio/docs/main/.mintlify/skills/fish-audio-api/references/voices.md` |
 
 If a reference file is not installed next to this one, fetch it from `https://raw.githubusercontent.com/fishaudio/docs/main/.mintlify/skills/fish-audio-sdk/` plus its path, for example `https://raw.githubusercontent.com/fishaudio/docs/main/.mintlify/skills/fish-audio-sdk/references/errors.md`.
 
@@ -35,7 +36,7 @@ For anything not covered here, start at `https://docs.fish.audio/llms.txt` and a
 
 When a Fish Audio MCP server is connected, prefer its tools for work that is not code:
 
-- **Account server** (`search_voices`, `text_to_speech`, `speech_to_text`, `create_voice_clone`): choose a voice with `search_voices` and put its ID in the code. When the user wants one audio file or transcript and no code, call the tool instead of writing a script; `text_to_speech` with `dry_run: true` returns a quote first.
+- **Account server** (`search_voices`, `text_to_speech`, `speech_to_text`, `create_voice_clone` after the permission step below): choose a voice with `search_voices` and put its ID in the code. When the user wants one audio file or transcript and no code, call the tool instead of writing a script; `text_to_speech` with `dry_run: true` returns a quote first.
 - **Docs server** (`search_fish_audio`, `query_docs_filesystem_fish_audio`): look up what this skill does not cover.
 
 When none is connected, carry on without it: list voices with the SDK and read the docs by URL.
@@ -105,7 +106,7 @@ func main() {
 | Transcribe a recording | `transcribe-2-pro` |
 | Transcribe live audio | `transcribe-stream-2` |
 
-- Pass the model on every call: older SDK releases default to other models. A recording sent without one runs on `transcribe-1`, which is deprecated and retires on December 31, 2026; those requests are then served by `transcribe-2-pro`.
+- Pass the model on every speech and transcription call: older SDK releases default to other models. A recording sent without one runs on `transcribe-1`, which is deprecated and retires on December 31, 2026; those requests are then served by `transcribe-2-pro`.
 - `s2.1-pro` and `s2-pro` are earlier models. `s1` is deprecated: it retires on December 31, 2026, and is then served by `s3-pro` (`https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1.md`).
 - Speech is billed per UTF-8 byte of text, tags included: an English letter is 1 byte, a Chinese, Japanese or Korean character 3. `s3-pro` is $15 and `drama-3` $50 per million bytes. Current prices, transcription prices and limits: `https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits.md`. State the expected cost before you generate a large amount of speech.
 
@@ -133,7 +134,7 @@ Cue list: `https://docs.fish.audio/developer-guide/core-features/emotions.md`.
 
 Only clone a voice the user has permission to use: their own, or that of someone who gave written permission. Never clone a voice from the internet, a celebrity or a public figure without permission (`https://docs.fish.audio/features/voice-cloning/record-a-sample.md`).
 
-Before you run code that clones (`voices.create`, `voices.ivc.create`, `Voices.Create`, or `references` on a speech call), ask the user whose voice it is and whether they have that permission. Until they confirm, write the code but do not run it, and say what you are waiting for.
+Before you run code that clones (`voices.create`, `voices.ivc.create`, `Voices.Create`, or `references` / `References` on any speech call, realtime included) or call the MCP tool `create_voice_clone`, ask the user whose voice it is and whether they have that permission. Until they confirm, you can write the code, but do not run it and do not call the tool, and say what you are waiting for.
 
 ## Name map
 
@@ -162,6 +163,6 @@ Also in the SDKs, documented on the site: voice agents (`https://docs.fish.audio
 - **Retries differ.** Python and Go send speech and transcription once: add your own backoff for 429 and 5xx, and accept that a repeat can be billed twice. JavaScript already retries `textToSpeech.convert` and `speechToText.convert`. Details for every call: [references/errors.md](references/errors.md) and [references/go.md](references/go.md).
 - **Python never raises `fishaudio.exceptions.ValidationError`.** A bad `TTSConfig` value raises pydantic's error before the request; a value the API refuses raises `BadRequestError`.
 - **Unknown voice.** Text to speech answers an unknown `reference_id` with 400 `Reference not found`, not 404.
-- **Times are seconds** in every transcription and timestamp result.
+- **Times are seconds** in recording transcripts, speech timestamps and the `start` and `end` of realtime speaker turns. Realtime transcription fields that end in `_ms` are milliseconds: `start_ms` and `end_ms` of a word, `audio_start_ms` and `audio_end_ms` of a turn (Go: `StartMS`, `EndMS`, ...).
 - **`play()` is for a desktop** (it needs ffplay). On a server, save or stream the bytes.
 - **`transcribe-2-pro` marks speakers and sounds in the text** (`<|speaker:0|>`, `[laughter]`). For plain text, turn off `diarize` and `tag_audio_events`.

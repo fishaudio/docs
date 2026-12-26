@@ -46,7 +46,7 @@ Keyword params:
 | `include_timestamps` | `bool`                   | `True`       | `True` (default) requests word-level timestamps, which adds processing time; pass `False` when you only need text (`segments` is then empty).  |
 | `model`              | `str \| None`            | `None`       | Sent as the `model` header (1.5.0+). With `None`, a `model` header from `request_options` or from your own `httpx_client` is sent as it is; with none at all, the request runs on `transcribe-1` and emits a `FutureWarning`.                                                 |
 | `tag_audio_events`, `diarize`, `num_speakers`, `min_speakers`, `max_speakers` | `bool`, `bool \| "auto"`, `int` | `None` | Pro model options (1.9.0+). `None` is not sent. `diarize=False, tag_audio_events=False` gives a plain transcript. |
-| `text_format`, `verbatim`, `keyterms` | `"written" \| "spoken"`, `bool`, `list[str]` | `None` | `transcribe-2-pro` options (1.9.0+). `None` is not sent.                                                                      |
+| `text_format`, `verbatim`, `keyterms` | `"written" \| "spoken"`, `bool`, `list[str]` | `None` | `transcribe-2-pro` options (1.9.0+). `None` is not sent. With `keyterms`, `text_format="spoken"` is not always followed. |
 | `request_options`    | `RequestOptions \| None` | `None`       | Per-request `timeout` and headers.                                                                                                             |
 
 ### Response shape (`ASRResponse`)
@@ -90,7 +90,7 @@ for turn in result.speaker_turns or []:  # with timestamps, unless diarize=False
 
 ### Errors (Python)
 
-`asr.transcribe()` raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx) with `.status`, `.message`, and `.body` (the raw response text). On the Pro models, error bodies also carry `code` and `request_id` (from 1.13.0 parsed for you as `e.reason` and `e.request_id`, `None` when absent):
+`asr.transcribe()` raises `APIError` (`RateLimitError` for 429, `ServerError` for 5xx) with `.status`, `.message`, and `.body` (the raw response text). On the Pro models, error bodies can also carry `code` and `request_id` (from 1.13.0 parsed for you as `e.reason` and `e.request_id`, `None` when absent):
 
 ```python
 from fishaudio.exceptions import APIError
@@ -105,7 +105,7 @@ except APIError as e:
     raise
 ```
 
-Branch on `code` or the HTTP status, never on `message`. Retry 429 and 5xx with exponential backoff (the Python SDK sends `asr.transcribe()` once); do not retry other 4xx responses. The status and `code` list: `https://docs.fish.audio/api-reference/errors.md`. If you use `transcribe-1`, rely only on `status` and `message`.
+Branch on `code` or the HTTP status, never on `message`. Retry 429 and 5xx with exponential backoff (the Python SDK sends `asr.transcribe()` once); do not retry other 4xx responses. The status and `code` list: `https://docs.fish.audio/api-reference/endpoint/openapi-v1/speech-to-text.md`. If you use `transcribe-1`, rely only on `status` and `message`.
 
 ## JavaScript: `client.speechToText.convert`
 
@@ -133,7 +133,7 @@ for (const seg of result.segments) {
 
 `STTRequest` = `{ audio: File; model?: string; language?: string; ignore_timestamps?: boolean }` plus, from `fish-audio` 0.6.0, the Pro options `tag_audio_events`, `diarize` (`true`, `false` or `"auto"`), `num_speakers`, `min_speakers`, `max_speakers` and the `transcribe-2-pro` options `text_format`, `verbatim`, `keyterms`, sent as multipart (`model` goes in the header and wins over a `model` header in `requestOptions`). JS uses `ignore_timestamps` (the inverse of Python's `include_timestamps`). From `fish-audio` 0.10.0 the SDK sends `false` by default, so the result has word-level `segments` (and `speaker_turns` on the Pro models unless `diarize` is `false`); pass `true` to leave them out. The server default, which older SDK versions get, is `true`.
 
-In Node.js, the built-in `fetch` that the SDK uses stops waiting for response headers after 300 s, whatever `timeoutInSeconds` says (the call fails with `fetch failed`). For long Pro recordings, raise that limit once at startup with the `undici` package (`undici@7` runs on Node.js 20.18.1+; `undici@8` needs Node.js 22.19+ and fails at import on older versions):
+In Node.js, the built-in `fetch` that the SDK uses stops waiting for response headers after 300 s, whatever `timeoutInSeconds` says (the call fails with `FishAudioTimeoutError`). For long Pro recordings, raise that limit once at startup with the `undici` package (`undici@7` runs on Node.js 20.18.1+; `undici@8` needs Node.js 22.19+ and fails at import on older versions):
 
 ```ts
 import { Agent, setGlobalDispatcher } from "undici"; // npm install undici@7
@@ -143,17 +143,13 @@ setGlobalDispatcher(
 );
 ```
 
-`STTResponse` types `{ text, duration, segments }`, from `fish-audio` 0.4.0 `request_id?` (on Pro), and from 0.6.0 `speaker_turns?` (on Pro). At runtime the body also has `language` and `language_code`. Widen the type to read those:
+`STTResponse` types `{ text, duration, segments }`, from `fish-audio` 0.4.0 `request_id?` (on Pro), and from 0.6.0 `speaker_turns?` (on Pro). `language?` and `language_code?` are typed from 0.18.0; on an older version the body has them too, but the type does not.
 
 ```ts
 for (const turn of result.speaker_turns ?? []) {
   console.log(`${turn.speaker} [${turn.start}-${turn.end}] ${turn.text}`);
 }
-const body = result as typeof result & {
-  language?: string;
-  language_code?: string;
-};
-console.log(body.language_code);
+console.log(result.language_code);
 ```
 
 ## Python realtime: `asr.stream_websocket`
@@ -230,7 +226,7 @@ async def main():
 asyncio.run(main())
 ```
 
-- Keyword options: `sample_rate`, `turn_detection`, `eager`, `drafts`, `diarize`, `terms`, `text_format`, `primary_speaker`, `language_hints` (these three 1.11.0+), `config` (an `ASRRealtimeConfig`), `model` (default `"transcribe-stream-2"` from 1.12.0; `"transcribe-stream-1"` before), `ws_options`. `text_format` and `primary_speaker` are `transcribe-stream-2` only. The audio settings (`pcm_s16le`, `sample_rate`, 1 channel) are always sent; an optional field you do not pass is not sent.
+- Keyword options: `sample_rate`, `turn_detection`, `eager`, `drafts`, `diarize`, `terms`, `text_format`, `primary_speaker`, `language_hints` (these three 1.11.0+), `verbatim`, `diarization_mode` (these two 1.20.0+), `config` (an `ASRRealtimeConfig`), `model` (default `"transcribe-stream-2"` from 1.12.0; `"transcribe-stream-1"` before), `ws_options`. `text_format`, `primary_speaker`, `verbatim`, `diarization_mode` and `language_hints` are `transcribe-stream-2` only. `diarization_mode="pro"` (better separation of several speakers) costs $0.06 more per session hour. The audio settings (`pcm_s16le`, `sample_rate`, 1 channel) are always sent; an optional field you do not pass is not sent.
 - Control methods: open the stream as a context manager (`with client.asr.stream_websocket(...) as stream:`) and call `finalize()`, `agent_speaking()`, `add_context()`, `configure()`, `keepalive()`, `send()`, `close()`. They work once the session is open (after the first event; before that they raise `WebSocketError`). On `AsyncFishAudio` they are coroutines (`await stream.finalize()`), and `close()` is `await stream.aclose()`.
 - Errors: a recoverable problem is an `error` event and the session goes on. A session that fails raises `ASRRealtimeError` (`.error_type`, `.code`, `.request_id`, `.close_code`), a lost connection `WebSocketConnectionError`, a refused handshake the status class (`AuthenticationError`, ...). A connection closed before `session_done` raises `ASRRealtimeError` with `close_code`. A loop you stop yourself (leaving it, `close()`/`aclose()`, a time limit) ends without an error and keeps only what arrived: treat the transcript as complete only when `session_done` arrived.
 
@@ -260,7 +256,7 @@ for await (const event of stream) {
 }
 ```
 
-- `request` (`{}` is valid): `sample_rate` (8000, 12000, 16000 default, 22050, 24000, 32000, 44100, 48000), `turn_detection` (`"auto"` default, `"vad"`, `"manual"`, or `{ mode, eager, silence_timeout_ms }`), `eager`, `drafts`, `diarize` (server default `true`: text starts with `<|speaker:0|>`), `terms`, `text_format`, `primary_speaker`, `language_hints` (these three `transcribe-stream-2` only, 0.8.0+), `results`, `context`, `client_reference_id`, `model` (`transcribe-stream-2` or `transcribe-stream-1`). Top-level `eager`/`drafts`/`diarize`/`terms` win over the nested objects.
+- `request` (`{}` is valid): `sample_rate` (8000, 12000, 16000 default, 22050, 24000, 32000, 44100, 48000), `turn_detection` (`"auto"` default, `"vad"`, `"manual"`, or `{ mode, eager, silence_timeout_ms }`), `eager`, `drafts`, `diarize` (server default `true`: text starts with `<|speaker:0|>`), `terms`, `text_format`, `primary_speaker`, `language_hints` (these three `transcribe-stream-2` only, 0.8.0+), `verbatim`, `diarization_mode` (`"standard"` or `"pro"`, which costs $0.06 more per session hour; these two `transcribe-stream-2` only, 0.19.0+), `results`, `context`, `client_reference_id`, `model` (`transcribe-stream-2` or `transcribe-stream-1`). Top-level `eager`/`drafts`/`diarize`/`terms` win over the nested objects.
 - `audioStream`: `Iterable` or `AsyncIterable` of `Buffer` / typed array / `ArrayBuffer` chunks (20–40 ms each). A control message object in it is sent at that position. The session ends with `session_done` once the source is exhausted.
 - `requestOptions`: `abortSignal` (ends the session; the loop throws the signal's reason), `timeoutInSeconds` (opening the connection, default 30), and from 0.4.0 `headers` (sent on the WebSocket handshake). See `https://docs.fish.audio/api-reference/sdk/javascript/api-reference#request-options`.
 - Events: `session_started`, `speech_start`, `user_turn_taken`, `draft`, `eager_end_of_turn`, `turn_resumed`, `user_backchannel`, `committed` (`text`, `user_turn`, `reason`, `audio_start_ms`, `audio_end_ms`; exactly one per turn), `vad`, `eot_prob`, `configured`, `progress`, `error` (recoverable only), `session_done`.
@@ -273,4 +269,4 @@ for await (const event of stream) {
 - The Pro models (`transcribe-2-pro`, `transcribe-1-pro`) accept recordings up to 60 minutes (longer returns 400 `audio_too_long`). Send long recordings as compressed audio (MP3, Opus, or AAC); a request that is too large returns 413. Send a whole conversation as one file: speaker labels are consistent within one response, not across requests.
 - Processing time grows with the length of the recording, and long Pro model requests can take several minutes. Raise the SDK timeout for long recordings (the examples use 900 s; the defaults are in [errors](errors.md)), and in Node.js also raise the `fetch` header limit shown above.
 - The Pro models accept WAV, MP3, AAC (including M4A/MP4), FLAC, Ogg (Opus or Vorbis), WebM/Matroska, and MOV, including browser recordings, and use the first audio track of a video file. AIFF, CAF, WMA, AMR, AC-3, and raw (headerless) PCM return 400.
-- If you use `transcribe-1`: it is designed for short recordings, up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. For recordings longer than a few minutes, use `transcribe-2-pro`. It accepts WAV, MP3, AAC (including M4A/MP4), FLAC, and Ogg (Opus or Vorbis); convert browser WebM recordings to Ogg/Opus, MP3, or WAV first, or use `transcribe-2-pro`.
+- If you use `transcribe-1`: it is designed for short recordings, up to 50 MiB per request; keep MP3 and Opus files under 25 MiB. For recordings longer than a few minutes, use `transcribe-2-pro`. It accepts WAV, MP3, AAC (including M4A/MP4), FLAC, and Ogg (Opus or Vorbis); for other formats, such as a browser's WebM recording, use `transcribe-2-pro`.

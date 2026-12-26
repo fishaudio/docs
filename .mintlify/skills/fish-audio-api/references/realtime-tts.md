@@ -5,7 +5,9 @@ For low-latency / streaming TTS (e.g. LLM token stream → speech). All frames a
 ## Connection headers
 
 - `Authorization: Bearer <FISH_API_KEY>`
-- `model`: send `s3-pro` (recommended). `s3-pro-free` is the free tier. Other values: `drama-3`, `s2.1-pro`, `s2-pro`, `s1` (deprecated, retires December 31, 2026, then served by `s3-pro`). A request without the header, or with an unrecognized value, is served as `s3-pro`.
+- `model`: send `s3-pro` (recommended). `s3-pro-free`: the same model at $0 under fair-use limits, for testing and prototyping. Other values: `drama-3`, `s2.1-pro`, `s2-pro`, `s1` (deprecated, retires December 31, 2026, then served by `s3-pro`). A request without the header, or with an unrecognized value, is served as `s3-pro`.
+
+A browser `WebSocket` cannot send headers: use a one-time token, as in "Global facts" of `SKILL.md`.
 
 ## Event sequence
 
