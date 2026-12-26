@@ -114,6 +114,31 @@ When a key reaches its limit:
   window.
 </Note>
 
+## Team spending limit
+
+A team spending limit caps what the whole team is charged in a reset window, across every API key, every product, and voice agent calls. It works alongside per-key limits: a request is refused when either limit is reached.
+
+Set it under **Spending limit** on [API Billing](https://fish.audio/app/developers/billing/). Team **owner**, **admin**, and **billing** roles can see the limit and the current spend; **owner** and **billing** can set, edit, reset, or remove it. Fish Audio can also set a limit for your team on request, and the page shows who set it.
+
+- **Range and reset cadence:** the same as per-key limits, `$0.01` to `$1,000,000,000.00`, with `daily`, `weekly`, `monthly` (default), or `never` in UTC.
+- **What counts:** all usage charged to the team in the window: API requests from every key and ephemeral token, and voice agent calls.
+- **Manual reset:** **Reset spend** keeps the limit and counts spend again from that moment.
+- **Block or alert:** choose what reaching the limit does. **Block** (the default) refuses new requests and calls as described below. **Only send alert emails** refuses nothing: the team gets the emails and usage continues.
+- **Alert emails:** team owners and admins get an email when spend reaches 80% of the limit and again when it reaches the limit, once per window. When you set or edit the limit you can choose other team members to get these emails too.
+
+When the team reaches a limit set to block:
+
+- New HTTP requests and WebSocket upgrades return **`402 Payment Required`** (`team_spend_limit_exceeded`), including requests to free models.
+- Calling `POST /v1/auth/tokens`, or redeeming an `ek-fish-` token, fails with **`402`** (`code: "team_spend_limit_exceeded"`).
+- New voice agent sessions, test calls, outbound calls, and text messages are refused with **`402`** (`team_spend_limit_reached`, in `code`, or in `reason` for a text message).
+- Sessions and calls already in progress are not closed. They finish, and their usage is charged.
+
+<Note>
+  The team limit is a soft cap. Spend is refreshed about every 30 seconds and
+  streaming usage is settled in short batches, so actual spend can exceed the
+  limit by what was in progress when it was reached.
+</Note>
+
 ## Inspecting your key programmatically
 
 Any valid Classic or Scoped key can inspect its own type, effective scopes, expiration, and live spend-limit balance by calling [`GET /apikey/self`](/api-reference/endpoint/apikey/get-self-api-key). No additional scope is required.
@@ -134,6 +159,7 @@ Gateway errors keep the JSON body fixed to `{"status": <int>, "message": <string
 | HTTP Status | `x-fish-error-code` header     | Extra headers                                                    | Meaning                                                                      |
 | ----------- | ------------------------------ | ---------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `402`       | `api_key_spend_limit_exceeded` | `x-fish-error-source: gateway`                                   | The API key (or ephemeral token's parent key) reached its USD spend limit.   |
+| `402`       | `team_spend_limit_exceeded`    | `x-fish-error-source: gateway`                                   | The team reached its [spending limit](#team-spending-limit).                 |
 | `403`       | `insufficient_scope`           | `x-fish-error-source: gateway`, `x-fish-required-scope: <scope>` | The scoped key or ephemeral token lacks the scope required by this endpoint. |
 
 The other gateway codes, such as `missing_api_key` and `concurrency_exceeded`, are listed in [Errors](/api-reference/errors#machine-codes).
