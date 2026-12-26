@@ -112,7 +112,7 @@ func main() {
 
 ## Voices
 
-Any public voice or a voice of the user's own works as `reference_id` (Go: `ReferenceID`). Without one, a default voice speaks. Search the public library in code:
+Any public voice, or a trained voice of the user's own, works as `reference_id` (Go: `ReferenceID`). Without one, a default voice speaks. Search the public library in code:
 
 ```python
 page = client.voices.list(title="narration", language=["en"], page_size=10)
@@ -143,14 +143,14 @@ The SDKs do not use the same names.
 | Task | Python | JavaScript | Go |
 | --- | --- | --- | --- |
 | Client | `FishAudio()`, `AsyncFishAudio()` | `new FishAudioClient()` | `fishaudio.NewClient()` |
-| Speech | `client.tts.convert(text=...)` → `bytes` | `client.textToSpeech.convert({ text }, model)` → stream | `client.TTS.Convert(ctx, &ConvertParams{})` → `[]byte` |
-| Speech in chunks over HTTP | `client.tts.stream(...)` | the stream from `convert` | `client.TTS.Stream(ctx, &StreamParams{})` |
-| Speech from arriving text | `client.tts.stream_websocket(chunks)` | `client.textToSpeech.convertRealtime(request, chunks, model)` | `client.TTS.StreamWebSocket(ctx, textChan, &StreamParams{}, nil)` |
+| Speech | `client.tts.convert(text=...)` → `bytes` | `client.textToSpeech.convert({ text }, model)` → stream | `client.TTS.Convert(ctx, &fishaudio.ConvertParams{})` → `[]byte` |
+| Speech in chunks over HTTP | `client.tts.stream(...)` | the stream from `convert` | `client.TTS.Stream(ctx, &fishaudio.StreamParams{})` |
+| Speech from arriving text | `client.tts.stream_websocket(chunks)` | `client.textToSpeech.convertRealtime(request, chunks, model)` | `client.TTS.StreamWebSocket(ctx, textChan, &fishaudio.StreamParams{}, nil)` |
 | Speech with word times | `client.tts.convert_with_timestamps(...)` | `client.textToSpeech.convertWithTimestamps({ text }, model)` | `client.TTS.ConvertWithTimestamps(ctx, ...)` |
-| Transcribe a recording | `client.asr.transcribe(audio=..., model=...)` | `client.speechToText.convert({ audio, model })` | `client.ASR.Transcribe(ctx, audio, &TranscribeParams{})` |
+| Transcribe a recording | `client.asr.transcribe(audio=..., model=...)` | `client.speechToText.convert({ audio, model })` | `client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{})` |
 | Transcribe live audio | `client.asr.stream_websocket(chunks)` | `client.speechToText.convertRealtime(request, chunks)` | `client.ASR.StreamWebSocket(ctx, audioChan, ...)` |
 | List voices | `client.voices.list()` | `client.voices.search()` | `client.Voices.List(ctx, ...)` |
-| Create a voice (clone) | `client.voices.create(title=..., voices=[bytes])` | `client.voices.ivc.create({ title, voices: [File] })` | `client.Voices.Create(ctx, &CreateVoiceParams{})` |
+| Create a voice (clone) | `client.voices.create(title=..., voices=[bytes])` | `client.voices.ivc.create({ title, voices: [File] })` | `client.Voices.Create(ctx, &fishaudio.CreateVoiceParams{Title: ..., Voices: ...})` |
 | Get, update, delete a voice | `client.voices.get(id)`, `.update(id, ...)`, `.delete(id)` | the same | `client.Voices.Get(ctx, id)`, `.Update`, `.Delete` |
 | Voice ID on the result | `voice.id` | `voice._id` | `voice.ID` |
 | Credit balance | `client.account.get_credits()` | `client.user.get_api_credit()` | `client.Account.GetCredits(ctx, nil)` |

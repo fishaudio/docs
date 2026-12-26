@@ -72,6 +72,21 @@ test("good skills pass, and the counts are right", () => {
   assert.match(out, /Found 2 headings/);
 });
 
+test("good input of other forms passes", () => {
+  const { status, out } = check({
+    edit: t =>
+      t
+        .replace("Use it", "3 ways to use it")
+        .replace("](references/errors.md)", "](references/errors.md#errors)"),
+    reference:
+      block("typescript", "enum A { B }") +
+      block("javascript", "f();") +
+      block("sh", "ls") +
+      block("go", "func f() {}"),
+  });
+  assert.equal(status, 0, out);
+});
+
 const bad = {
   "Python that does not parse": [
     { reference: block("python", "print(") },
@@ -158,6 +173,36 @@ const bad = {
   "a reference file SKILL.md does not link": [
     { edit: t => t.replace("](references/errors.md)", "]") },
     /does not link to it/,
+  ],
+  "a reference file linked only in a comment": [
+    {
+      edit: t =>
+        t.replace(
+          "[Errors](references/errors.md)",
+          "<!-- [Errors](references/errors.md) -->"
+        ),
+    },
+    /does not link to it/,
+  ],
+  "an HTML link without quotes": [
+    { skill: "<a href=none.md>a</a>" },
+    /none\.md, which does not exist/,
+  ],
+  "a URL with one slash": [
+    { skill: "[a](https:/example.com/a)" },
+    /which does not exist/,
+  ],
+  "an id that is only in a sentence": [
+    { skill: '[a](#x)\n\nSet id="x" on it.' },
+    /a heading that does not exist/,
+  ],
+  "a link with two hashes": [
+    { skill: "[a](references/errors.md#errors#none)" },
+    /a heading that does not exist/,
+  ],
+  "a description of spaces": [
+    { edit: t => t.replace("Use it for speech.", '"  "') },
+    /1 to 1,024 characters/,
   ],
   "a dead docs URL": [
     { skill: "https://docs.fish.audio/missing.md" },

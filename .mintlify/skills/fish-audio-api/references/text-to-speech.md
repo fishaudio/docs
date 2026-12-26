@@ -21,7 +21,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 | `temperature` | number 0–1 | 0.7 | Expressiveness. No effect on `s3-pro`. |
 | `top_p` | number > 0, ≤ 1 | 0.7 | Nucleus sampling. `0` gets a `400` on every model. No effect on `s3-pro`. |
 | `prosody.speed` | number 0.5–2 | 1 | Speaking speed. `s3-pro-free` accepts only 1. |
-| `prosody.volume` | number (dB) | 0 | Loudness offset, -20 to 20. `s3-pro-free` accepts only 0. |
+| `prosody.volume` | number (dB) | 0 | Loudness offset: positive is louder, negative quieter. `s3-pro-free` accepts only 0. |
 | `prosody.normalize_loudness` | bool | true | Evens out the loudness of the output. No effect on `s1`. |
 | `chunk_length` | int 100–300 | 300 | Text segment size. Managed by the service on `s3-pro`. |
 | `min_chunk_length` | int 0–100 | 50 | Min chars before a new chunk. |

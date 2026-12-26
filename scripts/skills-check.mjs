@@ -7,7 +7,7 @@
 //     behaviour are not checked, `await` outside a function is accepted, and code
 //     that is only indented is not read;
 //   - every file a skill links to exists, every reference file is linked, and
-//     every heading a link names exists;
+//     every heading a link names exists. Headings are `#` lines at the margin;
 //   - every https URL answers, and a docs URL with a heading names one of that page.
 //     docs.fish.audio/.well-known serves SKILL.md only, so an agent that
 //     installed from there fetches references/ from GitHub.
@@ -74,7 +74,7 @@ const PY =
 const python = code => run("python3", ["-c", PY], code);
 const typescript = code => {
   try {
-    return node(stripTypeScriptTypes(code));
+    return node(stripTypeScriptTypes(code, { mode: "transform" }));
   } catch (e) {
     return e.message;
   }
@@ -83,14 +83,16 @@ const parsers = {
   python,
   js: node,
   ts: typescript,
-  go: code =>
-    run(
+  go: code => {
+    if (/^package /m.test(code)) return run("gofmt", ["-e"], code);
+    // A fragment: statements of a function, or else declarations.
+    const error = run(
       "gofmt",
       ["-e"],
-      /^package /m.test(code)
-        ? code
-        : `package p\nfunc _() error {\n${code}\n}\n`
-    ),
+      `package p\nfunc _() error {\n${code}\n}\n`
+    );
+    return error && run("gofmt", ["-e"], `package p\n${code}`) ? error : null;
+  },
   bash: code => run("bash", ["-n"], code),
   json: code => {
     try {
@@ -101,6 +103,10 @@ const parsers = {
     }
   },
 };
+
+parsers.javascript = parsers.js;
+parsers.typescript = parsers.ts;
+parsers.sh = parsers.bash;
 
 // Splits a Markdown file into its fenced blocks and its prose. In `prose` each
 // line of a block is empty, so line numbers stay true.
@@ -150,7 +156,7 @@ function split(text, file) {
 function anchors(text) {
   const ids = new Set();
   const seen = new Map();
-  const { prose } = split(text, "");
+  const prose = split(text, "").prose.replace(/<!--[\s\S]*?-->/g, "");
   const plain = prose.replace(/`[^`\n]*`/g, "");
   for (const [, title] of prose.matchAll(/^#{1,6}[ \t]+(.+?)[ \t#]*$/gm)) {
     const own = /\{#([\w-]+)\}\s*$/.exec(title);
@@ -165,7 +171,7 @@ function anchors(text) {
     ids.add(own ? own[1] : n ? `${slug}-${n}` : slug);
     ids.add(slug.replace(/-+/g, "-"));
   }
-  for (const [, id] of plain.matchAll(/\sid\s*=\s*["']([^"']+)["']/g))
+  for (const [, id] of plain.matchAll(/<[^<>]*\sid\s*=\s*["']([^"']+)["']/g))
     ids.add(id);
   return ids;
 }
@@ -190,9 +196,10 @@ function frontmatter(text, file) {
     }
     if (key in fields) errors.push(`${file}: the frontmatter has ${key} twice`);
     fields[key] = value;
-    let ok = !/:(\s|$)|\s#|^[^\p{L}]|^(null|true|false|yes|no|on|off)$/iu.test(
-      value
-    );
+    let ok =
+      !/:(\s|$)|\s#|^[^\p{L}\d]|^[\d.:+_-]+$|^(null|true|false|yes|no|on|off)$/iu.test(
+        value
+      );
     if (value.startsWith('"'))
       try {
         fields[key] = JSON.parse(value);
@@ -220,7 +227,7 @@ for (const skill of SKILLS) {
   const { name, description = "" } = head ?? {};
   if (head && name !== skill)
     errors.push(`${dir}/SKILL.md: the name must be ${skill}, as the folder`);
-  if (head && (!description || description.length > 1024))
+  if (head && (!description.trim() || description.length > 1024))
     errors.push(
       `${dir}/SKILL.md: the description must have 1 to 1,024 characters`
     );
@@ -233,36 +240,38 @@ for (const skill of SKILLS) {
   const pages = new Map(
     files.map(f => [path.join(dir, f), readFileSync(path.join(dir, f), "utf8")])
   );
-  const indexLinks = split(index, "").prose.replace(/`[^`\n]*`/g, "");
+  const linked = new Set(); // the files SKILL.md links to
   let skillBlocks = 0;
   for (const [file, text] of pages) {
     const { fences, prose } = split(text, file);
     const f = path.relative(dir, file);
     if (f !== "SKILL.md") {
-      if (!indexLinks.includes(`](${f})`))
-        errors.push(`${file}: SKILL.md does not link to it`);
       urls.set(RAW + file, file);
     }
 
     // Links: [text](target), [text][label] with `[label]: target`, and <a href>.
     const defined = new Map();
-    for (const [, label, target] of prose.matchAll(
+    for (const [, label, target] of plain.matchAll(
       /^ {0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?/gm
     ))
       defined.set(label.toLowerCase(), target);
-    const plain = prose.replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
+    const plain = prose
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
     const targets = [
       ...[...plain.matchAll(/\]\(\s*<?([^)\s>]+)[^)]*\)/g)].map(m => m[1]),
-      ...[...plain.matchAll(/\shref\s*=\s*["']([^"']+)["']/gi)].map(m => m[1]),
+      ...[...plain.matchAll(/\shref\s*=\s*["']?([^"'\s>]+)/gi)].map(m => m[1]),
       ...defined.values(),
     ];
     for (const [, words, label] of plain.matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g))
       if (!defined.has((label || words).toLowerCase()))
         errors.push(`${file}: the link [${words}][${label}] has no target`);
     for (const target of targets) {
-      if (/^[a-z][a-z+.-]*:/i.test(target)) continue; // a URL, read below
-      const [rel, hash] = target.split("#");
+      if (/^((https?|wss?):\/\/|mailto:)/i.test(target)) continue; // read below
+      const [rel, ...rest] = target.split("#");
+      const hash = rest.join("#");
       const to = rel ? path.join(path.dirname(file), rel) : file;
+      if (f === "SKILL.md") linked.add(to);
       if (!existsSync(to))
         errors.push(`${file}: links to ${target}, which does not exist`);
       else if (hash && !anchors(readFileSync(to, "utf8")).has(hash))
@@ -295,6 +304,9 @@ for (const skill of SKILLS) {
       if (error) errors.push(`${file}:${line}: ${error.trim()}`);
     }
   }
+  for (const file of pages.keys())
+    if (file !== path.join(dir, "SKILL.md") && !linked.has(file))
+      errors.push(`${file}: SKILL.md does not link to it`);
   if (!skillBlocks) errors.push(`${dir}: no code block was found`);
 }
 rmSync(tmp, { recursive: true });
