@@ -1,7 +1,8 @@
 ---
 title: "LiveKit"
-description: "Build real-time voice AI agents with Fish Audio and LiveKit"
-icon: "/images/livekit-logo.jpeg"
+sidebarTitle: "Run an agent"
+description: "Pick the Fish Audio class for your LiveKit agent, then run a complete file you can talk to."
+icon: "play"
 ---
 import { AudioTranscript } from '/snippets/audio-transcript.jsx';
 
@@ -11,127 +12,307 @@ import { AudioTranscript } from '/snippets/audio-transcript.jsx';
 </Visibility>
 
 
-[LiveKit Agents](https://github.com/livekit/agents) is an open source framework for building real-time voice and multimodal AI agents. It handles streaming audio pipelines, turn detection, interruptions, and LLM orchestration so you can focus on your agent's behavior.
+<div className="va-grid lk-paths" tabIndex={0} role="region" aria-label="Four ways to use Fish Audio in LiveKit Agents: who listens, decides the turn, thinks and speaks">
+  <table aria-label="Who runs each part of a LiveKit agent">
+    <thead>
+      <tr>
+        <th scope="col">You write</th>
+        <th scope="col">Listen</th>
+        <th scope="col">Decide the turn</th>
+        <th scope="col">Think</th>
+        <th scope="col">Speak</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">
+          `RealtimeModel()`
+          <small>[Fish Realtime](/features/fish-realtime)</small>
+          <small>Python, Node.js</small>
+          <span className="va-stages" aria-hidden="true"><span>Listen</span><span>Decide the turn</span><span>Think</span><span>Speak</span></span>
+        </th>
+        <td className="va-grid-fish" colSpan={4}>Fish Audio: one speech-to-speech model</td>
+      </tr>
+      <tr>
+        <th scope="row">
+          `ConverseModel()`
+          <small>[Duplex API](/features/duplex-api)</small>
+          <small>Python</small>
+          <span className="va-stages" aria-hidden="true"><span>Listen</span><span>Decide the turn</span><span>Think</span><span>Speak</span></span>
+        </th>
+        <td className="va-grid-fish" colSpan={2}>Fish Audio</td>
+        <td>Your LLM</td>
+        <td className="va-grid-fish">Fish Audio</td>
+      </tr>
+      <tr>
+        <th scope="row">
+          `STT()` + `TTS()`
+          <small>[Your own pipeline](/developer-guide/sdk-guide/cookbook/realtime-voice-agent)</small>
+          <small>Python</small>
+          <span className="va-stages" aria-hidden="true"><span>Listen</span><span>Decide the turn</span><span>Think</span><span>Speak</span></span>
+        </th>
+        <td className="va-grid-fish">Fish Audio</td>
+        <td>LiveKit, or [Fish Audio](/developer-guide/integrations/livekit/turns-and-interruptions#who-ends-the-turn)</td>
+        <td>Your LLM</td>
+        <td className="va-grid-fish">Fish Audio</td>
+      </tr>
+      <tr>
+        <th scope="row">
+          `TTS()`
+          <small>[Text to speech](/features/text-to-speech/realtime) only</small>
+          <small>Python, Node.js</small>
+          <span className="va-stages" aria-hidden="true"><span>Listen</span><span>Decide the turn</span><span>Think</span><span>Speak</span></span>
+        </th>
+        <td>Your STT</td>
+        <td>LiveKit</td>
+        <td>Your LLM</td>
+        <td className="va-grid-fish">Fish Audio</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
 
-Fish Audio integrates with LiveKit through the `fishaudio` plugin, providing text-to-speech synthesis with support for both chunked and real-time WebSocket streaming modes. The Python plugin also has speech to text: `STT()` in `AgentSession(stt=...)`, on `transcribe-stream-2` by default since 1.9.1. To choose between them in your own pipeline, the Duplex API and Fish Realtime, see [Choose how to build a voice agent](/features/choose-voice-agent).
+Filled: Fish Audio runs it. Dashed: you or [LiveKit Agents](https://github.com/livekit/agents) run it.
 
-## Prerequisites
-
-- A [Fish Audio account](https://fish.audio) with an API key
-- Python 3.10 or higher (`livekit-plugins-fishaudio` requires it)
+"Decide the turn" means noticing that the caller has finished. Not sure which row? [Choose how to build a voice agent](/features/choose-voice-agent).
 
 ## Installation
 
-Install LiveKit Agents with Fish Audio support:
+You need a [Fish Audio API key](https://fish.audio/app/api-keys) and Python 3.10 or later. This page needs version 1.9.3 or later of the `fishaudio` plugin. LiveKit's `openai` plugin comes with it.
 
 ```bash
 pip install "livekit-agents[fishaudio]"
+export FISH_API_KEY=your_api_key_here
+export OPENAI_API_KEY=your_openai_key  # for your own LLM
 ```
 
-## Configuration
+## Run a complete agent
 
-Set your Fish Audio API key as an environment variable:
+Save the first file as `agent.py`: it needs only your Fish Audio key. The other two use your own LLM, so they need `OPENAI_API_KEY` too. For Node.js, see [below](#run-it-in-node-js).
+
+<CodeGroup>
+
+```python Fish Realtime
+# agent.py
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    JobContext,
+    cli,
+)
+from livekit.plugins import fishaudio
+
+server = AgentServer()
+
+
+@server.rtc_session()
+async def entrypoint(ctx: JobContext):
+    session = AgentSession(
+        llm=fishaudio.realtime.RealtimeModel(language="en"),
+    )
+    agent = Agent(
+        instructions="You are a friendly assistant. "
+        "Answer in one or two short sentences.",
+    )
+
+    await session.start(agent=agent, room=ctx.room)
+    await session.generate_reply(
+        instructions="Greet the user and offer your help.",
+    )
+
+
+if __name__ == "__main__":
+    cli.run_app(server)
+```
+
+```python Duplex API
+# agent.py
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    JobContext,
+    cli,
+)
+from livekit.plugins import fishaudio, openai
+
+server = AgentServer()
+
+
+@server.rtc_session()
+async def entrypoint(ctx: JobContext):
+    session = AgentSession(
+        llm=fishaudio.realtime.ConverseModel(
+            llm=openai.LLM(model="gpt-6.1-terra"),
+        ),
+    )
+    agent = Agent(
+        instructions="You are a friendly assistant. "
+        "Answer in one or two short sentences.",
+    )
+
+    await session.start(agent=agent, room=ctx.room)
+    await session.generate_reply(
+        instructions="Greet the user and offer your help.",
+    )
+
+
+if __name__ == "__main__":
+    cli.run_app(server)
+```
+
+```python Your own pipeline
+# agent.py
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    JobContext,
+    cli,
+)
+from livekit.plugins import fishaudio, openai
+
+server = AgentServer()
+
+
+@server.rtc_session()
+async def entrypoint(ctx: JobContext):
+    session = AgentSession(
+        stt=fishaudio.STT(),  # transcribe-stream-2
+        llm=openai.LLM(model="gpt-6.1-terra"),
+        tts=fishaudio.TTS(),  # s3-pro
+    )
+    agent = Agent(
+        instructions="You are a friendly assistant. "
+        "Answer in one or two short sentences.",
+    )
+
+    await session.start(agent=agent, room=ctx.room)
+    await session.generate_reply(
+        instructions="Greet the user and offer your help.",
+    )
+
+
+if __name__ == "__main__":
+    cli.run_app(server)
+```
+
+</CodeGroup>
+
+Put on headphones and run it in your terminal:
 
 ```bash
-export FISH_API_KEY=your_api_key_here
+python agent.py console         # talk
+python agent.py console --text  # type
 ```
 
-## Basic usage
+LiveKit plans to remove the commands built into `agent.py`. [LiveKit's CLI](https://docs.livekit.io/agents/server/startup-modes#console-mode) replaces them: in a folder with a `requirements.txt`, run `lk agent console --legacy-auth agent.py`. The warning `using the local turn detector` is normal without a LiveKit account.
 
-Add Fish Audio TTS to your LiveKit agent:
+### Connect it to a LiveKit server
 
-```python
-from livekit.plugins.fishaudio import TTS
+For calls from a browser, an app or a phone, run the same file with the address and keys of [your LiveKit server](https://docs.livekit.io/agents/server/startup-modes):
 
-tts = TTS(
-    voice_id="933563129e564b19a115bedd57b7406a",  # Optional: Sarah
-    model="s3-pro",
-    sample_rate=24000,
-    latency_mode="balanced"
-)
+```bash
+export LIVEKIT_URL=wss://your-livekit-server
+export LIVEKIT_API_KEY=your_livekit_key
+export LIVEKIT_API_SECRET=your_livekit_secret
+python agent.py start
 ```
 
-### Key parameters
+LiveKit's own guides show how callers join: [web and mobile apps](https://docs.livekit.io/frontends), [phone](https://docs.livekit.io/telephony).
 
-| Parameter | Description |
-|-----------|-------------|
-| `api_key` | Your Fish Audio API key (or use `FISH_API_KEY` env var) |
-| `model` | TTS model/backend to use (default since 1.9.1: `s3-pro`) |
-| `voice_id` | Voice model ID from the [Fish Audio library](https://fish.audio/discovery/) (the API calls it `reference_id`) |
-| `output_format` | Audio format: `pcm`, `mp3`, `wav`, or `opus` (default: `wav`) |
-| `sample_rate` | Audio sample rate in Hz (default: `24000` for `wav` and `pcm`, `32000` for `mp3`, `48000` for `opus`) |
-| `base_url` | Custom API endpoint (default: `https://api.fish.audio`) |
-| `latency_mode` | `normal`, `balanced` (default) or `low` |
+### Run it in Node.js
 
-### Streaming modes
-
-In an agent, pass `tts` to `AgentSession(tts=tts)`, which streams for you. In your own script, the plugin has two synthesis modes:
-
-```python
-import asyncio
-
-from livekit.agents import utils
-from livekit.plugins.fishaudio import TTS
-
-
-async def main():
-    # Outside a LiveKit agent, open the HTTP session yourself
-    async with utils.http_context.open():
-        tts = TTS(voice_id="933563129e564b19a115bedd57b7406a")
-
-        # Chunked: the whole text in one request
-        async for audio in tts.synthesize("Hello, world!"):
-            print("chunked:", audio.frame.duration)
-
-        # WebSocket: send text as you get it
-        async with tts.stream() as stream:
-            stream.push_text("Hello, ")
-            stream.push_text("world!")
-            stream.end_input()
-            async for audio in stream:
-                print("streamed:", audio.frame.duration)
-
-        await tts.aclose()
-
-
-asyncio.run(main())
-```
-
-## Realtime model
-
-[LiveKit Agents for Node.js](https://github.com/livekit/agents-js) also runs [Fish Realtime](/api-reference/endpoint/websocket/realtime) (Realtime1-Mini) as a speech-to-speech model, from `@livekit/agents-plugin-fishaudio` 1.12.1. The model hears the caller, decides when to speak, and answers in a Fish Audio voice, so the session needs no separate STT, TTS, VAD, or turn detector. The plugin needs Node.js 22 or later:
+You need Node.js 22 or later, and `@livekit/agents-plugin-fishaudio` 1.12.1 or later:
 
 ```bash
 npm install @livekit/agents @livekit/agents-plugin-fishaudio
 ```
 
-```typescript
-import { voice } from "@livekit/agents";
+Save this file as `agent.mjs`. It is the same Fish Realtime agent:
+
+```javascript agent.mjs
+import {
+  ServerOptions,
+  cli,
+  defineAgent,
+  voice,
+} from "@livekit/agents";
 import { realtime } from "@livekit/agents-plugin-fishaudio";
 
-const session = new voice.AgentSession({
-  llm: new realtime.RealtimeModel({ voice: "933563129e564b19a115bedd57b7406a" }),
+export default defineAgent({
+  entry: async ctx => {
+    const session = new voice.AgentSession({
+      llm: new realtime.RealtimeModel({ language: "en" }),
+    });
+    const agent = new voice.Agent({
+      instructions:
+        "You are a friendly assistant. " +
+        "Answer in one or two short sentences.",
+    });
+
+    await session.start({ agent, room: ctx.room });
+    await ctx.connect();
+    session.generateReply({
+      instructions: "Greet the user and offer your help.",
+    });
+  },
 });
+
+cli.runApp(
+  new ServerOptions({ agent: import.meta.filename }),
+);
 ```
 
-It reads `FISH_API_KEY`, or takes `apiKey`. Leave out `voice` for the default voice (a value that is not a voice ID, 32 lowercase hexadecimal characters, is ignored); `language` takes a tag such as `en` or `ja`, and when you leave it out the language of each sentence is detected. See the [plugin README](https://github.com/livekit/agents-js/tree/main/plugins/fishaudio) for the other options.
+Set `FISH_API_KEY`, then talk to it in your terminal with [LiveKit's CLI](https://docs.livekit.io/agents/server/startup-modes#console-mode). With `--legacy-auth`, you need no LiveKit account:
 
-In Python, `realtime.RealtimeModel` needs `livekit-plugins-fishaudio` 1.9.3 or later. It takes `voice` and `language` too, and the key as `api_key`:
-
-```python
-from livekit.agents import AgentSession
-from livekit.plugins.fishaudio import realtime
-
-session = AgentSession(
-    llm=realtime.RealtimeModel(voice="933563129e564b19a115bedd57b7406a"),
-)
+```bash
+lk agent console --legacy-auth agent.mjs
 ```
 
-To have your own LLM write the replies, pass `llm=realtime.ConverseModel(llm=...)` to `AgentSession` instead (`livekit-plugins-fishaudio` 1.9.2 or later). It uses the [Duplex API](/features/duplex-api): Fish Audio listens, takes turns and speaks. `llm` is a LiveKit LLM, or the name of a LiveKit Inference model such as `"google/gemma-4-31b-it"`.
+For calls, set the three `LIVEKIT_` variables above too, and run:
+
+```bash
+node agent.mjs start
+```
+
+For text to speech only, the same package exports `TTS`, whose voice option is `voiceId`.
+
+## Check it by voice
+
+If a check fails, see [When a call goes wrong](/developer-guide/integrations/livekit/turns-and-interruptions#when-a-call-goes-wrong).
+
+<Steps>
+  <Step title="Pause in the middle of a sentence">
+    Say "I would like to book a table for", wait a moment, then "four people". You should get one answer, to the whole sentence.
+
+    `ConverseModel()` may say its own "mm-hm" while you pause. That is not an answer.
+  </Step>
+  <Step title="Say “mm-hm” while it talks">
+    It should talk on. `STT()` may need [one setting](/developer-guide/integrations/livekit/turns-and-interruptions#ignore-mm-hm-with-stt) for that.
+  </Step>
+  <Step title="Talk over a long answer">
+    It should stop and answer you.
+  </Step>
+</Steps>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Turns and interruptions" icon="comments" href="/developer-guide/integrations/livekit/turns-and-interruptions">
+    Who ends the turn, "mm-hm", and settings that conflict.
+  </Card>
+  <Card title="Plugin options" icon="sliders" href="/developer-guide/integrations/livekit/plugin-options">
+    What each option of our four classes does, and Python against Node.js.
+  </Card>
+</CardGroup>
 
 ## Resources
 
 - [LiveKit Agents Documentation](https://docs.livekit.io/agents/)
+- LiveKit's pages on this plugin, with every option: [speech to text](https://docs.livekit.io/agents/models/stt/fishaudio), [text to speech](https://docs.livekit.io/agents/models/tts/fishaudio), [Fish Realtime](https://docs.livekit.io/agents/models/realtime/fishaudio)
+- [LiveKit's tuning guide](https://docs.livekit.io/agents/logic/turns/tuning) for its own turn settings
 - [LiveKit GitHub](https://github.com/livekit/agents)
 - [Fish Audio Plugin Reference](https://docs.livekit.io/reference/python/v1/livekit/plugins/fishaudio/index.html)
 - [Fish Audio plugin for Node.js](https://github.com/livekit/agents-js/tree/main/plugins/fishaudio)
