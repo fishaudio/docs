@@ -326,7 +326,7 @@ for (const [url, file] of urls) {
 const request = async (target, wantText) => {
   let answer;
   let text;
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 12; i++) {
     answer = await fetch(target, { signal: AbortSignal.timeout(20_000) }).then(
       async r => {
         if (wantText && r.ok) text = await r.text();

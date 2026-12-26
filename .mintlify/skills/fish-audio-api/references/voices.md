@@ -77,7 +77,6 @@ Do **not** send MessagePack, multipart form data, inline reference audio, or ser
 ### curl
 
 ```bash
-set -o pipefail # an API error then fails the whole command
 curl --fail-with-body --request POST https://api.fish.audio/v1/voice-design \
   --header "Authorization: Bearer $FISH_API_KEY" \
   --header "Content-Type: application/json" \
@@ -87,7 +86,9 @@ curl --fail-with-body --request POST https://api.fish.audio/v1/voice-design \
     "reference_text": "Welcome to Fish Audio.",
     "language": "en",
     "n": 2
-  }' | jq -er '.candidates[0].audio_base64' | base64 --decode > voice.wav
+  }' \
+  --output design.json &&
+  jq -r '.candidates[0].audio_base64' design.json | base64 --decode > voice.wav
 ```
 
 ### Python
