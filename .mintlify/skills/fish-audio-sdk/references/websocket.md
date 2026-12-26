@@ -65,7 +65,7 @@ The SDK sends the start/stop frames for you; you only supply text/flush.
 
 ## JavaScript: `client.textToSpeech.convertRealtime`
 
-Returns a `RealtimeConnection`; subscribe to events with `RealtimeEvents`. Set `request.text` to `""` and stream the real text via the second argument.
+Returns a `RealtimeConnection`; subscribe to events with `RealtimeEvents`. Set `request.text` to `""` and stream the real text via the second argument. It cannot send a `File` in `references`: create a voice and pass its ID as `reference_id`, or use `convert`.
 
 ```ts
 import { FishAudioClient, FishAudioError, RealtimeEvents, RealtimeTTSError } from "fish-audio";

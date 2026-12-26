@@ -54,7 +54,7 @@ When none is connected, carry on without it: find voices with `GET /model` and r
 | POST | `/v1/voice-design` | Generate voice candidates from a description |
 | GET, POST | `/model` | List voices; create (clone) a voice |
 | GET, PATCH, DELETE | `/model/{id}` | Get, update, delete a voice |
-| GET | `/wallet/self/api-credit` | API credit. Read `credit`, a decimal string in USD. `has_free_credit` is `null` unless you pass `?check_free_credit=true` |
+| GET | `/wallet/self/api-credit` | API credit. `available_credit` is what can be spent, a decimal string in USD; `has_credit` says whether calls can be paid. `has_free_credit` is `null` unless you pass `?check_free_credit=true` |
 | GET | `/wallet/self/package` | Subscription package, with `type`, `total`, `balance` and `finished_at` |
 | GET | `/v1/billing/usage` | Cost per day and model: `https://docs.fish.audio/api-reference/endpoint/billing/get-billing-usage.md` |
 
@@ -74,7 +74,7 @@ Conversations that listen and speak at once: `https://docs.fish.audio/features/f
 
 - `s2.1-pro` and `s2-pro` are earlier models. `s1` is deprecated: it retires on December 31, 2026, and is then served by `s3-pro` (`https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1.md`).
 - A missing or misspelled `model` is not an error. Speech falls back to `s3-pro`; a recording falls back to `transcribe-1` through December 31, 2026, and to `transcribe-2-pro` after that; live transcription falls back to `transcribe-stream-1`. Each is billed as the model that served it.
-- Speech is billed per UTF-8 byte of `text`, tags included: an English letter is 1 byte, a Chinese, Japanese or Korean character 3. `s3-pro` is $15 and `drama-3` $50 per million bytes. Current prices, transcription prices and limits: `https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits.md`. State the expected cost before you generate a large amount of speech.
+- Speech is billed per UTF-8 byte of `text`, tags included: an English letter is 1 byte, a Chinese, Japanese or Korean character 3. A pronunciation alias is billed as the text that replaces the word. `s3-pro` is $15 and `drama-3` $50 per million bytes. Current prices, transcription prices and limits: `https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits.md`. State the expected cost before you generate a large amount of speech.
 
 ## Expression
 

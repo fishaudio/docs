@@ -83,12 +83,14 @@ On a server, don't use `play()`. Use `save()` (Python) or write/stream the bytes
 from fishaudio import FishAudio
 
 client = FishAudio()
-print(client.account.get_credits())  # raises AuthenticationError (401) if the key is bad
+print(client.request("GET", "/apikey/self").json())  # raises AuthenticationError (401) if the key is bad
 ```
 
 ```ts
 import { FishAudioClient } from "fish-audio";
 
 const client = new FishAudioClient();
-console.log(await client.user.get_api_credit());
+console.log(await client.request("GET", "/apikey/self")); // throws UnauthorizedError (401) if the key is bad
 ```
+
+Any API key can make this call, whatever its scopes. `client.request` needs `fish-audio-sdk` 1.13.0 or `fish-audio` 0.11.0.

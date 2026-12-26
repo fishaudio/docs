@@ -108,7 +108,7 @@ func main() {
 
 - Pass the model on every speech and transcription call: older SDK releases default to other models. A recording sent without one runs on `transcribe-1`, which is deprecated and retires on December 31, 2026; those requests are then served by `transcribe-2-pro`.
 - `s2.1-pro` and `s2-pro` are earlier models. `s1` is deprecated: it retires on December 31, 2026, and is then served by `s3-pro` (`https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1.md`).
-- Speech is billed per UTF-8 byte of text, tags included: an English letter is 1 byte, a Chinese, Japanese or Korean character 3. `s3-pro` is $15 and `drama-3` $50 per million bytes. Current prices, transcription prices and limits: `https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits.md`. State the expected cost before you generate a large amount of speech.
+- Speech is billed per UTF-8 byte of text, tags included: an English letter is 1 byte, a Chinese, Japanese or Korean character 3. A pronunciation alias is billed as the text that replaces the word. `s3-pro` is $15 and `drama-3` $50 per million bytes. Current prices, transcription prices and limits: `https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits.md`. State the expected cost before you generate a large amount of speech.
 
 ## Voices
 

@@ -49,7 +49,7 @@ const audio = await client.textToSpeech.convert({
 await play(audio);
 ```
 
-In JS, `ReferenceAudio.audio` is typed as `File`. A `Blob` also works at runtime but does not compile in TypeScript, so wrap it: `new File([blob], "reference.wav")`. In `fish-audio` 0.2.0 a `Buffer` or `Uint8Array` fails with `ref.audio.arrayBuffer is not a function`; wrap it in a `File` as above.
+In JS, `ReferenceAudio.audio` is typed as `File`. A `Blob` also works at runtime but does not compile in TypeScript, so wrap it: `new File([blob], "reference.wav")`. In `fish-audio` 0.2.0 a `Buffer` or `Uint8Array` fails with `ref.audio.arrayBuffer is not a function`; wrap it in a `File` as above. In JavaScript, `convertRealtime` cannot send a `File` in `references`: create a voice and pass its ID as `reference_id`, or use `convert`.
 
 ## 2. Persistent voice models
 
@@ -71,7 +71,7 @@ print(voice.id, voice.state)  # state: created | training | trained | failed
 
 `voices.create` keyword params: `title` (required), `voices: list[bytes]` (required), `description`, `texts`, `tags`, `cover_image: bytes`, `visibility="private"`, `train_mode="fast"`, `enhance_audio_quality=True`.
 
-A voice cannot be made public through the API: `visibility="public"` is stored as `"private"` on create and gets a `400` on update. Publish it on fish.audio.
+A voice cannot be made public through the API: `visibility="public"` is stored as `"private"` on create and gets a `400` on update. For a public voice, create it on fish.audio: one created through the API cannot be published later.
 
 ### Create: JavaScript `voices.ivc.create`
 

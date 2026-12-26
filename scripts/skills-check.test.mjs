@@ -22,7 +22,7 @@ writeFileSync(
 
 let n = 0;
 /** Runs the check on two good skills, with `add` put in one of them. */
-function check({ skill = "", reference = "", edit = t => t } = {}) {
+function check({ skill = "", reference = "", extra, edit = t => t } = {}) {
   const dir = path.join(root, String(n++));
   const put = (file, text) => {
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
@@ -47,6 +47,7 @@ ${own ? skill : ""}
       `# Errors\n\n\`\`\`python\nprint(1)\n\`\`\`\n${own ? reference : ""}\n`
     );
   }
+  if (extra) put(`.mintlify/skills/fish-audio-sdk/${extra}`, "print(\n");
   put("live.mdx", "## A heading\n");
   const r = spawnSync(
     process.execPath,
@@ -200,13 +201,65 @@ const bad = {
   ],
   "a description YAML misreads": [
     { edit: t => t.replace("for speech", "for this: speech") },
-    /YAML misreads/,
+    /YAML can misread/,
+  ],
+  "a description that is null": [
+    { edit: t => t.replace("Use it for speech.", "null") },
+    /YAML can misread/,
+  ],
+  "a description that is only a comment": [
+    { edit: t => t.replace("Use it for speech.", "# speech") },
+    /YAML can misread/,
+  ],
+  "a description with a quote inside its quotes": [
+    { edit: t => t.replace("Use it for speech.", '"Use "it" now"') },
+    /YAML can misread/,
+  ],
+  "a description given twice": [
+    { edit: t => t.replace("description:", "description: One.\ndescription:") },
+    /description twice/,
+  ],
+  "a reference file linked only inside inline code": [
+    {
+      edit: t =>
+        t.replace(
+          "[Errors](references/errors.md)",
+          "`[Errors](references/errors.md)`"
+        ),
+    },
+    /does not link to it/,
+  ],
+  "a heading that is only an id in a code block": [
+    {
+      skill: "[a](references/errors.md#x)",
+      reference: block("js", "const a = '<a id=\"x\">';"),
+    },
+    /a heading that does not exist/,
+  ],
+  "an HTML link with spaces around =": [
+    { skill: '<a href = "none.md">a</a>' },
+    /none\.md, which does not exist/,
+  ],
+  "a dead URL with an upper-case scheme": [
+    { skill: "HTTPS://example.com/missing" },
+    /missing answers 404/,
+  ],
+  "a file that is not .md": [
+    { extra: "references/more.mdx" },
+    /more\.mdx: is not a \.md file/,
+  ],
+  "a here-document that never ends": [
+    { reference: block("bash", "cat <<EOF\nhi") },
+    /here-document/,
   ],
   "a name that is not the folder's": [
     { edit: t => t.replace("name: fish-audio-sdk", "name: other") },
     /name must be fish-audio-sdk/,
   ],
 };
+// The shell of macOS (3.2) does not warn about it; that of CI does.
+if (!spawnSync("bash", ["-n"], { input: "cat <<EOF\n" }).stderr.length)
+  delete bad["a here-document that never ends"];
 for (const [kind, [seed, message]] of Object.entries(bad))
   test(`fails on ${kind}`, () => {
     const { status, out } = check(seed);

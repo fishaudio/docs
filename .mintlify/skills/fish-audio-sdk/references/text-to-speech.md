@@ -93,8 +93,8 @@ with client.tts.stream_with_timestamps(text="Long passage...", format="opus") as
         show(stream.segments)    # timings so far on the full-audio timeline; re-read after every event
 ```
 
-- Segments are words without punctuation; Chinese/Japanese come back one character per segment; numbers follow the spoken reading (`$42.50` → `42`, `50`). Never match segments against the input text.
-- Text the API can't time (only punctuation, or only a tag like `[sigh]`): audio is complete, `segments == []`, `duration is None`. Guard before formatting `duration`.
+- Segments are words without punctuation; Chinese comes back one character per segment, Japanese in words; numbers follow the spoken reading (`$42.50` → `42`, `50`). Never match segments against the input text.
+- Text that is only a tag like `[sigh]` can't be timed: audio is complete, `segments == []`, `duration is None`. Guard before formatting `duration`. Text that is only punctuation gets a `400`.
 - `stream.collect()` returns the same `TTSTimestampResult`; call it instead of iterating. After iteration has started it raises `RuntimeError`.
 - Leaving the `with` block (e.g. `break`) closes the connection; without `with`, call `stream.close()` (`await stream.aclose()` async).
 - Async: `await client.tts.convert_with_timestamps(...)`; `async with await client.tts.stream_with_timestamps(...) as stream: async for event in stream: ...`.

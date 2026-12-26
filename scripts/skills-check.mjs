@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // Checks the SDK and API skills in .mintlify/skills:
-//   - the frontmatter of each SKILL.md is what a skill installer reads;
-//   - every code block names its language and parses in it (Python, JavaScript,
-//     TypeScript, Go, shell, JSON), whatever its fence or indentation;
-//   - every file a skill points to exists, every reference file is linked, and
+//   - the frontmatter of each SKILL.md is plain or JSON-quoted `key: value`
+//     lines, with the folder's name and a description;
+//   - every fenced code block names its language and parses in it (Python,
+//     JavaScript, TypeScript, Go, shell, JSON). It parses only: names, types and
+//     behaviour are not checked, `await` outside a function is accepted, and code
+//     that is only indented is not read;
+//   - every file a skill links to exists, every reference file is linked, and
 //     every heading a link names exists;
-//   - every URL answers, and a docs URL with a heading names one of that page.
+//   - every https URL answers, and a docs URL with a heading names one of that page.
 //     docs.fish.audio/.well-known serves SKILL.md only, so an agent that
 //     installed from there fetches references/ from GitHub.
 //
@@ -55,7 +58,8 @@ const blocks = {}; // language -> number of blocks parsed
 
 const run = (cmd, cmdArgs, input) => {
   const r = spawnSync(cmd, cmdArgs, { input, encoding: "utf8" });
-  return r.status === 0
+  // A shell warning, such as a here-document that never ends, exits with 0.
+  return r.status === 0 && !(cmd === "bash" && r.stderr)
     ? null
     : r.error?.message || r.stderr || r.stdout || `${cmd} failed`;
 };
@@ -147,6 +151,7 @@ function anchors(text) {
   const ids = new Set();
   const seen = new Map();
   const { prose } = split(text, "");
+  const plain = prose.replace(/`[^`\n]*`/g, "");
   for (const [, title] of prose.matchAll(/^#{1,6}[ \t]+(.+?)[ \t#]*$/gm)) {
     const own = /\{#([\w-]+)\}\s*$/.exec(title);
     const slug = title
@@ -160,12 +165,14 @@ function anchors(text) {
     ids.add(own ? own[1] : n ? `${slug}-${n}` : slug);
     ids.add(slug.replace(/-+/g, "-"));
   }
-  for (const [, id] of text.matchAll(/\bid=["']([^"']+)["']/g)) ids.add(id);
+  for (const [, id] of plain.matchAll(/\sid\s*=\s*["']([^"']+)["']/g))
+    ids.add(id);
   return ids;
 }
 
-// The name and description of a SKILL.md. An installer reads them as YAML, so
-// a plain value that YAML would cut or refuse (`: `, ` #`) is an error here.
+// The name and description of a SKILL.md. An installer reads them as YAML. Only
+// values that YAML surely reads as the same text pass: a JSON string, or a plain
+// value without anything YAML gives a meaning to.
 function frontmatter(text, file) {
   const block = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1];
   if (block === undefined) {
@@ -181,21 +188,33 @@ function frontmatter(text, file) {
       );
       continue;
     }
-    const quoted = /^(["']).*\1$/.test(value);
-    if (!quoted && /: | #|^[[\]{}&*!|>%@`"',?-]/.test(value))
+    if (key in fields) errors.push(`${file}: the frontmatter has ${key} twice`);
+    fields[key] = value;
+    let ok = !/:(\s|$)|\s#|^[^\p{L}]|^(null|true|false|yes|no|on|off)$/iu.test(
+      value
+    );
+    if (value.startsWith('"'))
+      try {
+        fields[key] = JSON.parse(value);
+        ok = true;
+      } catch {}
+    if (!ok)
       errors.push(
-        `${file}: quote the ${key} in the frontmatter; YAML misreads it`
+        `${file}: YAML can misread the ${key} in the frontmatter; write it as a JSON string`
       );
-    fields[key] = quoted ? value.slice(1, -1) : value;
   }
   return fields;
 }
 
 for (const skill of SKILLS) {
   const dir = path.join(".mintlify/skills", skill);
-  const files = readdirSync(dir, { recursive: true }).filter(f =>
-    f.endsWith(".md")
-  );
+  const all = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(f => f.isFile() && f.name !== ".DS_Store")
+    .map(f => path.relative(dir, path.join(f.parentPath, f.name)));
+  const files = all.filter(f => f.endsWith(".md"));
+  for (const f of all)
+    if (!files.includes(f))
+      errors.push(`${dir}/${f}: is not a .md file, so nothing here checks it`);
   const index = readFileSync(path.join(dir, "SKILL.md"), "utf8");
   const head = frontmatter(index, `${dir}/SKILL.md`);
   const { name, description = "" } = head ?? {};
@@ -214,12 +233,13 @@ for (const skill of SKILLS) {
   const pages = new Map(
     files.map(f => [path.join(dir, f), readFileSync(path.join(dir, f), "utf8")])
   );
+  const indexLinks = split(index, "").prose.replace(/`[^`\n]*`/g, "");
   let skillBlocks = 0;
   for (const [file, text] of pages) {
     const { fences, prose } = split(text, file);
     const f = path.relative(dir, file);
     if (f !== "SKILL.md") {
-      if (!index.includes(`](${f})`))
+      if (!indexLinks.includes(`](${f})`))
         errors.push(`${file}: SKILL.md does not link to it`);
       urls.set(RAW + file, file);
     }
@@ -233,7 +253,7 @@ for (const skill of SKILLS) {
     const plain = prose.replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
     const targets = [
       ...[...plain.matchAll(/\]\(\s*<?([^)\s>]+)[^)]*\)/g)].map(m => m[1]),
-      ...[...plain.matchAll(/\bhref=["']([^"']+)["']/g)].map(m => m[1]),
+      ...[...plain.matchAll(/\shref\s*=\s*["']([^"']+)["']/gi)].map(m => m[1]),
       ...defined.values(),
     ];
     for (const [, words, label] of plain.matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g))
@@ -252,9 +272,11 @@ for (const skill of SKILLS) {
     }
 
     for (const [found] of text.matchAll(
-      /(?:https?|wss?):\/\/[^\s`<>"'\\|]+/g
+      /(?:https?|wss?):\/\/[^\s`<>"'\\|]+/gi
     )) {
-      const url = found.replace(/[.,;:!?)\]*]+$/, "");
+      const url = found
+        .replace(/[.,;:!?)\]*]+$/, "")
+        .replace(/^\w+:\/\/[^/?#]+/, m => m.toLowerCase());
       if (!urls.has(url)) urls.set(url, file);
     }
 
