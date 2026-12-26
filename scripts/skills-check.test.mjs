@@ -80,6 +80,7 @@ test("good input of other forms passes", () => {
         .replace("](references/errors.md)", "](references/errors.md#errors)"),
     reference:
       "\n[a](#more) [b](#my-title)\n\nMore\n----\n\n  ## My title\n" +
+      "\n[l][see  this] \\[a](none.md) [q](errors.md?raw=1#errors)\n\n[see this]: errors.md\n" +
       "\n> ```python\n>if True:\n>    print(1)\n> ```\n" +
       block("typescript", "enum A { B }") +
       block("javascript", "f();") +
@@ -214,6 +215,36 @@ const bad = {
     { reference: "\n> ```python\n>print(\n> ```\n" },
     /SyntaxError/,
   ],
+  "a reference file only in an unused link definition": [
+    {
+      edit: t =>
+        t.replace(
+          "[Errors](references/errors.md)",
+          "Errors\n\n[unused]: references/errors.md\n\nand"
+        ),
+    },
+    /does not link to it/,
+  ],
+  "a broken link definition before a good one": [
+    { skill: "[x][r]\n\n[r]: none.md\n[r]: references/errors.md" },
+    /none\.md, which does not exist/,
+  ],
+  "a heading that is only frontmatter": [
+    { skill: "[a](#description-use-it-for-speech)" },
+    /a heading that does not exist/,
+  ],
+  "a docs URL with two hashes": [
+    { skill: "https://docs.fish.audio/live.md#a-heading#gone" },
+    /heading that page does not have/,
+  ],
+  "a description that is a number": [
+    { edit: t => t.replace("Use it for speech.", "0xFF") },
+    /YAML can misread/,
+  ],
+  "a quoted fence inside a block that is not quoted": [
+    { reference: "\n```python\nprint(1)\n> ```\nprint(2)\n```\n" },
+    /SyntaxError/,
+  ],
   "a description of spaces": [
     { edit: t => t.replace("Use it for speech.", '"  "') },
     /1 to 1,024 characters/,
@@ -326,3 +357,11 @@ for (const [kind, [seed, message]] of Object.entries(bad))
     assert.match(out, message);
     assert.match(out, /\n1 problems?\./);
   });
+
+test("a URL keeps a closing bracket that it opened", () => {
+  const { out } = check({
+    skill: "[a](https://example.com/missing_(b)) (https://example.com/c)",
+  });
+  assert.match(out, /missing_\(b\) answers 404/);
+  assert.match(out, /\n1 problem\./);
+});

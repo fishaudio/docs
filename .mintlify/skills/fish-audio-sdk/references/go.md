@@ -4,7 +4,7 @@
 go get github.com/fishaudio/fish-audio-go   # in a new directory, run `go mod init example.com/app` first
 ```
 
-Fragments below assume `client := fishaudio.NewClient()` (it reads `FISH_API_KEY`), a `ctx`, and a function that returns an `error`. Optional booleans are pointers: `fishaudio.Bool(false)`.
+Fragments below assume `client := fishaudio.NewClient()` (it reads `FISH_API_KEY`), a `ctx`, and a function that returns an `error`. For a field of type `*bool`, write `fishaudio.Bool(false)`.
 
 Full guide: `https://github.com/fishaudio/fish-audio-go/blob/main/docs/guide.md`. Every type: `https://pkg.go.dev/github.com/fishaudio/fish-audio-go`.
 
@@ -58,7 +58,7 @@ if err := stream.Err(); err != nil { // always check: passage.mp3 is then incomp
 }
 ```
 
-For captions, `client.TTS.ConvertWithTimestamps` takes the same params and returns `Audio` and `Segments` (`Text`, `Start`, `End` in seconds).
+For captions, `client.TTS.ConvertWithTimestamps` takes `&fishaudio.ConvertParams{}` and returns `Audio` and `Segments` (`Text`, `Start`, `End` in seconds).
 
 ## Speech from an LLM stream
 
@@ -102,7 +102,7 @@ if err := speech.Err(); err != nil {
 }
 ```
 
-A sentence followed by a pause is spoken without waiting for more text. To force out text that does not end a sentence, send `fishaudio.Flush` on the channel.
+A sentence followed by a pause is spoken without waiting for more text; a period straight after a digit (`3.`) does not count as the end of one. To force out any other text, send `fishaudio.Flush` on the channel.
 
 ## Speech to text
 
@@ -149,8 +149,6 @@ for _, v := range voices.Items {
 `Voices.Get`, `Voices.Update` and `Voices.Delete` take the voice ID. A delete cannot be undone: confirm with the user first.
 
 ### Clone a voice
-
-Confirm permission first: see "Voice cloning needs permission" in `SKILL.md`.
 
 For one request, pass the clip and its exact transcript as `References`. 10 to 30 seconds of clean speech works best.
 

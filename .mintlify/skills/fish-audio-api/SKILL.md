@@ -27,7 +27,7 @@ For anything not covered here, the sources of truth are the REST schema `https:/
 
 When a Fish Audio MCP server is connected, prefer its tools for work that is not code:
 
-- **Account server** (`search_voices`, `text_to_speech`, `speech_to_text`, `create_voice_clone` after the permission step below): choose a voice with `search_voices` and put its ID in the code as `reference_id`. When the user wants one audio file or transcript and no code, call the tool instead of writing a script; `text_to_speech` with `dry_run: true` returns a quote first.
+- **Account server** (`search_voices`, `text_to_speech`, `speech_to_text`, `create_voice_clone`): choose a voice with `search_voices` and put its ID in the code as `reference_id`. When the user wants one audio file or transcript and no code, call the tool instead of writing a script; `text_to_speech` with `dry_run: true` returns a quote first.
 - **Docs server** (`search_fish_audio`, `query_docs_filesystem_fish_audio`): look up what this skill does not cover.
 
 When none is connected, carry on without it: find voices with `GET /model` and read the docs by URL.
@@ -54,7 +54,7 @@ When none is connected, carry on without it: find voices with `GET /model` and r
 | POST | `/v1/voice-design` | Generate voice candidates from a description |
 | GET, POST | `/model` | List voices; create (clone) a voice |
 | GET, PATCH, DELETE | `/model/{id}` | Get, update, delete a voice |
-| GET | `/wallet/self/api-credit` | API credit. `available_credit` is what can be spent, a decimal string in USD; `has_credit` says whether calls can be paid. `has_free_credit` is `null` unless you pass `?check_free_credit=true` |
+| GET | `/wallet/self/api-credit` | API credit. `available_credit` is what the account can spend, a decimal string in USD; the key's own limit is at `/apikey/self`. `has_free_credit` is `null` unless you pass `?check_free_credit=true` |
 | GET | `/wallet/self/package` | Subscription package, with `type`, `total`, `balance` and `finished_at` |
 | GET | `/v1/billing/usage` | Cost per day and model: `https://docs.fish.audio/api-reference/endpoint/billing/get-billing-usage.md` |
 
@@ -86,11 +86,9 @@ Control delivery inside `text`; there is no separate parameter.
 
 Cue list: `https://docs.fish.audio/developer-guide/core-features/emotions.md`.
 
-## Voice cloning needs permission
+## Voice cloning
 
 Only clone a voice the user has permission to use: their own, or that of someone who gave written permission. Never clone a voice from the internet, a celebrity or a public figure without permission (`https://docs.fish.audio/features/voice-cloning/record-a-sample.md`).
-
-Before you send a cloning request (`POST /model`, or `references` in any speech request, `/v1/tts/live` included) or call the MCP tool `create_voice_clone`, ask the user whose voice it is and whether they have that permission. Until they confirm, you can write the code, but do not run it and do not call the tool, and say what you are waiting for.
 
 ## Quick start
 

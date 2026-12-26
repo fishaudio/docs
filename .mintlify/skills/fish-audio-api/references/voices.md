@@ -1,7 +1,5 @@
 # Voices: clone, manage, design
 
-Confirm permission before you clone: see "Voice cloning needs permission" in `SKILL.md`.
-
 ## Voice models: `/model`
 
 ### List: `GET /model`
@@ -38,7 +36,7 @@ Returns 201 with the full `ModelEntity` including `_id`, `state` (`created` | `t
 ### Get / Update / Delete
 
 - `GET /model/{id}` → `ModelEntity`
-- `PATCH /model/{id}`: JSON, form-urlencoded, multipart, or msgpack. Send only the fields to change: `title`, `description`, `cover_image` (binary), `visibility`, `tags` (an empty list clears them). `visibility: "public"` gets a `400`: for a public voice, create it on fish.audio. Returns 204 with no body.
+- `PATCH /model/{id}`: JSON, form-urlencoded, multipart, or msgpack. Send only the fields to change: `title`, `description`, `cover_image` (binary), `visibility`, `tags` (an empty list clears them). Changing a voice to `visibility: "public"` gets a `400`: for a public voice, create it on fish.audio. Returns 204 with no body.
 - `DELETE /model/{id}` → 204 with no body. It cannot be undone: confirm with the user first.
 
 ```bash

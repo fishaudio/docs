@@ -44,7 +44,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 ## Voice source rules
 
 1. **Library / custom voice model** → set `reference_id` to the model `_id`. Simplest path.
-2. **Zero-shot from audio** (confirm permission to clone the voice first: see "Voice cloning needs permission" in `SKILL.md`) → set `references` (array of `{audio, text}`) and use a **MessagePack** body: `audio` is raw bytes, and a base64 string in JSON gets a `400`.
+2. **Zero-shot from audio** → set `references` (array of `{audio, text}`) and use a **MessagePack** body: `audio` is raw bytes, and a base64 string in JSON gets a `400`.
 3. **Multi-speaker dialogue (every model except `s1`)** → `reference_id: [id0, id1, ...]` and embed `<|speaker:0|>` / `<|speaker:1|>` markers inside `text`. For zero-shot multi-speaker, `references` is an array-of-arrays, one inner array per speaker.
 
 ## Single-speaker curl

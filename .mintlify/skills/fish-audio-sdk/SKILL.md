@@ -36,7 +36,7 @@ For anything not covered here, start at `https://docs.fish.audio/llms.txt` and a
 
 When a Fish Audio MCP server is connected, prefer its tools for work that is not code:
 
-- **Account server** (`search_voices`, `text_to_speech`, `speech_to_text`, `create_voice_clone` after the permission step below): choose a voice with `search_voices` and put its ID in the code. When the user wants one audio file or transcript and no code, call the tool instead of writing a script; `text_to_speech` with `dry_run: true` returns a quote first.
+- **Account server** (`search_voices`, `text_to_speech`, `speech_to_text`, `create_voice_clone`): choose a voice with `search_voices` and put its ID in the code. When the user wants one audio file or transcript and no code, call the tool instead of writing a script; `text_to_speech` with `dry_run: true` returns a quote first.
 - **Docs server** (`search_fish_audio`, `query_docs_filesystem_fish_audio`): look up what this skill does not cover.
 
 When none is connected, carry on without it: list voices with the SDK and read the docs by URL.
@@ -130,11 +130,9 @@ Control delivery inside the text; there is no separate parameter.
 
 Cue list: `https://docs.fish.audio/developer-guide/core-features/emotions.md`.
 
-## Voice cloning needs permission
+## Voice cloning
 
 Only clone a voice the user has permission to use: their own, or that of someone who gave written permission. Never clone a voice from the internet, a celebrity or a public figure without permission (`https://docs.fish.audio/features/voice-cloning/record-a-sample.md`).
-
-Before you run code that clones (`voices.create`, `voices.ivc.create`, `Voices.Create`, or `references` / `References` on any speech call, realtime included) or call the MCP tool `create_voice_clone`, ask the user whose voice it is and whether they have that permission. Until they confirm, you can write the code, but do not run it and do not call the tool, and say what you are waiting for.
 
 ## Name map
 

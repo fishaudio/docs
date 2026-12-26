@@ -128,7 +128,7 @@ function split(text, file) {
       for (let n = 0; n < open.quotes; n++)
         line = line.replace(/^[ \t]*> ?/, "");
       prose.push("");
-      const end = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+      const end = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
       if (
         end &&
         end[1][0] === open.mark[0] &&
@@ -168,7 +168,8 @@ function split(text, file) {
 function anchors(text) {
   const ids = new Set();
   const seen = new Map();
-  const prose = split(text, "").prose.replace(/<!--[\s\S]*?-->/g, "");
+  const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
+  const prose = split(body, "").prose.replace(/<!--[\s\S]*?-->/g, "");
   const plain = prose.replace(/`[^`\n]*`/g, "");
   for (const [, title] of prose
     .replace(/^ {0,3}(\S.*)\n {0,3}(?:=+|-+)[ \t]*$/gm, "# $1")
@@ -192,7 +193,7 @@ function anchors(text) {
 
 // The name and description of a SKILL.md. An installer reads them as YAML. Only
 // values that YAML surely reads as the same text pass: a JSON string, or a plain
-// value without anything YAML gives a meaning to.
+// value that starts with a letter or digit and has nothing YAML gives a meaning to.
 function frontmatter(text, file) {
   const block = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1];
   if (block === undefined) {
@@ -211,7 +212,7 @@ function frontmatter(text, file) {
     if (key in fields) errors.push(`${file}: the frontmatter has ${key} twice`);
     fields[key] = value;
     let ok =
-      !/:(\s|$)|\s#|^[^\p{L}\d]|^[\d.:+_-]+$|^(null|true|false|yes|no|on|off)$/iu.test(
+      !/:(\s|$)|\s#|^[^\p{L}\d]|^\d[\da-fxo.:+_-]*$|^(null|true|false|yes|no|on|off)$/iu.test(
         value
       );
     if (value.startsWith('"'))
@@ -267,29 +268,36 @@ for (const skill of SKILLS) {
     const plain = prose
       .replace(/<!--[\s\S]*?-->/g, "")
       .replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
-    const defined = new Map();
-    for (const [, label, target] of plain.matchAll(
-      /^ {0,3}\[([^\]]+)\]:[ \t]*\n?[ \t]*<?([^\s>]+)>?/gm
-    ))
-      defined.set(label.toLowerCase(), target);
-    const targets = [
-      ...[
-        ...plain.matchAll(
-          /(?=\[(?:[^[\]]|\[[^\]]*\](?:\([^)]*\))?)*\]\(\s*<?([^)\s>]+))/g
-        ),
-      ].map(m => m[1]),
-      ...[...plain.matchAll(/\shref\s*=\s*["']?([^"'\s>]+)/gi)].map(m => m[1]),
-      ...defined.values(),
-    ];
-    for (const [, words, label] of plain.matchAll(/\[([^\]]+)\]\[([^\]]*)\]/g))
-      if (!defined.has((label || words).toLowerCase()))
-        errors.push(`${file}: the link [${words}][${label}] has no target`);
+    const defined = new Map(); // of two definitions of a label the first counts
+    const label = s => s.trim().toLowerCase().replace(/\s+/g, " ");
+    const definition = /^ {0,3}\[([^\]]+)\]:[ \t]*\n?[ \t]*<?([^\s>]+)>?.*$/gm;
+    for (const [, name, target] of plain.matchAll(definition))
+      if (!defined.has(label(name))) defined.set(label(name), target);
+    const links = [
+      ...plain.matchAll(
+        /(?=(?<!\\)\[(?:[^[\]]|\[[^\]]*\](?:\([^)]*\))?)*\]\(\s*<?([^)\s>]+))/g
+      ),
+      ...plain.matchAll(/\shref\s*=\s*["']?([^"'\s>]+)/gi),
+    ].map(m => m[1]);
+    const used = plain.replace(definition, "");
+    for (const [, words, name] of used.matchAll(
+      /(?<!\\)\[([^[\]]+)\](?!\()(?:\[([^\]]*)\])?/g
+    )) {
+      const target = defined.get(label(name || words));
+      if (target) links.push(target);
+      else if (name !== undefined)
+        errors.push(`${file}: the link [${words}][${name}] has no target`);
+    }
+    if (f === "SKILL.md")
+      for (const link of links)
+        linked.add(path.join(dir, link.replace(/[?#].*$/, "")));
+    const targets = new Set([...links, ...defined.values()]);
     for (const target of targets) {
       if (/^((https?|wss?):\/\/|mailto:)/i.test(target)) continue; // read below
       const [rel, ...rest] = target.split("#");
       const hash = rest.join("#");
-      const to = rel ? path.join(path.dirname(file), rel) : file;
-      if (f === "SKILL.md") linked.add(to);
+      const at = rel.replace(/\?.*$/, "");
+      const to = at ? path.join(path.dirname(file), at) : file;
       if (!existsSync(to))
         errors.push(`${file}: links to ${target}, which does not exist`);
       else if (hash && !anchors(readFileSync(to, "utf8")).has(hash))
@@ -302,7 +310,12 @@ for (const skill of SKILLS) {
       /(?:https?|wss?):\/\/[^\s`<>"'\\|]+/gi
     )) {
       const url = found
-        .replace(/[.,;:!?)\]*]+$/, "")
+        // A closing bracket belongs to the URL only if it opens there too.
+        .replace(/[.,;:!?)\]*]+$/, end => {
+          const body = found.slice(0, -end.length);
+          const open = body.split("(").length - body.split(")").length;
+          return /^\)*/.exec(end)[0].slice(0, Math.max(0, open));
+        })
         .replace(/^\w+:\/\/[^/?#]+/, m => m.toLowerCase());
       if (!urls.has(url)) urls.set(url, file);
     }
@@ -353,7 +366,8 @@ for (const [url, file] of urls) {
     errors.push(`${file}: ${url} is not an https URL`);
     continue;
   }
-  const [address, hash] = url.split("#");
+  const [address, ...rest] = url.split("#");
+  const hash = rest.join("#");
   if (hash && address.startsWith(DOCS)) {
     // The SDK references are rendered from generated pages in this repository too.
     const page = pageFile(address);

@@ -1,7 +1,5 @@
 # Voice Cloning & Voice Models
 
-Confirm permission before you clone: see "Voice cloning needs permission" in `SKILL.md`.
-
 Two ways to use a custom voice:
 
 1. **Instant (zero-shot)**: pass reference audio inline on each `convert` call. Nothing is saved.
@@ -71,7 +69,7 @@ print(voice.id, voice.state)  # state: created | training | trained | failed
 
 `voices.create` keyword params: `title` (required), `voices: list[bytes]` (required), `description`, `texts`, `tags`, `cover_image: bytes`, `visibility="private"`, `train_mode="fast"`, `enhance_audio_quality=True`.
 
-A voice cannot be made public through the API: `visibility="public"` is stored as `"private"` on create and gets a `400` on update. For a public voice, create it on fish.audio: one created through the API cannot be published later.
+A voice cannot be made public through the API: `visibility="public"` is stored as `"private"` on create and changing a voice to it gets a `400`. For a public voice, create it on fish.audio: one created through the API cannot be published later.
 
 ### Create: JavaScript `voices.ivc.create`
 
