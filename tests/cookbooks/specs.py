@@ -40,8 +40,9 @@ def print(*args, **kwargs):
 def _run(recipe):
     try:
         recipe()
-    except APIError as e:
-        if e.status == 403:
+    except Exception as e:
+        errors = getattr(e, "exceptions", [e])  # a recipe with a task group raises an ExceptionGroup
+        if any(isinstance(error, APIError) and error.status == 403 for error in errors):
             pytest.skip("realtime speech to text is not enabled for this key's team")
         raise
 """
