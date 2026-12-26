@@ -138,7 +138,8 @@ class Agent:
     async def stop(self):
         """Stop the reply, if there is one."""
         if self.reply:
-            self.reply.cancel()
+            if not self.reply.cancelling():  # let a reply that is already stopping clean up
+                self.reply.cancel()
             await asyncio.wait({self.reply})  # if it failed, the task group reports the error
             self.reply = None
         if self.speaking:
@@ -158,9 +159,9 @@ class Agent:
                 return  # stopped, even if think() caught the cancellation
             await committed.wait()
             log("-> context_add", text)
-            await self.send(self.stream.add_context([ASRContextItem(role="assistant", text=text)]))
+            # A context item holds up to 2,000 characters: keep the end, which the user answers.
+            await self.send(self.stream.add_context([ASRContextItem(role="assistant", text=text[-2000:])]))
             self.history.append({"role": "assistant", "content": text})
-            duck(False)  # an earlier reply may have ended ducked
             await speak(text)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
@@ -197,6 +198,7 @@ class Agent:
                 _, self.reply, committed = self.prepared
                 self.prepared = None
                 self.history.append({"role": "user", "content": text})
+                duck(False)  # an earlier reply may have ended ducked
                 await self.agent_speaking(True)  # the LLM may still be working: that counts too
                 committed.set()
             else:  # not the user's turn (noise, another voice, a backchannel), or no words
@@ -251,7 +253,7 @@ Run it with your API key in `FISH_API_KEY`:
 python voice_agent.py speech.wav
 ```
 
-To make test audio with text to speech, give every line the user says the same voice, with a fixed `reference_id`. The server tells the caller's voice from other voices, so an interruption in a voice other than the caller's can get no `user_turn_taken` and be committed with `user_turn: false` and `turn_kind: "other"`.
+To make test audio with text to speech, give every line the user says the same voice, with a fixed `reference_id`. The server tells the caller's voice from other voices, so an interruption in a voice other than the caller's can get no `user_turn_taken` and be committed with `user_turn: false` and `turn_kind: "other"`. End the file with a few seconds of silence: the end of the file means that the caller has hung up, so the recipe does not answer a turn that is still open then.
 
 A failure in the session, in `think()` or in `speak()` stops the agent and ends the program with an `ExceptionGroup` that holds the error; catch it with `except*`. To keep the call going when a reply fails, handle the error inside `think()` or `speak()`, for example by saying a fallback line.
 
