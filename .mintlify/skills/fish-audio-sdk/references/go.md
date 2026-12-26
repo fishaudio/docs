@@ -142,7 +142,7 @@ if err != nil {
 	return err
 }
 for _, v := range voices.Items {
-	fmt.Println(v.ID, v.Title, v.Languages)
+	fmt.Println(v.ID, v.Title, v.Languages, v.Tags)
 }
 ```
 
@@ -219,6 +219,7 @@ var limited *fishaudio.RateLimitError
 var apiErr *fishaudio.APIError
 switch {
 case errors.As(err, &limited):
+	// The wait the API asks for, or your own backoff when it names none.
 	return fmt.Errorf("retry after %v: %w", limited.RetryAfter.Or(time.Second), err)
 case errors.As(err, &apiErr):
 	return fmt.Errorf("status %d, trace %s: %w", apiErr.StatusCode, apiErr.TraceID, err)

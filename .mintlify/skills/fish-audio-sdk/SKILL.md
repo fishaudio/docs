@@ -116,7 +116,7 @@ Any public voice or a voice of the user's own works as `reference_id` (Go: `Refe
 ```python
 page = client.voices.list(title="narration", language=["en"], page_size=10)
 for voice in page.items:
-    print(voice.id, voice.title, voice.languages)
+    print(voice.id, voice.title, voice.languages, voice.tags)
 ```
 
 ## Expression
