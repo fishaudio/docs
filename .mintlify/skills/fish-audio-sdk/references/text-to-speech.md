@@ -35,13 +35,15 @@ All keyword-only:
 | `references`      | `list[ReferenceAudio] \| None`      | `None`        | Inline clone samples; see [voice-cloning.md](voice-cloning.md). |
 | `format`          | `"mp3" \| "wav" \| "pcm" \| "opus"` | `None`        | Output format. `None` uses `config.format` (`TTSConfig` default `"mp3"`). |
 | `latency`         | `"normal" \| "balanced" \| "low"`  | `None`        | `None` uses `config.latency` (`TTSConfig` default `"balanced"`). `normal` = higher quality, `balanced` = faster, `low` = earliest first audio on `s3-pro` (on `s3-pro-free`, accepted without error and runs at `balanced` latency). `TTSConfig` accepts `"low"` from 1.8.1. |
-| `speed`           | `float`                             | —             | Shortcut for prosody speed (0.5–2.0). `s3-pro-free` and `s2.1-pro-free` accept only 1.0. |
+| `speed`           | `float`                             | —             | Shortcut for prosody speed (0.5–2.0). |
 | `language`        | `str \| None`                       | `None`        | BCP-47 tag (`en`, `zh-CN`) for text normalization and word-timestamp alignment, not the voice (1.9.0+). `None` uses `config.language`, and the API then detects it. |
 | `config`          | `TTSConfig`                         | `TTSConfig()` | Reusable bundle of the settings below.                           |
 | `model`           | `"s3-pro" \| "s3-pro-free" \| "s2.1-pro" \| "s2.1-pro-free" \| "s2-pro" \| "drama-3" \| "s1"` or any `str` | `"s3-pro"`  | Synthesis model (default in `fish-audio-sdk` 1.8.0 and later; older versions: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`). `s1` is deprecated and will be retired on December 31, 2026; after that date, requests that specify `s1` are served by `s3-pro`. `speech-1.5` / `speech-1.6` are deprecated. |
 | `request_options` | `RequestOptions \| None`            | `None`        | Per-request timeout / headers; see [errors.md](errors.md).      |
 
 Direct params (`reference_id`, `references`, `format`, `latency`, `speed`, `language`) override the matching field on `config` when set.
+
+`s3-pro-free` and `s2.1-pro-free` accept only the default speed (1.0) and volume (0), in Python and JavaScript. Any other value gets a `400`.
 
 ### Reusable config with `TTSConfig`
 
