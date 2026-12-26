@@ -66,6 +66,8 @@ This is a reference application. Its menu, prices, and order state are sample da
 
 ## Connect with an SDK
 
+Building on LiveKit Agents in Python? Use `ConverseModel` from the [Fish Audio plugin for LiveKit](/developer-guide/integrations/livekit) instead: it opens the connection and calls your LLM.
+
 The Python, JavaScript, and Go SDKs open the connection for you: `client.duplex.converse()` in `fish-audio-sdk` 1.16.0 or later, `fishAudio.duplex.converse()` in `fish-audio` 0.15.0 or later (Node.js only), and `client.Duplex.Converse()` in `fish-audio-go` 1.10.0 or later. The SDK sends `session.start`, encodes every frame as MessagePack, starts sending your audio after `session.started`, and sends silence when your audio falls behind real time, so the session's audio clock keeps running.
 
 Install the SDK first: `pip install --upgrade fish-audio-sdk`, `npm install fish-audio`, or, in a Go module, `go get github.com/fishaudio/fish-audio-go`.
@@ -369,9 +371,13 @@ Send audio continuously in real time in 20–100 ms chunks, including silence. T
 
 Set `audio.noise_cancellation: true` to request server-side denoising of caller audio. It is off by default in the API; the starter requests it by default. Check `session.started.noise_cancellation.on` to confirm it is active and `delay_ms` for the added listening delay. If the service does not offer denoising, the session continues with `on: false`. It does not change the agent's output audio. Use the current field name: the old `audio.noise_cancel` spelling is rejected with `invalid_session_start` and close code `4400`.
 
-The Duplex API does not cancel echo, even with noise cancellation on. Send caller audio with the agent's own voice already removed; otherwise the agent can interrupt or answer itself. In a browser, request `echoCancellation: true` from `getUserMedia`. On a call over the phone network, the caller's phone and the network usually remove the echo. If the agent still interrupts or answers itself, cancel the remaining echo in your client, telephony setup, or backend.
+The Duplex API does not cancel echo, even with noise cancellation on. Send caller audio with the agent's own voice already removed; otherwise the agent can interrupt or answer itself. In a browser, request `echoCancellation: true` from `getUserMedia`. On a phone call, the phone network does not remove the echo of a caller's speakerphone. See [Echo Cancellation](/features/echo-cancellation) for code and phone calls.
 
-Read the negotiated input and output rates from `session.started.audio`, and configure playback using `output_sample_rate`. Use `session.started.limits` for the current message, text, held-reply, idle, and session limits. If you buffer speaker audio, set `playback.delay_ms` to reflect that delay so interruption alignment can account for it. You can also tune autonomous backchannels with `backchannel.strength` (`1`–`10`) or enable caller speech boundary events with `turns.speech_started: true`. See the [Converse reference](/api-reference/endpoint/websocket/duplex-api-converse) for all fields and supported audio formats.
+Read the negotiated input and output rates from `session.started.audio`, and configure playback using `output_sample_rate`. Use `session.started.limits` for the current message, text, held-reply, idle, and session limits. If you buffer speaker audio, set `playback.delay_ms` to reflect that delay so interruption alignment can account for it. You can also enable caller speech boundary events with `turns.speech_started: true`. See the [Converse reference](/api-reference/endpoint/websocket/duplex-api-converse) for all fields and supported audio formats.
+
+#### Tune backchannels
+
+Backchannels are the short "mm-hmm" or "okay" the agent says while the caller talks. To set how readily it says them, send `backchannel.strength` in `session.start`: a whole number from `1` to `10`, lower for fewer. Leave it out for the service's default.
 
 #### Apply the session's spoken-text rules
 
@@ -466,7 +472,7 @@ To use your own speech recognizer, or an LLM that reads caller audio directly, s
 ```
 
 - **`turns.transcription`** (default `true`): When `false`, Fish emits the same turn lifecycle: `turn.committed` and `turn.dropped` need no flag, and the other events come only when you turn them on, as in transcribed mode: `turn.eager` and `turn.resumed` with `turns.eager`, `turn.backchannel` with `turns.backchannel`, and `turn.speech_started` and `turn.speech_ended` with `turns.speech_started`. These flags default to `false`. `turn.eager` and `turn.committed` carry `text: null` and `language: null`, and `turn.backchannel` carries `text: null`. `turn.interim` is not emitted (even if `turns.interim: true`), `turn.committed.kind` is always `"turn"`, and `turn.dropped` only fires on `asr_lost`.
-- **`turns.eagerness`** (`"default"` or `"low"`, optional): Accepted only when `turns.transcription` is `false` (sending `eagerness` with `transcription: true` fails with `invalid_session_start`). `"default"` favors lower turn-end latency; `"low"` waits longer before ending a turn.
+- **`turns.eagerness`** (`"default"` or `"low"`, optional): For audio-only turns, with `turns.transcription` set to `false`. With transcription on, the session still starts, but don't rely on `eagerness` to change when a turn ends. `"default"` favors lower turn-end latency; `"low"` waits longer before ending a turn.
 - **`audio_start_ms` and `audio_end_ms`**: Integer offsets on `turn.eager` and `turn.committed` (and `audio_start_ms` on `turn.speech_started`), measured in milliseconds from sample 0 of the `audio` frames sent to the server — including frames sent before `session.started`, audio sent during `listen.pause`, and any silence frames inserted by an SDK, while excluding server-generated keepalives. (When `turns.transcription` is `true`, these fields are `null`.)
 
 Keep a copy of every `audio` frame you send, silence included, and turn off the silence the SDK adds: `silence_fill=False` in Python, `silenceFill: false` in JavaScript, `DisableSilenceFill: true` in Go. Send silence yourself while the caller is quiet: the session closes after 30 seconds without audio (300 during `listen.pause`).
@@ -788,7 +794,7 @@ For an ambience bed, the starter mixes it into outbound agent audio on the backe
 
 The Duplex API (`live-3`) costs **\$1.00 / session hour**, billed per session second from `session.started` until close (including silence and `listen.pause` time) and rounded up to the nearest second. Maximum session duration is 30 minutes (`1,800` seconds, or at most \$0.50 per session). Connections that fail or close before `session.started` are not billed.
 
-Each open Duplex WebSocket session holds one concurrency slot from the moment it opens until it closes, shared with your other API requests. See [Pricing & Rate Limits](/developer-guide/models-pricing/pricing-and-rate-limits#duplex-api) and [Concurrent Request Limits](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits).
+Each open Duplex WebSocket session holds one concurrency slot from the moment it opens until it closes. See [Pricing & Rate Limits](/developer-guide/models-pricing/pricing-and-rate-limits#duplex-api) and [Concurrent Request Limits](/developer-guide/models-pricing/pricing-and-rate-limits#concurrent-request-limits).
 
 ## Protocol reference
 
