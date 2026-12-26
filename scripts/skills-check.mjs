@@ -250,14 +250,14 @@ for (const skill of SKILLS) {
     }
 
     // Links: [text](target), [text][label] with `[label]: target`, and <a href>.
+    const plain = prose
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
     const defined = new Map();
     for (const [, label, target] of plain.matchAll(
       /^ {0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?/gm
     ))
       defined.set(label.toLowerCase(), target);
-    const plain = prose
-      .replace(/<!--[\s\S]*?-->/g, "")
-      .replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
     const targets = [
       ...[...plain.matchAll(/\]\(\s*<?([^)\s>]+)[^)]*\)/g)].map(m => m[1]),
       ...[...plain.matchAll(/\shref\s*=\s*["']?([^"'\s>]+)/gi)].map(m => m[1]),
