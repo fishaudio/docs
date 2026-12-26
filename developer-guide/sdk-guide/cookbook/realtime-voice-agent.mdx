@@ -87,6 +87,7 @@ def words(text):
     return " ".join(TAGS.sub("", text or "").split())
 
 
+# A reply is stopped by cancelling it: think() and speak() must let asyncio.CancelledError through.
 async def think(history):
     """Placeholder LLM: replace with a call to your model."""
     await asyncio.sleep(0.5)
@@ -151,12 +152,18 @@ class Agent:
 
     async def respond(self, history, committed):
         """One reply, from the LLM call until the last sample has played."""
-        text = await think(history)
-        await committed.wait()
-        log("-> context_add", text)
-        await self.send(self.stream.add_context([ASRContextItem(role="assistant", text=text)]))
-        self.history.append({"role": "assistant", "content": text})
-        await speak(text)
+        try:
+            text = await think(history)
+            await committed.wait()
+            log("-> context_add", text)
+            await self.send(self.stream.add_context([ASRContextItem(role="assistant", text=text)]))
+            self.history.append({"role": "assistant", "content": text})
+            duck(False)  # an earlier reply may have ended ducked
+            await speak(text)
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise  # stopped by the agent
+            raise RuntimeError("think() or speak() was cancelled from inside")  # a failure
         self.reply = None  # played out: nothing left to stop
         await self.agent_speaking(False)
 
