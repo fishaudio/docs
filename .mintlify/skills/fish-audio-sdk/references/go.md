@@ -58,7 +58,7 @@ if err := stream.Err(); err != nil { // always check: passage.mp3 is then incomp
 }
 ```
 
-For captions, `client.TTS.ConvertWithTimestamps` takes `&fishaudio.ConvertParams{}` and returns `Audio` and `Segments` (`Text`, `Start`, `End` in seconds).
+For captions, `client.TTS.ConvertWithTimestamps` takes `&fishaudio.ConvertParams{Text: ...}` and returns `Audio` and `Segments` (`Text`, `Start`, `End` in seconds).
 
 ## Speech from an LLM stream
 

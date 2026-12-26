@@ -76,7 +76,7 @@ test("good input of other forms passes", () => {
   const { status, out } = check({
     edit: t =>
       t
-        .replace("Use it", "3 ways to use it")
+        .replace("Use it", "2FA codes Use it")
         .replace("](references/errors.md)", "](references/errors.md#errors)"),
     reference:
       "\n[a](#more) [b](#my-title)\n\nMore\n----\n\n  ## My title\n" +
@@ -245,6 +245,18 @@ const bad = {
     { reference: "\n```python\nprint(1)\n> ```\nprint(2)\n```\n" },
     /SyntaxError/,
   ],
+  "a broken link after a definition that is not one": [
+    { skill: "[x][r]\n\n[r]: references/errors.md extra\n[r]: none.md" },
+    /none\.md, which does not exist/,
+  ],
+  "a broken link whose label is inline code": [
+    { skill: "[x][`b`]\n\n[`a`]: references/errors.md\n[`b`]: none.md" },
+    /none\.md, which does not exist/,
+  ],
+  "a broken link after an escaped backslash": [
+    { skill: "\\\\[a](none.md)" },
+    /none\.md, which does not exist/,
+  ],
   "a description of spaces": [
     { edit: t => t.replace("Use it for speech.", '"  "') },
     /1 to 1,024 characters/,
@@ -364,4 +376,11 @@ test("a URL keeps a closing bracket that it opened", () => {
   });
   assert.match(out, /missing_\(b\) answers 404/);
   assert.match(out, /\n1 problem\./);
+});
+
+test("a description of one word that starts with a digit passes", () => {
+  const { status, out } = check({
+    edit: t => t.replace("Use it for speech.", "2FA"),
+  });
+  assert.equal(status, 0, out);
 });

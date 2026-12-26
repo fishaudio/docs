@@ -86,10 +86,6 @@ Control delivery inside `text`; there is no separate parameter.
 
 Cue list: `https://docs.fish.audio/developer-guide/core-features/emotions.md`.
 
-## Voice cloning
-
-Only clone a voice the user has permission to use: their own, or that of someone who gave written permission. Never clone a voice from the internet, a celebrity or a public figure without permission (`https://docs.fish.audio/features/voice-cloning/record-a-sample.md`).
-
 ## Quick start
 
 ```bash

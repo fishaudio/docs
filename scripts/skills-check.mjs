@@ -212,7 +212,7 @@ function frontmatter(text, file) {
     if (key in fields) errors.push(`${file}: the frontmatter has ${key} twice`);
     fields[key] = value;
     let ok =
-      !/:(\s|$)|\s#|^[^\p{L}\d]|^\d[\da-fxo.:+_-]*$|^(null|true|false|yes|no|on|off)$/iu.test(
+      !/:(\s|$)|\s#|^[^\p{L}\d]|^\d[\d.:_-]*(e[-+]?\d+)?$|^0[xob][\da-f_]+$|^(null|true|false|yes|no|on|off)$/iu.test(
         value
       );
     if (value.startsWith('"'))
@@ -265,24 +265,29 @@ for (const skill of SKILLS) {
     }
 
     // Links: [text](target), [text][label] with `[label]: target`, and <a href>.
-    const plain = prose
-      .replace(/<!--[\s\S]*?-->/g, "")
-      .replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
+    const visible = prose.replace(/<!--[\s\S]*?-->/g, "");
+    // The same text and length, with inline code blank.
+    const plain = visible.replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
     const defined = new Map(); // of two definitions of a label the first counts
     const label = s => s.trim().toLowerCase().replace(/\s+/g, " ");
-    const definition = /^ {0,3}\[([^\]]+)\]:[ \t]*\n?[ \t]*<?([^\s>]+)>?.*$/gm;
-    for (const [, name, target] of plain.matchAll(definition))
+    const definition =
+      /^ {0,3}\[([^\]]+)\]:[ \t]*\n?[ \t]*<?([^\s>]+)>?[ \t]*(?:["'(].*)?$/gm;
+    for (const [, name, target] of visible.matchAll(definition))
       if (!defined.has(label(name))) defined.set(label(name), target);
     const links = [
       ...plain.matchAll(
-        /(?=(?<!\\)\[(?:[^[\]]|\[[^\]]*\](?:\([^)]*\))?)*\]\(\s*<?([^)\s>]+))/g
+        /(?=(?<!(?<!\\)(?:\\\\)*\\)\[(?:[^[\]]|\[[^\]]*\](?:\([^)]*\))?)*\]\(\s*<?([^)\s>]+))/g
       ),
       ...plain.matchAll(/\shref\s*=\s*["']?([^"'\s>]+)/gi),
     ].map(m => m[1]);
-    const used = plain.replace(definition, "");
-    for (const [, words, name] of used.matchAll(
-      /(?<!\\)\[([^[\]]+)\](?!\()(?:\[([^\]]*)\])?/g
+    const used = plain.replace(definition, m => " ".repeat(m.length));
+    for (const m of used.matchAll(
+      /(?<!(?<!\\)(?:\\\\)*\\)\[([^[\]]+)\](?!\()(?:\[([^\]]*)\])?/dg
     )) {
+      // The label as written: it can hold inline code.
+      const [words, name] = [1, 2].map(
+        n => m.indices[n] && visible.slice(...m.indices[n])
+      );
       const target = defined.get(label(name || words));
       if (target) links.push(target);
       else if (name !== undefined)

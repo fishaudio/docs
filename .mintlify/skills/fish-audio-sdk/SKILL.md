@@ -130,10 +130,6 @@ Control delivery inside the text; there is no separate parameter.
 
 Cue list: `https://docs.fish.audio/developer-guide/core-features/emotions.md`.
 
-## Voice cloning
-
-Only clone a voice the user has permission to use: their own, or that of someone who gave written permission. Never clone a voice from the internet, a celebrity or a public figure without permission (`https://docs.fish.audio/features/voice-cloning/record-a-sample.md`).
-
 ## Name map
 
 The SDKs do not use the same names.
@@ -141,8 +137,8 @@ The SDKs do not use the same names.
 | Task | Python | JavaScript | Go |
 | --- | --- | --- | --- |
 | Client | `FishAudio()`, `AsyncFishAudio()` | `new FishAudioClient()` | `fishaudio.NewClient()` |
-| Speech | `client.tts.convert(text=...)` → `bytes` | `client.textToSpeech.convert({ text }, model)` → stream | `client.TTS.Convert(ctx, &fishaudio.ConvertParams{})` → `[]byte` |
-| Speech in chunks over HTTP | `client.tts.stream(...)` | the stream from `convert` | `client.TTS.Stream(ctx, &fishaudio.StreamParams{})` |
+| Speech | `client.tts.convert(text=...)` → `bytes` | `client.textToSpeech.convert({ text }, model)` → stream | `client.TTS.Convert(ctx, &fishaudio.ConvertParams{Text: ...})` → `[]byte` |
+| Speech in chunks over HTTP | `client.tts.stream(...)` | the stream from `convert` | `client.TTS.Stream(ctx, &fishaudio.StreamParams{Text: ...})` |
 | Speech from arriving text | `client.tts.stream_websocket(chunks)` | `client.textToSpeech.convertRealtime(request, chunks, model)` | `client.TTS.StreamWebSocket(ctx, textChan, &fishaudio.StreamParams{}, nil)` |
 | Speech with word times | `client.tts.convert_with_timestamps(...)` | `client.textToSpeech.convertWithTimestamps({ text }, model)` | `client.TTS.ConvertWithTimestamps(ctx, ...)` |
 | Transcribe a recording | `client.asr.transcribe(audio=..., model=...)` | `client.speechToText.convert({ audio, model })` | `client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{})` |
