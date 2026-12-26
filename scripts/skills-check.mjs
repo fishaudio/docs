@@ -17,6 +17,9 @@
 //     indentation, also where Markdown would show it as text;
 //   - a shortcut link `[label]` without a definition, which Markdown shows as
 //     text, and link targets with spaces or brackets in them;
+//   - a link definition right under a line of text: it is read as a definition,
+//     though Markdown reads it as text;
+//   - a description that is only a number written like `1e1_0`: it passes;
 //   - shell errors that only a newer bash warns about, when run on macOS.
 //
 // Usage: node scripts/skills-check.mjs [--root <folder>] [--offline]
