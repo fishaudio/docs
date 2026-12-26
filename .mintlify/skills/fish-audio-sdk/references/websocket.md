@@ -65,7 +65,7 @@ The SDK sends the start/stop frames for you; you only supply text/flush.
 
 ## JavaScript: `client.textToSpeech.convertRealtime`
 
-Returns a `RealtimeConnection`; subscribe to events with `RealtimeEvents`. Set `request.text` to `""` and stream the real text via the second argument.
+Returns a `RealtimeConnection`; subscribe to events with `RealtimeEvents`. Set `request.text` to `""` and stream the real text via the second argument. It cannot send a `File` in `references`: create a voice and pass its ID as `reference_id`, or use `convert`.
 
 ```ts
 import { FishAudioClient, FishAudioError, RealtimeEvents, RealtimeTTSError } from "fish-audio";
@@ -116,9 +116,9 @@ connection.on(RealtimeEvents.CLOSE, async () => {
 });
 ```
 
-`RealtimeEvents`: `OPEN`, `AUDIO_CHUNK`, `ERROR`, `CLOSE`. `textStream` may be an `Iterable` or `AsyncIterable` of `string` or, from `fish-audio` 0.8.0, `FlushEvent`. The fourth argument takes `headers`, `timeoutInSeconds` (0.10.0+) and `autoFlush` (0.8.0+, default `true`).
+`RealtimeEvents`: `OPEN`, `AUDIO_CHUNK`, `ERROR`, `CLOSE`. `textStream` may be an `Iterable` or `AsyncIterable` of `string` or, from `fish-audio` 0.8.0, `FlushEvent`. The fourth argument takes `headers`, `timeoutInSeconds` (0.10.0+), `autoFlush` (0.8.0+, default `true`) and `abortSignal` (0.12.0+), which ends the stream at once.
 
 ## Protocol notes
 
-- The close frame's event literal is **`"stop"`**, not `"close"` (handled for you by both SDKs; relevant only if you drop to raw frames; use the `fish-audio-api` skill for that).
+- The close frame's event literal is **`"stop"`**, not `"close"` (handled for you by both SDKs; relevant only if you drop to raw frames: `https://docs.fish.audio/api-reference/endpoint/websocket/tts-live.md`).
 - Python (`fish-audio-sdk` 1.10.0): a refused handshake raises the status class (`AuthenticationError` for 401, ...); a stream the server ends with an error raises `WebSocketError`; a lost connection raises `WebSocketConnectionError` (subclass of `WebSocketError` and `APIConnectionError`). All are `FishAudioError` with `e.trace_id`. Older versions: see the cookbook tip at `https://docs.fish.audio/developer-guide/sdk-guide/cookbook/realtime-llm-to-speech`. JS (`fish-audio` 0.7.0): an `ERROR` event, then `CLOSE`, also when the text source throws; the error is the status class for a refused handshake, `RealtimeTTSError` for a failed stream. Retry with a new call.

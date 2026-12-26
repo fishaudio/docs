@@ -1,4 +1,4 @@
-# Text-to-Speech
+# Text to speech (Python and JavaScript)
 
 ## Python: `client.tts`
 
@@ -35,11 +35,11 @@ All keyword-only:
 | `references`      | `list[ReferenceAudio] \| None`      | `None`        | Inline clone samples; see [voice-cloning.md](voice-cloning.md). |
 | `format`          | `"mp3" \| "wav" \| "pcm" \| "opus"` | `None`        | Output format. `None` uses `config.format` (`TTSConfig` default `"mp3"`). |
 | `latency`         | `"normal" \| "balanced" \| "low"`  | `None`        | `None` uses `config.latency` (`TTSConfig` default `"balanced"`). `normal` = higher quality, `balanced` = faster, `low` = earliest first audio on `s3-pro` (on `s3-pro-free`, accepted without error and runs at `balanced` latency). `TTSConfig` accepts `"low"` from 1.8.1. |
-| `speed`           | `float`                             | —             | Shortcut for prosody speed (0.5–2.0).                            |
+| `speed`           | `float`                             | —             | Shortcut for prosody speed (0.5–2.0). `s3-pro-free` accepts only 1.0: other values get a `400`. |
 | `language`        | `str \| None`                       | `None`        | BCP-47 tag (`en`, `zh-CN`) for text normalization and word-timestamp alignment, not the voice (1.9.0+). `None` uses `config.language`, and the API then detects it. |
 | `config`          | `TTSConfig`                         | `TTSConfig()` | Reusable bundle of the settings below.                           |
 | `model`           | `"s3-pro" \| "s3-pro-free" \| "s2.1-pro" \| "s2.1-pro-free" \| "s2-pro" \| "drama-3" \| "s1"` or any `str` | `"s3-pro"`  | Synthesis model (default in `fish-audio-sdk` 1.8.0 and later; older versions: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`). `s1` is deprecated and will be retired on December 31, 2026; after that date, requests that specify `s1` are served by `s3-pro`. `speech-1.5` / `speech-1.6` are deprecated. |
-| `request_options` | `RequestOptions \| None`            | `None`        | Per-request timeout / headers; see [errors.md](errors.md).      |
+| `request_options` | `RequestOptions \| dict \| None`    | `None`        | Per-request timeout / headers; see [errors.md](errors.md).      |
 
 Direct params (`reference_id`, `references`, `format`, `latency`, `speed`, `language`) override the matching field on `config` when set.
 
@@ -54,7 +54,7 @@ config = TTSConfig(
     latency="normal",
     prosody=Prosody(speed=1.2, volume=-5),  # speed 0.5–2.0, volume dB -20..20
     temperature=0.7,                         # 0.0–1.0
-    top_p=0.7,                               # 0.0–1.0
+    top_p=0.7,                               # above 0, up to 1.0
     chunk_length=200,                        # 100–300
 )
 
@@ -93,8 +93,8 @@ with client.tts.stream_with_timestamps(text="Long passage...", format="opus") as
         show(stream.segments)    # timings so far on the full-audio timeline; re-read after every event
 ```
 
-- Segments are words without punctuation; Chinese/Japanese come back one character per segment; numbers follow the spoken reading (`$42.50` → `42`, `50`). Never match segments against the input text.
-- Text the API can't time (only punctuation, or only a tag like `[sigh]`): audio is complete, `segments == []`, `duration is None`. Guard before formatting `duration`.
+- Segments are words without punctuation; Chinese comes back one character per segment, Japanese in words; numbers follow the spoken reading (`$42.50` → `42`, `50`). Never match segments against the input text.
+- Text that is only a tag like `[sigh]` can't be timed: audio is complete, `segments == []`, `duration is None`. Guard before formatting `duration`. Text that is only punctuation gets a `400`, except on `s1`.
 - `stream.collect()` returns the same `TTSTimestampResult`; call it instead of iterating. After iteration has started it raises `RuntimeError`.
 - Leaving the `with` block (e.g. `break`) closes the connection; without `with`, call `stream.close()` (`await stream.aclose()` async).
 - Async: `await client.tts.convert_with_timestamps(...)`; `async with await client.tts.stream_with_timestamps(...) as stream: async for event in stream: ...`.
@@ -139,4 +139,6 @@ await writeFile("out.mp3", audio2);
 ## Model & expression notes
 
 - `s3-pro` is the recommended model; pass it explicitly. `s3-pro` is the default of the current SDKs; for older versions see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`. `s1` is the previous generation: S1 is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s3-pro`. Migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`.
-- Emotion/expression is controlled inline in `text` (S2-Pro uses free-form `[bracket]` tags; the deprecated S1 uses legacy `(parenthesis)` tags, and the API does not convert between them); there is no separate SDK parameter. Full tag list: `https://docs.fish.audio/api-reference/emotion-reference`.
+- Emotion and delivery are written inside `text`: `[bracket]` cues, and on `s3-pro` and `drama-3` also paired tags such as `<whisper>...</whisper>`. Rules per model: "Expression" in `SKILL.md`. Cue list: `https://docs.fish.audio/developer-guide/core-features/emotions.md`.
+- On `s3-pro` the service manages sampling and chunking: `temperature`, `top_p` and `repetition_penalty` are accepted but do not change the audio. Change the delivery with cues instead.
+- `s3-pro` removes this Markdown before it reads the text: bold, italics, inline code, headings, `-`/`*`/`+` list markers, quotes, images, and links that start with `http://`, `https://`, `www.` or `mailto:` (the link text is spoken). It leaves numbered lists, tables, code blocks and bare URLs as written, so rewrite or remove those first. Do the same with other links, such as `[text](/path)`: their `[text]` is taken as a `[bracket]` cue and is not spoken.

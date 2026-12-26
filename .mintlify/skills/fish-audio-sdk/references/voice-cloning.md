@@ -47,7 +47,7 @@ const audio = await client.textToSpeech.convert({
 await play(audio);
 ```
 
-In JS, `ReferenceAudio.audio` is typed as `File`. A `Blob` also works at runtime but does not compile in TypeScript, so wrap it: `new File([blob], "reference.wav")`. In `fish-audio` 0.2.0 a `Buffer` or `Uint8Array` fails with `ref.audio.arrayBuffer is not a function`; wrap it in a `File` as above.
+In JS, `ReferenceAudio.audio` is typed as `File`. A `Blob` also works at runtime but does not compile in TypeScript, so wrap it: `new File([blob], "reference.wav")`. In `fish-audio` 0.2.0 a `Buffer` or `Uint8Array` fails with `ref.audio.arrayBuffer is not a function`; wrap it in a `File` as above. In JavaScript, `convertRealtime` cannot send a `File` in `references`: create a voice and pass its ID as `reference_id`, or use `convert`.
 
 ## 2. Persistent voice models
 
@@ -61,13 +61,15 @@ with open("sample1.wav", "rb") as f1, open("sample2.wav", "rb") as f2:
         description="Custom clone",
         texts=["Transcript of sample1.", "Transcript of sample2."],  # optional; ASR is run if omitted
         tags=["en", "narration"],
-        visibility="private",            # "public" | "unlist" | "private" (default "private")
+        visibility="private",            # "private" (default) or "unlist" (anyone with the link)
     )
 
 print(voice.id, voice.state)  # state: created | training | trained | failed
 ```
 
 `voices.create` keyword params: `title` (required), `voices: list[bytes]` (required), `description`, `texts`, `tags`, `cover_image: bytes`, `visibility="private"`, `train_mode="fast"`, `enhance_audio_quality=True`.
+
+A voice cannot be made public through the API: `visibility="public"` is stored as `"private"` on create and changing a voice to it gets a `400`. For a public voice, create it on fish.audio: one created through the API cannot be published later.
 
 ### Create: JavaScript `voices.ivc.create`
 
@@ -108,6 +110,6 @@ const audio = await client.textToSpeech.convert({
 | Update | `client.voices.update(voice_id, title=..., visibility=...)`                            | `client.voices.update(voiceId, { title, visibility })`      |
 | Delete | `client.voices.delete(voice_id)`                                                       | `client.voices.delete(voiceId)`                             |
 
-Python `voices.list` is manually paged: `page_size` (default 10), `page_number` (default 1), plus filters `title`, `tags`, `self_only`, `author_id`, `language`, `title_language`, and `sort_by` (`"score"`, best match first, or `"task_count"` or `"created_at"`; the default is `"score"` when `title` is given without `self_only` or `author_id`, otherwise `"task_count"`). There is no auto-pager; loop `page_number` yourself.
+Python `voices.list` is manually paged: `page_size` (default 10), `page_number` (default 1), plus filters `title`, `tags`, `self_only`, `author_id`, `language`, `title_language`, and `sort_by` (`"score"`, best match first, or `"task_count"` or `"created_at"`; the default is `"score"` when `title` is given without `self_only` or `author_id`, otherwise `"task_count"`). There is no auto-pager: raise `page_number` while `page.has_more` is `True` (1.17.0+; JS `has_more`, 0.16.0+). `total` is an exact count only when `total_is_exact` is `True`.
 
 A model is usable as a `reference_id` once its `state` is `"trained"`. States: `created → training → trained` (or `failed`).
