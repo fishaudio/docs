@@ -104,13 +104,27 @@ def duck(on):
     log("  duck" if on else "  unduck")
 
 
+class Reply:
+    """One reply: its task, whether its turn is committed, and whether the agent stopped it."""
+    def __init__(self, turn_index):
+        self.turn_index = turn_index
+        self.task = None
+        self.committed = asyncio.Event()
+        self.stopped = False
+
+    def stop(self):
+        if not self.stopped:  # only once: a second cancel would cut off the cleanup in speak()
+            self.stopped = True
+            self.task.cancel()
+
+
 class Agent:
     def __init__(self):
         self.stream = None    # the realtime session, set by main()
         self.tasks = None     # the task group that runs the replies, set by main()
         self.history = []     # the conversation, for your LLM
-        self.prepared = None  # (turn_index, task, committed): a reply waiting for its turn
-        self.reply = None     # task: the reply to the last committed turn
+        self.prepared = None  # the Reply started early, waiting for its turn to be committed
+        self.reply = None     # the Reply to the last committed turn
         self.speaking = False
         self.hung_up = False  # the caller's audio has ended: answer nothing more
 
@@ -126,47 +140,51 @@ class Agent:
 
     def prepare(self, turn_index, text):
         """Start a reply. It is played once its turn is committed."""
+        self.prepared = Reply(turn_index)
         history = self.history + [{"role": "user", "content": text}]
-        committed = asyncio.Event()
-        self.prepared = (turn_index, self.tasks.create_task(self.respond(history, committed)), committed)
+        self.prepared.task = self.tasks.create_task(self.respond(self.prepared, history))
 
     def drop_prepared(self):
         if self.prepared:
-            self.prepared[1].cancel()
+            self.prepared.stop()
             self.prepared = None
 
     async def stop(self):
         """Stop the reply, if there is one."""
         if self.reply:
-            if not self.reply.cancelling():  # let a reply that is already stopping clean up
-                self.reply.cancel()
-            await asyncio.wait({self.reply})  # if it failed, the task group reports the error
+            self.reply.stop()
+            await asyncio.wait({self.reply.task})  # if it failed, the task group reports the error
             self.reply = None
         if self.speaking:
             await self.agent_speaking(False)
 
-    async def hang_up(self):
-        """The caller's audio has ended."""
+    def close(self):
+        """The call is over, or something failed: stop every reply and start no new one."""
         self.hung_up = True
         self.drop_prepared()
-        await self.stop()
+        if self.reply:
+            self.reply.stop()
 
-    async def respond(self, history, committed):
+    async def respond(self, reply, history):
         """One reply, from the LLM call until the last sample has played."""
         try:
             text = await think(history)
-            if asyncio.current_task().cancelling():
-                return  # stopped, even if think() caught the cancellation
-            await committed.wait()
+            if reply.stopped:
+                return  # think() caught the cancellation
+            await reply.committed.wait()
             log("-> context_add", text)
             # A context item holds up to 2,000 characters: keep the end, which the user answers.
             await self.send(self.stream.add_context([ASRContextItem(role="assistant", text=text[-2000:])]))
             self.history.append({"role": "assistant", "content": text})
             await speak(text)
         except asyncio.CancelledError:
-            if asyncio.current_task().cancelling():
-                raise  # stopped by the agent
+            if reply.stopped:
+                raise
+            self.close()
             raise RuntimeError("think() or speak() was cancelled from inside")  # a failure
+        except Exception:
+            self.close()
+            raise  # the task group reports it
         self.reply = None  # played out: nothing left to stop
         await self.agent_speaking(False)
 
@@ -192,17 +210,17 @@ class Agent:
                 await self.stop()
                 if self.hung_up:
                     return
-                if not (self.prepared and self.prepared[0] == event.turn_index):
+                if not (self.prepared and self.prepared.turn_index == event.turn_index):
                     self.drop_prepared()
                     self.prepare(event.turn_index, text)  # no eager_end_of_turn for this turn
-                _, self.reply, committed = self.prepared
+                reply = self.reply = self.prepared
                 self.prepared = None
                 self.history.append({"role": "user", "content": text})
                 duck(False)  # an earlier reply may have ended ducked
                 await self.agent_speaking(True)  # the LLM may still be working: that counts too
-                committed.set()
+                reply.committed.set()
             else:  # not the user's turn (noise, another voice, a backchannel), or no words
-                if self.prepared and self.prepared[0] == event.turn_index:
+                if self.prepared and self.prepared.turn_index == event.turn_index:
                     self.drop_prepared()
                 if self.speaking:
                     duck(False)
@@ -216,7 +234,8 @@ async def microphone(agent, wav, rate):
         yield chunk
         sent_ms += CHUNK_MS
         await asyncio.sleep(max(0.0, start + sent_ms / 1000 - loop.time()))
-    await agent.hang_up()  # agent_speaking false goes before the end of the audio
+    agent.close()
+    await agent.stop()  # agent_speaking false goes before the end of the audio
 
 
 async def main(path):
@@ -235,11 +254,14 @@ async def main(path):
             # If the session or any task fails, the group cancels the rest and raises the error.
             async with asyncio.TaskGroup() as tasks:
                 agent.stream, agent.tasks = stream, tasks
-                async for event in stream:
-                    shown = {"turn_index", "text", "user_turn", "turn_kind", "reason",
-                             "error_type", "message"}
-                    log("<-", event.type, event.model_dump(include=shown, exclude_unset=True))
-                    await agent.on_event(event)
+                try:
+                    async for event in stream:
+                        shown = {"turn_index", "text", "user_turn", "turn_kind", "reason",
+                                 "error_type", "message"}
+                        log("<-", event.type, event.model_dump(include=shown, exclude_unset=True))
+                        await agent.on_event(event)
+                finally:
+                    agent.close()
     log("closed")  # after session_done; a failure raises an ExceptionGroup instead
 
 
