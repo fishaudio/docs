@@ -1,5 +1,7 @@
 # Voice Cloning & Voice Models
 
+Confirm permission before you clone: see "Voice cloning needs permission" in `SKILL.md`.
+
 Two ways to use a custom voice:
 
 1. **Instant (zero-shot)**: pass reference audio inline on each `convert` call. Nothing is saved.

@@ -1,4 +1,4 @@
-# Text-to-Speech
+# Text to speech (Python and JavaScript)
 
 ## Python: `client.tts`
 
@@ -35,7 +35,7 @@ All keyword-only:
 | `references`      | `list[ReferenceAudio] \| None`      | `None`        | Inline clone samples; see [voice-cloning.md](voice-cloning.md). |
 | `format`          | `"mp3" \| "wav" \| "pcm" \| "opus"` | `None`        | Output format. `None` uses `config.format` (`TTSConfig` default `"mp3"`). |
 | `latency`         | `"normal" \| "balanced" \| "low"`  | `None`        | `None` uses `config.latency` (`TTSConfig` default `"balanced"`). `normal` = higher quality, `balanced` = faster, `low` = earliest first audio on `s3-pro` (on `s3-pro-free`, accepted without error and runs at `balanced` latency). `TTSConfig` accepts `"low"` from 1.8.1. |
-| `speed`           | `float`                             | —             | Shortcut for prosody speed (0.5–2.0).                            |
+| `speed`           | `float`                             | —             | Shortcut for prosody speed (0.5–2.0). `s3-pro-free` accepts only 1.0: other values get a `400`. |
 | `language`        | `str \| None`                       | `None`        | BCP-47 tag (`en`, `zh-CN`) for text normalization and word-timestamp alignment, not the voice (1.9.0+). `None` uses `config.language`, and the API then detects it. |
 | `config`          | `TTSConfig`                         | `TTSConfig()` | Reusable bundle of the settings below.                           |
 | `model`           | `"s3-pro" \| "s3-pro-free" \| "s2.1-pro" \| "s2.1-pro-free" \| "s2-pro" \| "drama-3" \| "s1"` or any `str` | `"s3-pro"`  | Synthesis model (default in `fish-audio-sdk` 1.8.0 and later; older versions: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`). `s1` is deprecated and will be retired on December 31, 2026; after that date, requests that specify `s1` are served by `s3-pro`. `speech-1.5` / `speech-1.6` are deprecated. |
@@ -139,4 +139,6 @@ await writeFile("out.mp3", audio2);
 ## Model & expression notes
 
 - `s3-pro` is the recommended model; pass it explicitly. `s3-pro` is the default of the current SDKs; for older versions see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`. `s1` is the previous generation: S1 is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s3-pro`. Migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`.
-- Emotion/expression is controlled inline in `text` (S2-Pro uses free-form `[bracket]` tags; the deprecated S1 uses legacy `(parenthesis)` tags, and the API does not convert between them); there is no separate SDK parameter. Full tag list: `https://docs.fish.audio/api-reference/emotion-reference`.
+- Emotion and delivery are written inside `text`: `[bracket]` cues, and on `s3-pro` and `drama-3` also paired tags such as `<whisper>...</whisper>`. Rules per model: "Expression" in `SKILL.md`. Cue list: `https://docs.fish.audio/developer-guide/core-features/emotions.md`.
+- On `s3-pro` the service manages sampling and chunking: `temperature`, `top_p` and `repetition_penalty` are accepted but do not change the audio. Change the delivery with cues instead.
+- `s3-pro` removes Markdown formatting (bold, headings, list markers, links) before it reads the text, so a language model's reply can be sent as it is.

@@ -73,7 +73,7 @@ Segment text has no punctuation, speaker markers, or cues, and can be normalized
 - `request_id` (the Pro models), also sent as the `x-request-id` header;
 - `language` (English name, such as `English`) and `language_code` (ISO 639-1, such as `en`), returned when the language is known.
 
-From `fish-audio-sdk` 1.9.0, `asr.transcribe()` also sends the Pro model fields `tag_audio_events`, `diarize`, `num_speakers`, `min_speakers`, and `max_speakers`, and the `transcribe-2-pro` fields `text_format`, `verbatim`, and `keyterms`, as keyword arguments. Options left as `None` are not sent; the API ignores those a model does not use. Field semantics are in the `fish-audio-api` skill (`POST /v1/asr`).
+From `fish-audio-sdk` 1.9.0, `asr.transcribe()` also sends the Pro model fields `tag_audio_events`, `diarize`, `num_speakers`, `min_speakers`, and `max_speakers`, and the `transcribe-2-pro` fields `text_format`, `verbatim`, and `keyterms`, as keyword arguments. Options left as `None` are not sent; the API ignores those a model does not use. What each field does: `https://docs.fish.audio/api-reference/endpoint/openapi-v1/speech-to-text.md`.
 
 ```python
 with open("meeting.mp3", "rb") as f:
@@ -105,7 +105,7 @@ except APIError as e:
     raise
 ```
 
-Branch on `code` or the HTTP status, never on `message`. Retry 429 and 5xx with exponential backoff (the Python SDK sends `asr.transcribe()` once); do not retry other 4xx responses. See the `fish-audio-api` skill for the status and `code` list. If you use `transcribe-1`, rely only on `status` and `message`.
+Branch on `code` or the HTTP status, never on `message`. Retry 429 and 5xx with exponential backoff (the Python SDK sends `asr.transcribe()` once); do not retry other 4xx responses. The status and `code` list: `https://docs.fish.audio/api-reference/errors.md`. If you use `transcribe-1`, rely only on `status` and `message`.
 
 ## JavaScript: `client.speechToText.convert`
 
