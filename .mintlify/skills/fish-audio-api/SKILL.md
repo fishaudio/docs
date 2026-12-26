@@ -60,8 +60,8 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 | `references` | ReferenceAudio[] \| ReferenceAudio[][] \| null | null | Inline zero-shot cloning samples. Send with `application/msgpack`: `audio` is raw bytes, and a base64 string in JSON gets a `400`. 2D array for multi-speaker. |
 | `temperature` | number 0–1 | 0.7 | Expressiveness. |
 | `top_p` | number 0–1 | 0.7 | Nucleus sampling. |
-| `prosody.speed` | number 0.5–2 | 1 | Playback speed. `s3-pro-free` accepts only 1: other values get a `400`. |
-| `prosody.volume` | number (dB) | 0 | Loudness offset. `s3-pro-free` accepts only 0: other values get a `400`. |
+| `prosody.speed` | number 0.5–2 | 1 | Playback speed. `s3-pro-free` and `s2.1-pro-free` accept only 1: other values get a `400`. |
+| `prosody.volume` | number (dB) | 0 | Loudness offset. `s3-pro-free` and `s2.1-pro-free` accept only 0: other values get a `400`. |
 | `prosody.normalize_loudness` | bool | true | **`s2-pro` and the S2.1-Pro family.** |
 | `chunk_length` | int 100–300 | 300 | Text segment size. |
 | `min_chunk_length` | int 0–100 | 50 | Min chars before a new chunk. |
