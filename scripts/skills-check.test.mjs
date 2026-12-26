@@ -79,6 +79,8 @@ test("good input of other forms passes", () => {
         .replace("Use it", "3 ways to use it")
         .replace("](references/errors.md)", "](references/errors.md#errors)"),
     reference:
+      "\n[a](#more) [b](#my-title)\n\nMore\n----\n\n  ## My title\n" +
+      "\n> ```python\n>if True:\n>    print(1)\n> ```\n" +
       block("typescript", "enum A { B }") +
       block("javascript", "f();") +
       block("sh", "ls") +
@@ -199,6 +201,18 @@ const bad = {
   "a link with two hashes": [
     { skill: "[a](references/errors.md#errors#none)" },
     /a heading that does not exist/,
+  ],
+  "a link definition with its target on the next line": [
+    { skill: "[a][b]\n\n[b]:\n  references/none.md" },
+    /none\.md, which does not exist/,
+  ],
+  "a reference file SKILL.md names without a link": [
+    { edit: t => t.replace("[Errors](", "Errors](") },
+    /does not link to it/,
+  ],
+  "an error in a quoted block": [
+    { reference: "\n> ```python\n>print(\n> ```\n" },
+    /SyntaxError/,
   ],
   "a description of spaces": [
     { edit: t => t.replace("Use it for speech.", '"  "') },

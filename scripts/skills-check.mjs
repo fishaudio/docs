@@ -3,14 +3,21 @@
 //   - the frontmatter of each SKILL.md is plain or JSON-quoted `key: value`
 //     lines, with the folder's name and a description;
 //   - every fenced code block names its language and parses in it (Python,
-//     JavaScript, TypeScript, Go, shell, JSON). It parses only: names, types and
-//     behaviour are not checked, `await` outside a function is accepted, and code
-//     that is only indented is not read;
+//     JavaScript, TypeScript, Go, shell, JSON);
 //   - every file a skill links to exists, every reference file is linked, and
-//     every heading a link names exists. Headings are `#` lines at the margin;
+//     every heading a link names exists;
 //   - every https URL answers, and a docs URL with a heading names one of that page.
 //     docs.fish.audio/.well-known serves SKILL.md only, so an agent that
 //     installed from there fetches references/ from GitHub.
+//
+// It reads Markdown with patterns, not with a full parser, and does not cover:
+//   - whether a statement is right, or whether code runs: names, types and
+//     versions are not checked, and `await` outside a function is accepted;
+//   - code that is only indented, and inline code. A fence counts at any
+//     indentation, also where Markdown would show it as text;
+//   - a shortcut link `[label]` without a definition, which Markdown shows as
+//     text, and link targets with spaces or brackets in them;
+//   - shell errors that only a newer bash warns about, when run on macOS.
 //
 // Usage: node scripts/skills-check.mjs [--root <folder>] [--offline]
 //        needs Node 24, python3, gofmt and bash
@@ -114,8 +121,12 @@ function split(text, file) {
   const prose = [];
   const fences = [];
   let open = null;
-  for (const [i, line] of text.split(/\r?\n/).entries()) {
+  for (const [i, whole] of text.split(/\r?\n/).entries()) {
+    let line = whole;
     if (open) {
+      // In a quote the space after each `>` is optional.
+      for (let n = 0; n < open.quotes; n++)
+        line = line.replace(/^[ \t]*> ?/, "");
       prose.push("");
       const end = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(line);
       if (
@@ -139,7 +150,8 @@ function split(text, file) {
       open = {
         line: i + 1,
         mark: start[2],
-        indent: start[1].replace(/[-*+\d.)]/g, " "),
+        quotes: start[1].split(">").length - 1,
+        indent: start[1].replace(/^.*> ?/, "").replace(/[-*+\d.)]/g, " "),
         lang: start[3].trim().split(/\s+/)[0],
         code: [],
       };
@@ -158,7 +170,9 @@ function anchors(text) {
   const seen = new Map();
   const prose = split(text, "").prose.replace(/<!--[\s\S]*?-->/g, "");
   const plain = prose.replace(/`[^`\n]*`/g, "");
-  for (const [, title] of prose.matchAll(/^#{1,6}[ \t]+(.+?)[ \t#]*$/gm)) {
+  for (const [, title] of prose
+    .replace(/^ {0,3}(\S.*)\n {0,3}(?:=+|-+)[ \t]*$/gm, "# $1")
+    .matchAll(/^ {0,3}#{1,6}[ \t]+(.+?)[ \t#]*$/gm)) {
     const own = /\{#([\w-]+)\}\s*$/.exec(title);
     const slug = title
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -255,11 +269,15 @@ for (const skill of SKILLS) {
       .replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
     const defined = new Map();
     for (const [, label, target] of plain.matchAll(
-      /^ {0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?/gm
+      /^ {0,3}\[([^\]]+)\]:[ \t]*\n?[ \t]*<?([^\s>]+)>?/gm
     ))
       defined.set(label.toLowerCase(), target);
     const targets = [
-      ...[...plain.matchAll(/\]\(\s*<?([^)\s>]+)[^)]*\)/g)].map(m => m[1]),
+      ...[
+        ...plain.matchAll(
+          /(?=\[(?:[^[\]]|\[[^\]]*\](?:\([^)]*\))?)*\]\(\s*<?([^)\s>]+))/g
+        ),
+      ].map(m => m[1]),
       ...[...plain.matchAll(/\shref\s*=\s*["']?([^"'\s>]+)/gi)].map(m => m[1]),
       ...defined.values(),
     ];
