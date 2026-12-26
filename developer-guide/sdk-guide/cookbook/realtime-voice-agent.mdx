@@ -51,7 +51,7 @@ Elapsed times are measured from the start of the script, which connects about 1.
 
 ## Recipe
 
-The microphone is a WAV file streamed in real time, and `think()` and `speak()` are placeholders for your LLM and your text-to-speech playback. Everything else is the agent loop as you would ship it.
+The microphone is a WAV file streamed in real time, and `think()` and `speak()` are placeholders for your LLM and your text-to-speech playback. The rest is the smallest working loop that shows listening, thinking, speaking and interruption.
 
 ```python voice_agent.py
 """A voice-agent loop on Fish Audio realtime speech-to-text.
@@ -87,7 +87,8 @@ def words(text):
     return " ".join(TAGS.sub("", text or "").split())
 
 
-# A reply is stopped by cancelling it: think() and speak() should let asyncio.CancelledError through.
+# The agent stops a reply by cancelling it: think() and speak() must let asyncio.CancelledError
+# through, and must not raise it themselves.
 async def think(history):
     """Placeholder LLM: replace with a call to your model."""
     await asyncio.sleep(0.5)
@@ -104,28 +105,15 @@ def duck(on):
     log("  duck" if on else "  unduck")
 
 
-class Reply:
-    """One reply: its task, whether its turn is committed, and whether the agent stopped it."""
-    def __init__(self, turn_index):
-        self.turn_index = turn_index
-        self.task = None
-        self.committed = asyncio.Event()
-        self.stopped = False
-
-    def stop(self):
-        if not self.stopped:  # only once: a second cancel would cut off the cleanup in speak()
-            self.stopped = True
-            self.task.cancel()
-
-
 class Agent:
     def __init__(self):
         self.stream = None    # the realtime session, set by main()
         self.tasks = None     # the task group that runs the replies, set by main()
         self.history = []     # the conversation, for your LLM
-        self.prepared = None  # the Reply started early, waiting for its turn to be committed
-        self.reply = None     # the Reply to the last committed turn
+        self.prepared = None  # (turn_index, task, committed): a reply waiting for its turn
+        self.reply = None     # task: the reply to the last committed turn
         self.speaking = False
+        self.acknowledged = None  # turn_index of the last user_backchannel
         self.hung_up = False  # the caller's audio has ended: answer nothing more
 
     async def send(self, message):
@@ -140,51 +128,34 @@ class Agent:
 
     def prepare(self, turn_index, text):
         """Start a reply. It is played once its turn is committed."""
-        self.prepared = Reply(turn_index)
         history = self.history + [{"role": "user", "content": text}]
-        self.prepared.task = self.tasks.create_task(self.respond(self.prepared, history))
+        committed = asyncio.Event()
+        task = self.tasks.create_task(self.respond(history, committed))
+        self.prepared = (turn_index, task, committed)
 
     def drop_prepared(self):
         if self.prepared:
-            self.prepared.stop()
+            self.prepared[1].cancel()
             self.prepared = None
 
     async def stop(self):
         """Stop the reply, if there is one."""
         if self.reply:
-            self.reply.stop()
-            await asyncio.wait({self.reply.task})  # if it failed, the task group reports the error
+            self.reply.cancel()
+            await asyncio.wait({self.reply})  # if it failed, the task group reports the error
             self.reply = None
         if self.speaking:
             await self.agent_speaking(False)
 
-    def close(self):
-        """The call is over, or something failed: stop every reply and start no new one."""
-        self.hung_up = True
-        self.drop_prepared()
-        if self.reply:
-            self.reply.stop()
-
-    async def respond(self, reply, history):
+    async def respond(self, history, committed):
         """One reply, from the LLM call until the last sample has played."""
-        try:
-            text = await think(history)
-            if reply.stopped:
-                return  # think() caught the cancellation
-            await reply.committed.wait()
-            log("-> context_add", text)
-            # A context item holds up to 2,000 characters: keep the end, which the user answers.
-            await self.send(self.stream.add_context([ASRContextItem(role="assistant", text=text[-2000:])]))
-            self.history.append({"role": "assistant", "content": text})
-            await speak(text)
-        except asyncio.CancelledError:
-            if reply.stopped:
-                raise
-            self.close()
-            raise RuntimeError("think() or speak() was cancelled from inside")  # a failure
-        except Exception:
-            self.close()
-            raise  # the task group reports it
+        text = await think(history)
+        await committed.wait()
+        log("-> context_add", text)
+        # A context item holds up to 2,000 characters: keep the end, which the user answers.
+        await self.send(self.stream.add_context([ASRContextItem(role="assistant", text=text[-2000:])]))
+        self.history.append({"role": "assistant", "content": text})
+        await speak(text)
         self.reply = None  # played out: nothing left to stop
         await self.agent_speaking(False)
 
@@ -198,9 +169,11 @@ class Agent:
         elif t == "turn_resumed":
             self.drop_prepared()  # the user went on: that text is not final
         elif t == "speech_start":
-            if self.speaking:
+            # user_backchannel can come before the speech_start of its turn.
+            if self.speaking and event.turn_index != self.acknowledged:
                 duck(True)  # maybe an interruption, maybe "mm-hm"
         elif t == "user_backchannel":
+            self.acknowledged = event.turn_index
             duck(False)  # the user only acknowledged: keep talking
         elif t == "user_turn_taken":
             await self.stop()  # the user is taking the turn: stop talking
@@ -210,17 +183,17 @@ class Agent:
                 await self.stop()
                 if self.hung_up:
                     return
-                if not (self.prepared and self.prepared.turn_index == event.turn_index):
+                if not (self.prepared and self.prepared[0] == event.turn_index):
                     self.drop_prepared()
                     self.prepare(event.turn_index, text)  # no eager_end_of_turn for this turn
-                reply = self.reply = self.prepared
+                _, self.reply, committed = self.prepared
                 self.prepared = None
                 self.history.append({"role": "user", "content": text})
                 duck(False)  # an earlier reply may have ended ducked
                 await self.agent_speaking(True)  # the LLM may still be working: that counts too
-                reply.committed.set()
+                committed.set()
             else:  # not the user's turn (noise, another voice, a backchannel), or no words
-                if self.prepared and self.prepared.turn_index == event.turn_index:
+                if self.prepared and self.prepared[0] == event.turn_index:
                     self.drop_prepared()
                 if self.speaking:
                     duck(False)
@@ -234,7 +207,8 @@ async def microphone(agent, wav, rate):
         yield chunk
         sent_ms += CHUNK_MS
         await asyncio.sleep(max(0.0, start + sent_ms / 1000 - loop.time()))
-    agent.close()
+    agent.hung_up = True
+    agent.drop_prepared()
     await agent.stop()  # agent_speaking false goes before the end of the audio
 
 
@@ -254,14 +228,11 @@ async def main(path):
             # If the session or any task fails, the group cancels the rest and raises the error.
             async with asyncio.TaskGroup() as tasks:
                 agent.stream, agent.tasks = stream, tasks
-                try:
-                    async for event in stream:
-                        shown = {"turn_index", "text", "user_turn", "turn_kind", "reason",
-                                 "error_type", "message"}
-                        log("<-", event.type, event.model_dump(include=shown, exclude_unset=True))
-                        await agent.on_event(event)
-                finally:
-                    agent.close()
+                async for event in stream:
+                    shown = {"turn_index", "text", "user_turn", "turn_kind", "reason",
+                             "error_type", "message"}
+                    log("<-", event.type, event.model_dump(include=shown, exclude_unset=True))
+                    await agent.on_event(event)
     log("closed")  # after session_done; a failure raises an ExceptionGroup instead
 
 
@@ -277,7 +248,11 @@ python voice_agent.py speech.wav
 
 To make test audio with text to speech, give every line the user says the same voice, with a fixed `reference_id`. The server tells the caller's voice from other voices, so an interruption in a voice other than the caller's can get no `user_turn_taken` and be committed with `user_turn: false` and `turn_kind: "other"`. End the file with a few seconds of silence: the end of the file means that the caller has hung up, so the recipe does not answer a turn that is still open then.
 
-A failure in the session, in `think()` or in `speak()` stops the agent and ends the program with an `ExceptionGroup` that holds the error; catch it with `except*`. To keep the call going when a reply fails, handle the error inside `think()` or `speak()`, for example by saying a fallback line.
+An error in the session, in `think()` or in `speak()` ends the program with an `ExceptionGroup` that holds it. A production agent adds what the recipe leaves out:
+
+- **Reconnection:** open a new session when the connection is lost (see [Errors and close codes](/api-reference/endpoint/websocket/asr-realtime#errors-and-close-codes)), and pass the conversation so far in `context.history`.
+- **Cleanup on connection loss:** stop playback at once and release your player.
+- **Per-reply error reporting:** handle errors inside `think()` and `speak()`, so that one failed reply does not end the call (see [Errors & Retries](/developer-guide/sdk-guide/python/errors)).
 
 The recipe keeps a reply's full text in its history even when the user interrupts it. In production, keep only the part the user heard.
 
