@@ -20,6 +20,17 @@ The setting doesn't affect the live call: transcript events still stream to conn
   callers are informed and consent where required before going live.
 </Warning>
 
+### Data retention
+
+By default, an agent keeps its session content forever. To delete it automatically, open the agent's **Settings** in the console and choose a period under **Data retention**, from **Delete immediately** up to one year. Only team owners and admins can change this setting.
+
+When the period ends, the session's transcript, recording, [post-call analysis](/agents/monitor/post-call-analysis), the details attached to the session (`name`, `end_user_id`, and `metadata`), and, on inbound calls, the caller's number are deleted. The session record, with its status, timing, and billing, is kept. After that, [Get session](/api-reference/endpoint/agent/get-agent-session) returns an empty `items` list, and downloading the recording returns `410`.
+
+With **Delete immediately**, content is deleted once the call's post-call work, such as post-call analysis, is done. To keep a copy, store the transcript from the [`call.analyzed` webhook](/agents/monitor/webhooks#call-analyzed).
+<Warning>
+  Shortening the period also deletes content from existing sessions that are older than the new period. Deleted content can't be recovered.
+</Warning>
+
 ## List sessions
 
 `GET /v1/agent/sessions` returns session facts, newest first. The list is intentionally thin (no transcripts or tool details) so it stays fast at any volume.
@@ -97,12 +108,25 @@ Each row carries the session facts:
 | `room_join_timeout`    | `failed`    | The caller never connected before the join deadline                              |
 | `cancelled`            | `failed`    | The session was ended before anyone connected                                    |
 | `dial_failed`          | `failed`    | An outbound call was not answered. `dial_status`, `dial_sip_status` and `dial_sip_reason` have the detail |
+| `call_rejected`        | `failed`    | An inbound phone call was refused before the agent answered. `rejection_reason` says why |
+| `out_of_credit`        | `completed` | Your team's balance (trial balance and API credit) ran out during the call, so the platform ended it |
+
+On a `call_rejected` session, `rejection_reason` says why the call was refused, and `rejection_detail` adds readable context when available, such as the names of missing variables. The wording of `rejection_detail` may change, so don't parse it. Both fields are `null` on all other sessions.
+
+| `rejection_reason`           | Why the call was refused                                                                              |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `missing_dynamic_variables`  | A dynamic variable had no value and the agent [rejects sessions](/agents/build/dynamic-variables#default-values) with missing variables |
+| `agent_not_published`        | The number's agent has no published version                                                           |
+| `number_unassigned`          | No agent is assigned to the number, or its agent was deleted                                          |
+| `number_not_active`          | The number is not active, for example while it is suspended                                           |
+| `out_of_credit`              | Your team's trial balance and API credit were used up before the call                                |
+| `concurrency_limit_exceeded` | Every [concurrent line](/agents/pricing#concurrent-calls) was in use while the call waited for one    |
 
 The same values appear on the [`call.ended` webhook](/agents/monitor/webhooks) and in the dashboard, so the three surfaces never disagree about a session.
 
 ### Conversation status
 
-`conversation_status` is one label for how the conversation went. It is derived from `status` and `end_reason`, it is on every row of the list and on the session detail, and you can [filter the list](#filters) by it. The five values below are the current ones; more may be added later, so treat a value you do not recognise as a status you have no special handling for, not as an error. The filter accepts only these five.
+`conversation_status` is one label for how the conversation went. It is derived from `status` and `end_reason`, it is on every row of the list and on the session detail, and you can [filter the list](#filters) by it. The six values below are the current ones; more may be added later, so treat a value you do not recognise as a status you have no special handling for, not as an error. The filter accepts every value except `deleted`.
 
 | `conversation_status` | Meaning                                                                              | `end_reason`                                                                        |
 | --------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
@@ -110,7 +134,8 @@ The same values appear on the [`call.ended` webhook](/agents/monitor/webhooks) a
 | `resolved`            | The conversation ended normally. It does not mean the caller's problem was solved   | `user_hangup`, `api_hangup`, `agent_hangup`, `conversation_timeout`, or none on a completed session |
 | `escalated`           | The call was transferred to a person                                                 | `escalated`                                                                         |
 | `missed`              | No conversation took place, because nobody connected or the caller hung up before the agent started | `room_join_timeout`, `cancelled`, `dial_failed`, or none or any non-error reason on a failed session |
-| `error`               | The platform ended the conversation because something failed, or no agent ever joined | `heartbeat_timeout`, `agent_join_timeout`, `internal_error`, `llm_endpoint_failure` |
+| `error`               | The conversation didn't end normally: something failed, no agent joined, an inbound call was refused, or your team's balance ran out | `heartbeat_timeout`, `agent_join_timeout`, `internal_error`, `llm_endpoint_failure`, `call_rejected`, `out_of_credit` |
+| `deleted`             | Your team [deleted the session](/api-reference/endpoint/agent/delete-agent-sessions). `deleted_at` says when | `null` |
 
 ### Filters
 
@@ -119,6 +144,7 @@ The same values appear on the [`call.ended` webhook](/agents/monitor/webhooks) a
 | `agent_id`                         | Sessions of a single agent                                                                            |
 | `status`                           | One of `pending`, `active`, `completed`, `failed`, `unknown`; comma-separate values to match several |
 | `end_reason`                       | One or more of the `end_reason` values above, comma-separated                                        |
+| `rejection_reason`                 | One or more of the `rejection_reason` values above, comma-separated                                  |
 | `conversation_status`              | One or more of `active`, `resolved`, `escalated`, `missed`, `error`, comma-separated; see [Conversation status](#conversation-status) |
 | `caller_number`                    | Exact match on the caller's E.164 number; a bare number gets `+` prepended automatically              |
 | `sip_call_id`                      | Exact match on the SIP `Call-ID` of the call's INVITE, for looking up the session behind a carrier CDR entry              |
