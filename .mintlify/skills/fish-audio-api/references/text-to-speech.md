@@ -49,7 +49,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 ## Single-speaker curl
 
 ```bash
-curl --request POST https://api.fish.audio/v1/tts \
+curl --fail --request POST https://api.fish.audio/v1/tts \
   --header "Authorization: Bearer $FISH_API_KEY" \
   --header "Content-Type: application/json" \
   --header "model: s3-pro" \
@@ -66,7 +66,7 @@ curl --request POST https://api.fish.audio/v1/tts \
 ## Multi-speaker curl
 
 ```bash
-curl --request POST https://api.fish.audio/v1/tts \
+curl --fail --request POST https://api.fish.audio/v1/tts \
   --header "Authorization: Bearer $FISH_API_KEY" \
   --header "Content-Type: application/json" \
   --header "model: s3-pro" \
