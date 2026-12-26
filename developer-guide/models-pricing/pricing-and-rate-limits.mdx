@@ -75,7 +75,7 @@ A Chinese, Japanese, or Korean character costs three times as much as an English
 | Chinese                          | About 16,000 characters | \$0.73 (48,500 bytes) |
 | Japanese                         | About 22,000 characters | \$1.01 (67,000 bytes) |
 
-These estimates extrapolate short samples of everyday prose generated with `s3-pro`, its default voice, and the default speed: two English passages, and one Chinese and one Japanese passage, each recording repeated and averaged. Across the voices we measured, English runs at about 145 to 210 words per minute. Another voice, a slower or faster pace, or text with many numbers or symbols changes them.
+These estimates are for everyday prose with `s3-pro`, its default voice, and the default speed. English runs at about 145 to 210 words per minute, depending on the voice. Another voice, a slower or faster pace, or text with many numbers or symbols changes them.
 
 To estimate the cost of your own text, count its bytes before you send it:
 
@@ -144,7 +144,7 @@ Through December 31, 2026, `transcribe-stream-2` is billed at a launch promotion
 - Charges are based on session duration from `session.started` until close (including silence and `listen.pause` time), billed per second at \$1.00 / session hour, once per session (rounded up to the nearest second)
 - Maximum session duration is 30 minutes (`1,800` seconds, or at most \$0.50 per session)
 - Connections that fail or close before `session.started` are not billed
-- Each open Duplex WebSocket session holds one concurrency slot from the moment it opens until it closes, shared with your other API requests; see [Concurrent Request Limits](#concurrent-request-limits)
+- Each open Duplex WebSocket session holds one concurrency slot from the moment it opens until it closes; see [Concurrent Request Limits](#concurrent-request-limits)
 
 See [Duplex API](/features/duplex-api) and the [Converse WebSocket reference](/api-reference/endpoint/websocket/duplex-api-converse).
 
@@ -160,7 +160,7 @@ See [Duplex API](/features/duplex-api) and the [Converse WebSocket reference](/a
 
 - Charges are based on session duration from `session.created` until close (including silence), billed per second at \$1.20 / session hour, once per session (rounded up to the nearest second)
 - Connections that end before `session.created` are not billed
-- Each open Realtime WebSocket session holds one concurrency slot from the moment it opens until it closes, shared with your other API requests; see [Concurrent Request Limits](#concurrent-request-limits)
+- Each open Realtime WebSocket session holds one concurrency slot from the moment it opens until it closes; see [Concurrent Request Limits](#concurrent-request-limits)
 
 See the [Fish Realtime WebSocket reference](/api-reference/endpoint/websocket/realtime).
 
@@ -202,7 +202,7 @@ These limits help us ensure fair usage and maintain service quality for all user
 
 | Limit | At the limit |
 | --- | --- |
-| [API concurrent requests](#concurrent-request-limits), per team: HTTP requests in progress, open speech-to-text, Duplex API, and Fish Realtime WebSocket connections, and text-to-speech WebSocket sessions while they synthesize | `429` with the header `x-fish-error-code: concurrency_exceeded` |
+| [API concurrent requests](#concurrent-request-limits), per team and per product (text to speech, speech to text, Realtime, Voice Design): HTTP requests in progress, open speech-to-text, Duplex API, and Fish Realtime WebSocket connections, and text-to-speech WebSocket sessions while they synthesize | `429` with the header `x-fish-error-code: concurrency_exceeded` |
 | [Agents concurrent calls](/agents/pricing#concurrent-calls) (lines), per team: voice agent conversations in progress | New sessions and outbound calls get `429` with `concurrency_limit_exceeded`; inbound calls wait or are declined |
 | [Ephemeral token mints](/api-reference/endpoint/apikey/mint-ephemeral-token), per team: 600 `POST /v1/auth/tokens` calls per minute | `429` with `rate_limit_exceeded` and `Retry-After: 60` |
 | [Billing usage reads](/api-reference/endpoint/billing/get-billing-usage), per team: 60 `GET /v1/billing/usage` calls per minute | `429` with `rate_limit_exceeded` and `Retry-After: 60` |
@@ -212,17 +212,17 @@ The API and Agents concurrency limits are separate limits, each with its own num
 
 ### Concurrent Request Limits
 
-Your concurrency limit follows your plan. The same plans also set how many voice agent calls your team can run at once.
+Your concurrency limit follows your plan, and each [product](#what-holds-a-slot) has the full limit to itself: at 5 requests, you can run 5 text-to-speech and 5 speech-to-text requests at the same time. The same plans also set how many voice agent calls your team can run at once.
 
 | Plan                   | API Concurrent Requests | Agents Concurrent Calls |
 | ---------------------- | ----------------------- | ----------------------- |
-| Pay as you go (\$0)    | 5 requests              | 10 calls                |
-| Starter (\$20 / month) | 10 requests             | 10 calls                |
-| Growth (\$100 / month) | 15 requests             | 30 calls                |
-| Scale (\$500 / month)  | 50 requests             | 100 calls               |
+| Pay as you go (\$0)    | 5 per product           | 10 calls                |
+| Starter (\$20 / month) | 10 per product          | 10 calls                |
+| Growth (\$100 / month) | 15 per product          | 30 calls                |
+| Scale (\$500 / month)  | 50 per product          | 100 calls               |
 | Enterprise (custom)    | Custom limits           | Custom limits           |
 
-A team that has never topped up or paid for a plan has 5 API concurrent requests and 3 Agents concurrent calls. Agents lines you can add, and burst above the limit, are on [Agents Pricing & Limits](/agents/pricing#concurrent-calls).
+A team that has never topped up or paid for a plan has 5 API concurrent requests per product and 3 Agents concurrent calls. Agents lines you can add, and burst above the limit, are on [Agents Pricing & Limits](/agents/pricing#concurrent-calls).
 
 <Tip>
   Topping up adds API credit but does not raise your API concurrency limit. To
@@ -232,16 +232,19 @@ A team that has never topped up or paid for a plan has 5 API concurrent requests
   keep it.
 </Tip>
 
-Speech-to-text requests count against the same concurrency limit as your other
-API requests, shared by all API keys on your account. Each `/v1/asr` request
-holds one slot until its response is returned, which for long
-recordings can be several minutes. Each open
-`/v1/duplex/converse` WebSocket session likewise holds one concurrency slot from
-the moment it opens until it closes, shared with your other API requests.
+#### What holds a slot
 
-API responses report your limit and how many of your slots were in use when the request took its slot (the `/v1/asr/realtime` upgrade response omitted these headers in our tests):
+| Product        | `ratelimit-scope` | One slot is held by                                                                                                                                          |
+| -------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Text to speech | `tts`             | Each HTTP request until its audio is complete, and each WebSocket session while it synthesizes                                                               |
+| Speech to text | `stt`             | Each `/v1/asr` request until its response is returned, which for long recordings can be several minutes, and each `/v1/asr/realtime` connection while it is open |
+| Realtime       | `realtime`        | Each `/v1/realtime` and `/v1/duplex/converse` connection while it is open, and each `/v1/chat/completions` request until it completes                          |
+| Voice Design   | `voice_design`    | Each request until its response is returned                                                                                                                  |
+
+All API keys on your account share these limits. API responses show which limit the request counted against (`ratelimit-scope`), its size, and how many of its slots were in use when the request took its slot (successful WebSocket upgrades and the [Compatible APIs](/developer-guide/compat/capabilities) don't send these headers):
 
 ```text
+ratelimit-scope: tts
 ratelimit-limit-concurrency: 5
 ratelimit-current-concurrency: 1
 ```
@@ -256,6 +259,7 @@ HTTP/1.1 429 Too Many Requests
 content-type: application/json
 x-fish-error-code: concurrency_exceeded
 x-fish-error-source: gateway
+ratelimit-scope: tts
 ratelimit-limit-concurrency: 5
 ratelimit-current-concurrency: 5
 

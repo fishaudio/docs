@@ -1,6 +1,6 @@
 ---
 title: "Pipecat"
-description: "Build voice AI agents with Fish Audio and Pipecat"
+description: "Run a complete Pipecat agent with a Fish Audio voice, then choose its voice, model and pace."
 icon: "/images/pipecat-logo.svg"
 ---
 import { AudioTranscript } from '/snippets/audio-transcript.jsx';
@@ -11,34 +11,136 @@ import { AudioTranscript } from '/snippets/audio-transcript.jsx';
 </Visibility>
 
 
-[Pipecat](https://github.com/pipecat-ai/pipecat) is an open source framework for building voice and multimodal conversational AI. It handles the orchestration of audio, AI services, and conversation pipelines so you can focus on what makes your agent unique.
+[Pipecat](https://github.com/pipecat-ai/pipecat) is an open source framework for voice agents. `FishAudioTTSService` gives your Pipecat agent a Fish Audio voice.
 
-Fish Audio integrates with Pipecat through `FishAudioTTSService`, which provides real-time text-to-speech synthesis using WebSocket streaming for low-latency conversational applications. For the other ways to build a voice agent with Fish Audio, see [Choose how to build a voice agent](/features/choose-voice-agent).
+| Part of Fish Audio | In Pipecat |
+| --- | --- |
+| [Text to speech](/features/text-to-speech/realtime) | `FishAudioTTSService`, on this page |
+| [Fish Realtime](/features/fish-realtime) | As your LLM, with text replies: [use `OpenAILLMService`](/features/choose-voice-agent#fish-realtime) |
+| [Duplex API](/features/duplex-api) | Not a Pipecat service. Connect [with an SDK](/features/duplex-api#connect-with-an-sdk) instead, or use [LiveKit](/developer-guide/integrations/livekit) |
+| [Speech to text](/features/speech-to-text/realtime) | Not a Pipecat service. Use another provider's, as in the agent below |
 
-## Prerequisites
-
-- A [Fish Audio account](https://fish.audio) with an API key
-- Python 3.11 or higher (current `pipecat-ai` releases require it)
+Not sure what to build on? [Choose how to build a voice agent](/features/choose-voice-agent).
 
 ## Installation
 
-Install Pipecat with Fish Audio support:
+You need a [Fish Audio API key](https://fish.audio/app/api-keys), an OpenAI API key for the sample, and Python 3.11 or later.
 
 ```bash
-pip install "pipecat-ai[fish]"
-```
-
-## Configuration
-
-Set your Fish Audio API key as an environment variable:
-
-```bash
+pip install "pipecat-ai[fish,openai,webrtc,runner]>=1.19.0"
 export FISH_API_KEY=your_api_key_here
+export OPENAI_API_KEY=your_openai_key
 ```
 
-## Basic usage
+In a project that already has the other parts, `pipecat-ai[fish]` is enough.
 
-Add `FishAudioTTSService` to your Pipecat pipeline:
+## Run a complete agent
+
+OpenAI listens and thinks, Fish Audio speaks. Save this file as `bot.py`:
+
+```python bot.py
+import os
+
+from pipecat.frames.frames import LLMRunFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+)
+from pipecat.runner.types import RunnerArguments
+from pipecat.runner.utils import create_transport
+from pipecat.services.fish.tts import FishAudioTTSService
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.services.openai.stt import OpenAISTTService
+from pipecat.workers.runner import WorkerRunner
+
+
+async def bot(runner_args: RunnerArguments):
+    transport = await create_transport(runner_args)
+
+    # Listen
+    stt = OpenAISTTService(api_key=os.environ["OPENAI_API_KEY"])
+
+    # Think
+    llm = OpenAILLMService(
+        api_key=os.environ["OPENAI_API_KEY"],
+        settings=OpenAILLMService.Settings(
+            model="gpt-6.1-terra",
+            system_instruction=(
+                "You are a friendly voice assistant. "
+                "Answer in one or two short sentences, "
+                "unless you are asked for a story."
+            ),
+        ),
+    )
+
+    # Speak
+    tts = FishAudioTTSService(
+        api_key=os.environ["FISH_API_KEY"],
+        settings=FishAudioTTSService.Settings(
+            voice="933563129e564b19a115bedd57b7406a",  # Sarah
+        ),
+    )
+
+    context = LLMContext()
+    user, assistant = LLMContextAggregatorPair(context)
+
+    worker = PipelineWorker(
+        Pipeline(
+            [
+                transport.input(),
+                stt,
+                user,
+                llm,
+                tts,
+                transport.output(),
+                assistant,
+            ]
+        )
+    )
+    runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+    await runner.add_workers(worker)
+
+    @transport.event_handler("on_client_connected")
+    async def greet(transport, client):
+        context.add_message(
+            {"role": "user", "content": "Greet me and offer your help."}
+        )
+        await worker.queue_frames([LLMRunFrame()])
+
+    @transport.event_handler("on_client_disconnected")
+    async def hang_up(transport, client):
+        await runner.cancel()
+
+    await runner.run()
+
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+
+    main()
+```
+
+<Steps>
+  <Step title="Start it">
+    ```bash
+    python bot.py
+    ```
+  </Step>
+  <Step title="Talk to it">
+    Open [http://localhost:7860](http://localhost:7860), select **Connect** and allow the microphone. The agent greets you.
+  </Step>
+  <Step title="Interrupt it">
+    Ask for a story, then talk over it. The agent stops and answers you.
+  </Step>
+</Steps>
+
+Pipecat decides when the caller has finished; [its turn settings](https://docs.pipecat.ai/pipecat/learn/speech-input) change that. If the agent hears itself, [cancel the echo](/features/echo-cancellation).
+
+## Text to speech
+
+Choose the voice and the model of `FishAudioTTSService`:
 
 ```python
 import os
@@ -76,8 +178,8 @@ To change how the voice speaks, set these fields in the `settings` of the sample
 ```python
 settings=FishAudioTTSService.Settings(
     latency="balanced",      # "normal", "balanced" or "low"
-    prosody_speed=1.2,       # 0.5 to 2.0
-    prosody_volume=0,        # Volume adjustment in dB
+    prosody_speed=1.2,       # 0.5 to 2.0, normal is 1.0
+    prosody_volume=0,        # In dB, above 0 is louder
     normalize=True,          # Text normalization (numbers, dates)
 )
 ```
