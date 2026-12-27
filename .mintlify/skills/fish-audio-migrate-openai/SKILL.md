@@ -89,7 +89,7 @@ Add `FISH_API_KEY` by name, without a value, wherever the project documents or p
 | `model`, any OpenAI name | `fish-audio/s3-pro` |
 | `voice`, any OpenAI name, `alloy` included, or empty | `FISH_VOICE_ID`, defined once. Every OpenAI voice becomes this one; the user picks others later |
 | no `response_format` | `mp3`: OpenAI's default, but raw PCM here |
-| `mp3`, `wav`, `opus` | Keep |
+| `mp3`, `wav`, `opus`, `stream_format: "audio"` | Keep |
 | `pcm` | Keep, and with `pcm` (or `wav` whose samples go to a fixed 24 kHz player), add `sample_rate` 24000 to match OpenAI: in Python `extra_body={"sample_rate": 24000}`, in Node and JSON an ordinary field (if TypeScript refuses it, with `// @ts-expect-error` on the line above) |
 | `instructions` | Remove. Carry a tone over as a short cue at the start of `input`, such as `[cheerful] Your order shipped today!` |
 | `speed` from 0.5 to 2.0 | Keep |
