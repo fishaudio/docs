@@ -90,7 +90,7 @@ Add `FISH_API_KEY` by name, without a value, wherever the project documents or p
 | `voice`, any OpenAI name, `alloy` included, or empty | `FISH_VOICE_ID`, defined once. Every OpenAI voice becomes this one; the user picks others later |
 | no `response_format` | `mp3`: OpenAI's default, but raw PCM here |
 | `mp3`, `wav`, `opus` | Keep |
-| `pcm` | Keep, and with `pcm` only, add `sample_rate` 24000 to match OpenAI: in Python `extra_body={"sample_rate": 24000}`, in Node and JSON an ordinary field (if TypeScript refuses it, with `// @ts-expect-error` on the line above) |
+| `pcm` | Keep, and with `pcm` (or `wav` whose samples go to a fixed 24 kHz player), add `sample_rate` 24000 to match OpenAI: in Python `extra_body={"sample_rate": 24000}`, in Node and JSON an ordinary field (if TypeScript refuses it, with `// @ts-expect-error` on the line above) |
 | `instructions` | Remove. Carry a tone over as a short cue at the start of `input`, such as `[cheerful] Your order shipped today!` |
 | `speed` from 0.5 to 2.0 | Keep |
 | `aac`, `flac`, `stream_format: "sse"`, or `speed` outside that range | Refused with a 400. Leave the call on OpenAI and report it |
@@ -101,11 +101,11 @@ When a value is chosen at runtime (an environment variable, a config file, a use
 - **Voice:** resolve it where the Fish request is built and leave the stored setting as it is, since other OpenAI calls may read it. A Fish voice ID, 32 hexadecimal characters, passes through; any other value, such as `coral` or an empty one, gives `FISH_VOICE_ID`.
 - **Format or speed:** if one possible value is refused, the call stays on OpenAI and goes in the report.
 
-If the app uses different voices to tell speakers apart, ask the user for a voice ID for each. Without an answer, use `FISH_VOICE_ID` for all and put that first in the report.
+If the app uses different voices to tell speakers apart, ask the user for a voice ID for each. Without an answer, use `FISH_VOICE_ID` for each speaker that has no Fish voice ID yet, and put that first in the report.
 
 `wav` responses carry a placeholder length in the header. Code that reads the duration from the header must use the byte count, or remux the file (`ffmpeg -i in.wav -c copy out.wav`).
 
-Text in `[square brackets]` is read as a cue and not spoken. If the app's own text can contain brackets, such as Markdown links, remove the brackets and keep the words before the call.
+Text in `[square brackets]` is read as a cue and not spoken. If the app's own text can contain brackets, such as Markdown links, remove the brackets and keep the words, before you add a cue of your own.
 
 Done when every speech call on the list is either changed by this table or marked as staying on OpenAI with its reason.
 
