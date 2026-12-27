@@ -17,7 +17,7 @@ Done when each speech call is on a list with its file, line and option values, a
 
 ## 2. Point speech at Fish Audio
 
-Give speech its own client. The existing OpenAI client, its key and any `OPENAI_BASE_URL` keep serving the second list; drop the old client only when nothing uses it any more. The samples show the client and the options: keep the app's own way of building the request and reading the audio, streamed or not, except where section 3 changes it (`sse` events, `wav` length).
+Give speech its own client. The existing OpenAI client, its key and any `OPENAI_BASE_URL` keep serving the second list; drop the old client only when nothing uses it any more. The samples show the client and the options: keep the app's own way of building the request and reading the audio, streamed or not, except where section 3 changes it (`sse` events, a new format, `wav` length).
 
 Four rules:
 
@@ -95,7 +95,7 @@ Add `FISH_API_KEY` by name, without a value, wherever the project documents or p
 | `instructions` | Remove. Carry a tone over as a short cue at the start of `input`, such as `[cheerful] Your order shipped today!` |
 | `speed` from 0.5 to 2.0 | Keep |
 | `speed` outside that range | Refused with a 400. The nearest limit, 0.5 or 2.0 |
-| `aac`, `flac` | Refused with a 400. `mp3` for `aac`, `wav` for `flac`; change the file name and content type with it |
+| `aac`, `flac` | Refused with a 400. `mp3` for `aac`, `wav` for `flac`; change the file name, content type and any decoder setting with it |
 | `stream_format: "sse"` | Refused with a 400. `"audio"`, and read the raw audio bytes where the app parsed events |
 | anything not in this table | Look it up in the guide. If the guide does not settle it, leave the call on OpenAI and report it |
 
@@ -116,7 +116,7 @@ Done when every speech call on the list is either changed by this table or marke
 
 1. Mock the new client in tests too, beside the mocks for calls that stay on OpenAI. Then run the project's type check and the tests that call no live API, with `FISH_API_KEY` and `OPENAI_API_KEY` set to dummy values.
 2. Ask the user before anything makes a real clip, live tests included: `fish-audio/s3-pro` is billed to their API credit, and it needs `FISH_API_KEY` set. On a yes, run each kind of migrated call once with its real code path, a short new text and any existing fallback off, so that neither old cached audio nor OpenAI can answer. If the app caches speech, tell the user that old clips stay until the cache is cleared.
-3. Check the audio, not only the exit code; if the app streams it, save the bytes of one run. `file` or `ffprobe` must report the format its extension names, and the length must fit the text: about 3 to 5 seconds for ten English words at normal speed. `pcm` has no header: its length is bytes / 48,000 seconds at 24 kHz, and the player must be set to the rate that the request asks for.
+3. Check the audio, not only the exit code; if the app streams it, save the bytes of one run. For every format but `pcm`, `file` or `ffprobe` must report the format its extension names. The length must fit the text: about 3 to 5 seconds for ten English words at normal speed. `pcm` has no header: its length is bytes / 48,000 seconds at 24 kHz, and the player must be set to the rate that the request asks for.
 
 Say in the report which of these ran, which failed and which were skipped.
 
