@@ -105,15 +105,15 @@ If the app uses different voices to tell speakers apart, ask the user for a voic
 
 `wav` responses carry a placeholder length in the header. Code that reads the duration from the header must use the byte count, or remux the file (`ffmpeg -i in.wav -c copy out.wav`).
 
-Text in `[square brackets]` is read as a cue and not spoken. If the app's own text can contain brackets, such as Markdown links, remove the brackets and keep the words, before you add a cue of your own.
+Text in `[square brackets]` is read as a cue and not spoken. If the app's own text can contain brackets, clean it before you add a cue of your own: turn a Markdown link `[text](address)` into `text`, then remove any other square brackets and keep the words.
 
 Done when every speech call on the list is either changed by this table or marked as staying on OpenAI with its reason.
 
 ## 4. Check
 
-1. Run the project's own type check and the tests that call no live API.
+1. Point the project's speech mocks at the new client, then run its type check and the tests that call no live API, with `FISH_API_KEY` unset or set to a dummy value.
 2. Ask the user before anything makes a real clip, live tests included: `fish-audio/s3-pro` is billed to their API credit, and it needs `FISH_API_KEY` set. On a yes, run each kind of migrated call once with its real code path and a short text.
-3. Check each file, not only the exit code. `file` or `ffprobe` must report the format its extension names, and the length must fit the text: about 3 to 5 seconds for ten English words at normal speed. `pcm` has no header: its length is bytes / 48,000 seconds at 24 kHz.
+3. Check the audio, not only the exit code; if the app streams it, save the bytes of one run. `file` or `ffprobe` must report the format its extension names, and the length must fit the text: about 3 to 5 seconds for ten English words at normal speed. `pcm` has no header: its length is bytes / 48,000 seconds at 24 kHz, and the player must be set to the rate that the request asks for.
 
 Say in the report which of these ran, which failed and which were skipped.
 
