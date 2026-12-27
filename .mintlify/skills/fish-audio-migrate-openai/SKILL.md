@@ -112,7 +112,7 @@ Done when every speech call on the list is either changed by this table or marke
 ## 4. Check
 
 1. Point the project's speech mocks at the new client, then run its type check and the tests that call no live API, with `FISH_API_KEY` unset or set to a dummy value.
-2. Ask the user before anything makes a real clip, live tests included: `fish-audio/s3-pro` is billed to their API credit, and it needs `FISH_API_KEY` set. On a yes, run each kind of migrated call once with its real code path and a short text.
+2. Ask the user before anything makes a real clip, live tests included: `fish-audio/s3-pro` is billed to their API credit, and it needs `FISH_API_KEY` set. On a yes, run each kind of migrated call once with its real code path and a short new text, so that a cache of old OpenAI audio cannot answer. If the app caches speech, tell the user that old clips stay until the cache is cleared.
 3. Check the audio, not only the exit code; if the app streams it, save the bytes of one run. `file` or `ffprobe` must report the format its extension names, and the length must fit the text: about 3 to 5 seconds for ten English words at normal speed. `pcm` has no header: its length is bytes / 48,000 seconds at 24 kHz, and the player must be set to the rate that the request asks for.
 
 Say in the report which of these ran, which failed and which were skipped.
@@ -122,4 +122,4 @@ Say in the report which of these ran, which failed and which were skipped.
 - **Moved:** each call, by file and line.
 - **Changed or dropped:** each voice that became Hannah, each `instructions` text and the cue that replaced it, and any other option that changed.
 - **Still on OpenAI:** each speech call with its reason. Those on `tts-1`, `tts-1-hd` or `gpt-4o-mini-tts` stop working on January 6, 2027. Name the non-speech calls in one line.
-- **For the user:** set `FISH_API_KEY` where the app runs, and choose voices at `https://fish.audio/discovery/`.
+- **For the user:** set `FISH_API_KEY` where the app runs, with the `tts:write` scope if the key is scoped and API credit in the account (without them the call fails with 403 or 402), and choose voices at `https://fish.audio/discovery/`.
