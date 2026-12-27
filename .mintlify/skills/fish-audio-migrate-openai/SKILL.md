@@ -11,13 +11,18 @@ This skill holds what the edits need. The guide has the rest, such as errors and
 
 ## 1. Find every speech call
 
-Search the whole project, tests and config included, for `audio.speech`, `audio/speech`, `tts-1`, `gpt-4o-mini-tts`, `OPENAI_BASE_URL`, and the project's own wrappers around them. Trace where each model, voice, format and speed value comes from: a literal, an environment variable, a config file, a database or a user's choice.
+Search the whole project, tests and config included, for `audio.speech`, `audio/speech`, `tts-1`, `gpt-4o-mini-tts`, `OPENAI_BASE_URL`, framework speech calls (`openai.speech(`, `generateSpeech`, `OpenAITTS`, an `openai` TTS provider in config), and the project's own wrappers around them. Trace where each model, voice, format and speed value comes from: a literal, an environment variable, a config file, a database or a user's choice.
 
 Done when each speech call is on a list with its file, line and option values, and every other OpenAI call (chat, embeddings, images, transcription, Realtime) is on a second list that stays as it is.
 
 ## 2. Point speech at Fish Audio
 
-Give speech its own client. The existing OpenAI client, its key and any `OPENAI_BASE_URL` keep serving the second list; drop the old client only when nothing uses it any more. The samples show the client and the options: keep the app's own way of building the request and reading the audio, streamed or not.
+Give speech its own client. The existing OpenAI client, its key and any `OPENAI_BASE_URL` keep serving the second list; drop the old client only when nothing uses it any more. The samples show the client and the options: keep the app's own way of building the request and reading the audio, streamed or not. In a framework, set the same base URL, key and options through its OpenAI provider.
+
+Two placement rules:
+
+- `FISH_API_KEY` stays on a server. If speech is called from a browser or mobile app, move the call behind the app's own backend.
+- When the module also serves other OpenAI calls, create the speech client on first use, so that a missing `FISH_API_KEY` stops speech only.
 
 ```python
 import os
@@ -90,17 +95,24 @@ Add `FISH_API_KEY` by name, without a value, wherever the project documents or p
 | `aac`, `flac`, `stream_format: "sse"`, or `speed` outside that range | Refused with a 400. Leave the call on OpenAI and report it |
 | anything not in this table | Look it up in the guide. If the guide does not settle it, leave the call on OpenAI and report it |
 
-Where a setting supplies the voice (an environment variable, a config file, a user's saved choice), keep the setting and let it hold a Fish voice ID. An empty value or an OpenAI name in it becomes `FISH_VOICE_ID`: `alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`.
+When a value is chosen at runtime (an environment variable, a config file, a user's saved choice), check every value it can take:
+
+- **Voice:** resolve it where the Fish request is built and leave the stored setting as it is, since other OpenAI calls may read it. Empty or an OpenAI name (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) gives `FISH_VOICE_ID`; anything else passes through as a Fish voice ID.
+- **Format or speed:** if one possible value is refused, the call stays on OpenAI and goes in the report.
+
+If the app uses different voices to tell speakers apart, ask the user for a voice ID for each. Without an answer, use `FISH_VOICE_ID` for all and put that first in the report.
+
+`wav` responses carry a placeholder length in the header. Code that reads the duration from the header must use the byte count, or `mp3`.
 
 Done when every speech call on the list is either changed by this table or marked as staying on OpenAI with its reason.
 
 ## 4. Check
 
-1. Run the project's own type check and tests.
-2. Ask the user before making a real clip: `fish-audio/s3-pro` is billed to their API credit, and it needs `FISH_API_KEY` set. On a yes, run each kind of migrated call once with its real code path and a short text.
-3. Check each file, not only the exit code. `file` or `ffprobe` must report the format its extension names, and the length must fit the text: about 3 to 5 seconds for ten words.
+1. Run the project's own type check and the tests that call no live API.
+2. Ask the user before anything makes a real clip, live tests included: `fish-audio/s3-pro` is billed to their API credit, and it needs `FISH_API_KEY` set. On a yes, run each kind of migrated call once with its real code path and a short text.
+3. Check each file, not only the exit code. `file` or `ffprobe` must report the format its extension names, and the length must fit the text: about 3 to 5 seconds for ten English words at normal speed. `pcm` has no header: its length is bytes / 48,000 seconds at 24 kHz.
 
-Without a key or a yes, say in the report that no clip was made.
+Say in the report which of these ran, which failed and which were skipped.
 
 ## 5. Report
 
