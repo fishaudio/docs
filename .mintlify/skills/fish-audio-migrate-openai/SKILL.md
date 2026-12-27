@@ -105,7 +105,7 @@ If the app uses different voices to tell speakers apart, ask the user for a voic
 
 `wav` responses carry a placeholder length in the header. Code that reads the duration from the header must use the byte count, or remux the file (`ffmpeg -i in.wav -c copy out.wav`).
 
-Text in `[square brackets]` is read as a cue and not spoken. If the app's own text can contain brackets, clean it before you add a cue of your own: turn a Markdown link `[text](address)` into `text`, then remove any other square brackets and keep the words.
+Text in `[square brackets]` is read as a cue and not spoken. Clean every `input` that is not a fixed text, a language model's reply included: turn a Markdown link `[text](address)` into `text`, then remove any other square brackets and keep the words. A cue of your own goes on after that.
 
 Done when every speech call on the list is either changed by this table or marked as staying on OpenAI with its reason.
 
