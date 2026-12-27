@@ -22,7 +22,7 @@ Give speech its own client. The existing OpenAI client, its key and any `OPENAI_
 Three rules:
 
 - `FISH_API_KEY` stays on a server. If speech is called from a browser or mobile app, move the call behind the app's own backend.
-- In an app that does more than speak, create the speech client on first use, so that a missing `FISH_API_KEY` stops speech only. A script that always speaks can create it at the top, as below.
+- Create the speech client on first use, so that a missing `FISH_API_KEY` stops only the calls that moved. A script whose every run makes a moved call can create it at the top, as below.
 - A framework (Vercel AI SDK, LiveKit, Pipecat, LangChain) builds the request itself. Set the base URL, key and options through its OpenAI provider under its own names, and stop with an error when `FISH_API_KEY` is missing: many providers fall back to `OPENAI_API_KEY`. Then read the installed provider's code and confirm that the request carries every option in the table below and no `stream_format: "sse"`. If it cannot, make that call with the `openai` package instead, or leave it on OpenAI and report it.
 
 ```python
