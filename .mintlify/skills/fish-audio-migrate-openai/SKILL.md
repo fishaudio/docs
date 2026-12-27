@@ -11,7 +11,7 @@ This skill holds what the edits need. The guide has the rest, such as errors and
 
 ## 1. Find every speech call
 
-Search the whole project, tests and config included, for `audio.speech`, `audio/speech`, `tts-1`, `gpt-4o-mini-tts`, `OPENAI_BASE_URL`, framework speech calls (`openai.speech(`, `generateSpeech`, `OpenAITTS`, an `openai` TTS provider in config), and the project's own wrappers around them. Keep only calls that reach OpenAI: the same SDK can point at another provider, and that branch stays as it is. Trace where each model, voice, format and speed value comes from: a literal, an environment variable, a config file, a database or a user's choice.
+Search the whole project, tests and config included, for `audio.speech`, `audio/speech`, `tts-1`, `gpt-4o-mini-tts`, `OPENAI_BASE_URL`, framework speech calls (`openai.speech(`, `generateSpeech`, `openai.TTS(`, `OpenAITTS`, an `openai` TTS provider in config), and the project's own wrappers around them. Keep only calls that reach OpenAI: the same SDK can point at another provider, and that branch stays as it is. Trace where each model, voice, format and speed value comes from: a literal, an environment variable, a config file, a database or a user's choice.
 
 Done when each speech call is on a list with its file, line and option values, and every other OpenAI call (chat, embeddings, images, transcription, Realtime) is on a second list that stays as it is.
 
@@ -105,13 +105,13 @@ If the app uses different voices to tell speakers apart, ask the user for a voic
 
 `wav` responses carry a placeholder length in the header. Code that reads the duration from the header must use the byte count, or remux the file (`ffmpeg -i in.wav -c copy out.wav`).
 
-Text in `[square brackets]` is read as a cue and not spoken. Clean every `input` that is not a fixed text, a language model's reply included: turn a Markdown link `[text](address)` into `text`, then remove any other square brackets and keep the words. A cue of your own goes on after that.
+Text in `[square brackets]` is read as a cue and not spoken. Clean every `input`, fixed texts and a language model's reply included: turn a Markdown link `[text](address)` into `text`, then remove any other square brackets and keep the words. A cue of your own goes on after that.
 
 Done when every speech call on the list is either changed by this table or marked as staying on OpenAI with its reason.
 
 ## 4. Check
 
-1. Point the project's speech mocks at the new client, then run its type check and the tests that call no live API, with `FISH_API_KEY` unset or set to a dummy value.
+1. Mock the new client in tests too, beside the mocks for calls that stay on OpenAI. Then run the project's type check and the tests that call no live API, with `FISH_API_KEY` and `OPENAI_API_KEY` set to dummy values.
 2. Ask the user before anything makes a real clip, live tests included: `fish-audio/s3-pro` is billed to their API credit, and it needs `FISH_API_KEY` set. On a yes, run each kind of migrated call once with its real code path and a short new text, so that a cache of old OpenAI audio cannot answer. If the app caches speech, tell the user that old clips stay until the cache is cleared.
 3. Check the audio, not only the exit code; if the app streams it, save the bytes of one run. `file` or `ffprobe` must report the format its extension names, and the length must fit the text: about 3 to 5 seconds for ten English words at normal speed. `pcm` has no header: its length is bytes / 48,000 seconds at 24 kHz, and the player must be set to the rate that the request asks for.
 
