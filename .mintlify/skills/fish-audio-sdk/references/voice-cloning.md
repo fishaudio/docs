@@ -24,7 +24,7 @@ with open("reference.wav", "rb") as f:
 save(audio, "cloned.mp3")
 ```
 
-`ReferenceAudio` = `{ audio: <bytes>, text: <str> }`. `text` must match what's spoken in `audio` (include punctuation for prosody). 10–30 s of clean speech works best.
+`ReferenceAudio` = `{ audio: <bytes>, text: <str> }`. `text` is the text of the clip (include punctuation for prosody); a persistent voice needs only audio. 10–30 s of clean speech works best.
 
 ### JavaScript
 
