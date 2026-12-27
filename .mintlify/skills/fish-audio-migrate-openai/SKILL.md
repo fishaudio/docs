@@ -99,13 +99,13 @@ Add `FISH_API_KEY` by name, without a value, wherever the project documents or p
 When a value is chosen at runtime (an environment variable, a config file, a user's saved choice), check every value it can take:
 
 - **Voice:** resolve it where the Fish request is built and leave the stored setting as it is, since other OpenAI calls may read it. A Fish voice ID, 32 hexadecimal characters, passes through; any other value, such as `coral` or an empty one, gives `FISH_VOICE_ID`.
-- **Format or speed:** if one possible value is refused, the call stays on OpenAI and goes in the report.
+- **Format or speed:** send the values Fish takes to Fish. Keep only the refused ones on OpenAI, and name them in the report.
 
 If the app uses different voices to tell speakers apart, ask the user for a voice ID for each. Without an answer, use `FISH_VOICE_ID` for each speaker that has no Fish voice ID yet, and put that first in the report.
 
 `wav` responses carry a placeholder length in the header. Code that reads the duration from the header must use the byte count, or remux the file (`ffmpeg -i in.wav -c copy out.wav`).
 
-Text in `[square brackets]` is read as a cue and not spoken. Clean every `input`, fixed texts and a language model's reply included: turn a Markdown link `[text](address)` into `text`, then remove any other square brackets and keep the words. A cue of your own goes on after that.
+Text in `[square brackets]` is read as a cue and not spoken. Clean every `input` where the Fish request is built, fixed texts and a language model's reply included: turn a Markdown link `[text](address)` into `text`, then remove any other square brackets and keep the words. A cue of your own goes on after that.
 
 Done when every speech call on the list is either changed by this table or marked as staying on OpenAI with its reason.
 
