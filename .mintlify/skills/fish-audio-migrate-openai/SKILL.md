@@ -17,12 +17,12 @@ Done when each speech call is on a list with its file, line and option values, a
 
 ## 2. Point speech at Fish Audio
 
-Give speech its own client. The existing OpenAI client, its key and any `OPENAI_BASE_URL` keep serving the second list; drop the old client only when nothing uses it any more. The samples show the client and the options: keep the app's own way of building the request and reading the audio, streamed or not. In a framework, set the same base URL, key and options through its OpenAI provider.
+Give speech its own client. The existing OpenAI client, its key and any `OPENAI_BASE_URL` keep serving the second list; drop the old client only when nothing uses it any more. The samples show the client and the options: keep the app's own way of building the request and reading the audio, streamed or not. In a framework, set the same base URL, key and options through its OpenAI provider, under the framework's own names (the Vercel AI SDK calls the format `outputFormat`).
 
 Two placement rules:
 
 - `FISH_API_KEY` stays on a server. If speech is called from a browser or mobile app, move the call behind the app's own backend.
-- When the module also serves other OpenAI calls, create the speech client on first use, so that a missing `FISH_API_KEY` stops speech only.
+- In an app that does more than speak, create the speech client on first use, so that a missing `FISH_API_KEY` stops speech only. A script that always speaks can create it at the top, as below.
 
 ```python
 import os
@@ -89,7 +89,7 @@ Add `FISH_API_KEY` by name, without a value, wherever the project documents or p
 | `voice`, any OpenAI name, `alloy` included, or empty | `FISH_VOICE_ID`, defined once. Every OpenAI voice becomes this one; the user picks others later |
 | no `response_format` | `mp3`: OpenAI's default, but raw PCM here |
 | `mp3`, `wav`, `opus` | Keep |
-| `pcm` | Keep, and add `sample_rate` 24000 to match OpenAI: in Python `extra_body={"sample_rate": 24000}`, in Node and JSON an ordinary field (in TypeScript, with `// @ts-expect-error` on the line above) |
+| `pcm` | Keep, and with `pcm` only, add `sample_rate` 24000 to match OpenAI: in Python `extra_body={"sample_rate": 24000}`, in Node and JSON an ordinary field (if TypeScript refuses it, with `// @ts-expect-error` on the line above) |
 | `instructions` | Remove. Carry a tone over as a short cue at the start of `input`, such as `[cheerful] Your order shipped today!` |
 | `speed` from 0.5 to 2.0 | Keep |
 | `aac`, `flac`, `stream_format: "sse"`, or `speed` outside that range | Refused with a 400. Leave the call on OpenAI and report it |
@@ -97,7 +97,7 @@ Add `FISH_API_KEY` by name, without a value, wherever the project documents or p
 
 When a value is chosen at runtime (an environment variable, a config file, a user's saved choice), check every value it can take:
 
-- **Voice:** resolve it where the Fish request is built and leave the stored setting as it is, since other OpenAI calls may read it. Empty or an OpenAI name (`alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `fable`, `marin`, `nova`, `onyx`, `sage`, `shimmer`, `verse`) gives `FISH_VOICE_ID`; anything else passes through as a Fish voice ID.
+- **Voice:** resolve it where the Fish request is built and leave the stored setting as it is, since other OpenAI calls may read it. A Fish voice ID, 32 hexadecimal characters, passes through; any other value, such as `coral` or an empty one, gives `FISH_VOICE_ID`.
 - **Format or speed:** if one possible value is refused, the call stays on OpenAI and goes in the report.
 
 If the app uses different voices to tell speakers apart, ask the user for a voice ID for each. Without an answer, use `FISH_VOICE_ID` for all and put that first in the report.
@@ -118,5 +118,5 @@ Say in the report which of these ran, which failed and which were skipped.
 
 - **Moved:** each call, by file and line.
 - **Changed or dropped:** each voice that became Hannah, each `instructions` text and the cue that replaced it, and any other option that changed.
-- **Still on OpenAI:** each speech call with its reason, and that it stops working on January 6, 2027. Name the non-speech calls in one line.
+- **Still on OpenAI:** each speech call with its reason. Those on `tts-1`, `tts-1-hd` or `gpt-4o-mini-tts` stop working on January 6, 2027. Name the non-speech calls in one line.
 - **For the user:** set `FISH_API_KEY` where the app runs, and choose voices at `https://fish.audio/discovery/`.
