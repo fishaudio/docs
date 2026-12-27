@@ -5,7 +5,7 @@ description: Move an app's OpenAI text to speech to Fish Audio, keeping the Open
 
 # Migrate OpenAI text to speech to Fish Audio
 
-Fish Audio serves the OpenAI speech endpoint at `https://api.fish.audio/compat/v1`. The app keeps the `openai` package, its functions and its result handling; only the client and the options of each speech call change.
+Fish Audio serves the OpenAI speech endpoint at `https://api.fish.audio/compat/v1`. The app keeps the `openai` package and its functions; the client and the options of each speech call change.
 
 This skill holds what the edits need. The guide has the rest, such as errors and frameworks: `https://docs.fish.audio/developer-guide/compat/migrate-from-openai.md`.
 
@@ -17,7 +17,7 @@ Done when each speech call is on a list with its file, line and option values, a
 
 ## 2. Point speech at Fish Audio
 
-Give speech its own client. The existing OpenAI client, its key and any `OPENAI_BASE_URL` keep serving the second list; drop the old client only when nothing uses it any more. The samples show the client and the options: keep the app's own way of building the request and reading the audio, streamed or not.
+Give speech its own client. The existing OpenAI client, its key and any `OPENAI_BASE_URL` keep serving the second list; drop the old client only when nothing uses it any more. The samples show the client and the options: keep the app's own way of building the request and reading the audio, streamed or not, except where section 3 changes it (`sse` events, `wav` length).
 
 Four rules:
 
