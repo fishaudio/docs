@@ -20,8 +20,8 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 | `references` | ReferenceAudio[] \| ReferenceAudio[][] | unset | Leave it out when you have none: `null` gets a `400`. Inline zero-shot cloning samples. Send with `application/msgpack`: `audio` is raw bytes, and a base64 string in JSON gets a `400`. 2D array for multi-speaker. |
 | `temperature` | number 0–1 | 0.7 | Expressiveness. No effect on `s3-pro`. |
 | `top_p` | number > 0, ≤ 1 | 0.7 | Nucleus sampling. `0` gets a `400` on every model. No effect on `s3-pro`. |
-| `prosody.speed` | number 0.5–2 | 1 | Speaking speed. `s3-pro-free` accepts only 1. |
-| `prosody.volume` | number (dB) | 0 | Loudness offset: positive is louder, negative quieter. `s3-pro-free` accepts only 0. |
+| `prosody.speed` | number 0.5–2 | 1 | Speaking speed. `s3-pro-free` and `s2.1-pro-free` accept only 1: other values get a `400`. |
+| `prosody.volume` | number (dB) | 0 | Loudness offset: positive is louder, negative quieter. `s3-pro-free` and `s2.1-pro-free` accept only 0: other values get a `400`. |
 | `prosody.normalize_loudness` | bool | true | Evens out the loudness of the output. No effect on `s1`. |
 | `chunk_length` | int 100–300 | 300 | Text segment size. Managed by the service on `s3-pro`. |
 | `min_chunk_length` | int 0–100 | 50 | Min chars before a new chunk. |
