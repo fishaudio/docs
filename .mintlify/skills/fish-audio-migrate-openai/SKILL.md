@@ -11,7 +11,7 @@ This skill holds what the edits need. The guide has the rest, such as errors and
 
 ## 1. Find every speech call
 
-Search the whole project, tests and config included, for `audio.speech`, `audio/speech`, `tts-1`, `gpt-4o-mini-tts`, `OPENAI_BASE_URL`, framework speech calls (`openai.speech(`, `generateSpeech`, `OpenAITTS`, an `openai` TTS provider in config), and the project's own wrappers around them. Trace where each model, voice, format and speed value comes from: a literal, an environment variable, a config file, a database or a user's choice.
+Search the whole project, tests and config included, for `audio.speech`, `audio/speech`, `tts-1`, `gpt-4o-mini-tts`, `OPENAI_BASE_URL`, framework speech calls (`openai.speech(`, `generateSpeech`, `OpenAITTS`, an `openai` TTS provider in config), and the project's own wrappers around them. Keep only calls that reach OpenAI: the same SDK can point at another provider, and that branch stays as it is. Trace where each model, voice, format and speed value comes from: a literal, an environment variable, a config file, a database or a user's choice.
 
 Done when each speech call is on a list with its file, line and option values, and every other OpenAI call (chat, embeddings, images, transcription, Realtime) is on a second list that stays as it is.
 
@@ -103,7 +103,9 @@ When a value is chosen at runtime (an environment variable, a config file, a use
 
 If the app uses different voices to tell speakers apart, ask the user for a voice ID for each. Without an answer, use `FISH_VOICE_ID` for all and put that first in the report.
 
-`wav` responses carry a placeholder length in the header. Code that reads the duration from the header must use the byte count, or `mp3`.
+`wav` responses carry a placeholder length in the header. Code that reads the duration from the header must use the byte count, or remux the file (`ffmpeg -i in.wav -c copy out.wav`).
+
+Text in `[square brackets]` is read as a cue and not spoken. If the app's own text can contain brackets, such as Markdown links, remove the brackets and keep the words before the call.
 
 Done when every speech call on the list is either changed by this table or marked as staying on OpenAI with its reason.
 
