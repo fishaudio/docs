@@ -20,9 +20,17 @@ writeFileSync(
     ? new Response("", { status: 404 }) : new Response("# Real heading");`
 );
 
+const SINGLE =
+  "---\nname: fish-audio-migrate-openai\ndescription: Use it to migrate.\n---\n\n# Title\n\n```js\nf();\n```\n";
 let n = 0;
-/** Runs the check on two good skills, with `add` put in one of them. */
-function check({ skill = "", reference = "", extra, edit = t => t } = {}) {
+/** Runs the check on three good skills, with the changes put in one of them. */
+function check({
+  skill = "",
+  reference = "",
+  extra,
+  edit = t => t,
+  single = SINGLE,
+} = {}) {
   const dir = path.join(root, String(n++));
   const put = (file, text) => {
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
@@ -47,6 +55,7 @@ ${own ? skill : ""}
       `# Errors\n\n\`\`\`python\nprint(1)\n\`\`\`\n${own ? reference : ""}\n`
     );
   }
+  put(".mintlify/skills/fish-audio-migrate-openai/SKILL.md", single);
   if (extra) put(`.mintlify/skills/fish-audio-sdk/${extra}`, "print(\n");
   put("live.mdx", "## A heading\n");
   const r = spawnSync(
@@ -67,7 +76,7 @@ test("good skills pass, and the counts are right", () => {
     reference: block("bash", "ls", "   ") + "\nSee [top](#errors).",
   });
   assert.equal(status, 0, out);
-  assert.match(out, /Parsed 3 code blocks \(2 python, 1 bash\)/);
+  assert.match(out, /Parsed 4 code blocks \(2 python, 1 bash, 1 js\)/);
   assert.match(out, /Requested 4 addresses, 4 answered 200/);
   assert.match(out, /Found 2 headings/);
 });
@@ -357,6 +366,10 @@ const bad = {
   "a name that is not the folder's": [
     { edit: t => t.replace("name: fish-audio-sdk", "name: other") },
     /name must be fish-audio-sdk/,
+  ],
+  "an error in a skill of one file": [
+    { single: SINGLE + block("python", "print(") },
+    /fish-audio-migrate-openai\/SKILL\.md/,
   ],
 };
 // The shell of macOS (3.2) does not warn about it; that of CI does.
