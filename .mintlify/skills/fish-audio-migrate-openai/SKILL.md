@@ -115,7 +115,7 @@ Done when every speech call on the list is either changed by this table or marke
 ## 4. Check
 
 1. Mock the new client in tests too, beside the mocks for calls that stay on OpenAI. Then run the project's type check and the tests that call no live API, with `FISH_API_KEY` and `OPENAI_API_KEY` set to dummy values.
-2. Ask the user before anything makes a real clip, live tests included: `fish-audio/s3-pro` is billed to their API credit, and it needs `FISH_API_KEY` set. On a yes, run each kind of migrated call once with its real code path, a short new text and any existing fallback off, so that neither old cached audio nor OpenAI can answer. If the app caches speech, tell the user that old clips stay until the cache is cleared.
+2. Ask the user before anything makes a real clip, live tests included: `fish-audio/s3-pro` is billed to their API credit, and it needs `FISH_API_KEY` set. On a yes, run each kind of migrated call once with its real code path and a short text, with any speech cache and any existing fallback off, so that only Fish can answer. If the app caches speech, tell the user that old clips stay as long as its cache keeps them.
 3. Check the audio, not only the exit code; if the app streams it, save the bytes of one run. For every format but `pcm`, `file` or `ffprobe` must report the format its extension names. The length must fit the text: about 3 to 5 seconds for ten English words at normal speed. `pcm` has no header: its length is bytes / 48,000 seconds at 24 kHz, and the player must be set to the rate that the request asks for.
 
 Say in the report which of these ran, which failed and which were skipped.
