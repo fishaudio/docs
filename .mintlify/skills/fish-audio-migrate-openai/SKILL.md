@@ -19,10 +19,11 @@ Done when each speech call is on a list with its file, line and option values, a
 
 Give speech its own client. The existing OpenAI client, its key and any `OPENAI_BASE_URL` keep serving the second list; drop the old client only when nothing uses it any more. The samples show the client and the options: keep the app's own way of building the request and reading the audio, streamed or not.
 
-Three rules:
+Four rules:
 
 - `FISH_API_KEY` stays on a server. If speech is called from a browser or mobile app, move the call behind the app's own backend.
 - Create the speech client on first use, so that a missing `FISH_API_KEY` stops only the calls that moved. A script whose every run makes a moved call can create it at the top, as below.
+- Add no automatic fallback to OpenAI around a moved call. If the app already has one, leave it and name it in the report.
 - A framework (Vercel AI SDK, LiveKit, Pipecat, LangChain) builds the request itself. Set the base URL, key and options through its OpenAI provider under its own names, and stop with an error when `FISH_API_KEY` is missing: many providers fall back to `OPENAI_API_KEY`. Then read the installed provider's code and confirm that the request carries every option in the table below and no `stream_format: "sse"`. If it cannot, make that call with the `openai` package instead, or leave it on OpenAI and report it.
 
 ```python
@@ -93,19 +94,21 @@ Add `FISH_API_KEY` by name, without a value, wherever the project documents or p
 | `pcm` | Keep, and with `pcm` (or `wav` whose samples go to a fixed 24 kHz player), add `sample_rate` 24000 to match OpenAI: in Python `extra_body={"sample_rate": 24000}`, in Node and JSON an ordinary field (if TypeScript refuses it, with `// @ts-expect-error` on the line above) |
 | `instructions` | Remove. Carry a tone over as a short cue at the start of `input`, such as `[cheerful] Your order shipped today!` |
 | `speed` from 0.5 to 2.0 | Keep |
-| `aac`, `flac`, `stream_format: "sse"`, or `speed` outside that range | Refused with a 400. Leave the call on OpenAI and report it |
+| `speed` outside that range | Refused with a 400. The nearest limit, 0.5 or 2.0 |
+| `aac`, `flac` | Refused with a 400. `mp3` for `aac`, `wav` for `flac`; change the file name and content type with it |
+| `stream_format: "sse"` | Refused with a 400. `"audio"`, and read the raw audio bytes where the app parsed events |
 | anything not in this table | Look it up in the guide. If the guide does not settle it, leave the call on OpenAI and report it |
 
 When a value is chosen at runtime (an environment variable, a config file, a user's saved choice), check every value it can take:
 
 - **Voice:** resolve it where the Fish request is built and leave the stored setting as it is, since other OpenAI calls may read it. A Fish voice ID, 32 hexadecimal characters, passes through; any other value, such as `coral` or an empty one, gives `FISH_VOICE_ID`.
-- **Format or speed:** send the values Fish takes to Fish. Keep only the refused ones on OpenAI, and name them in the report.
+- **Format or speed:** apply the table to the value where the Fish request is built. Every such request goes to Fish, never back to OpenAI.
 
 If the app uses different voices to tell speakers apart, ask the user for a voice ID for each. Without an answer, use `FISH_VOICE_ID` for each speaker that has no Fish voice ID yet, and put that first in the report.
 
 `wav` responses carry a placeholder length in the header. Code that reads the duration from the header must use the byte count, or remux the file (`ffmpeg -i in.wav -c copy out.wav`).
 
-Text in `[square brackets]` is read as a cue and not spoken. Clean every `input` where the Fish request is built, fixed texts and a language model's reply included: turn a Markdown link `[text](address)` into `text`, then remove any other square brackets and keep the words. A cue of your own goes on after that.
+Text in `[square brackets]` is read as a cue and not spoken. Clean every `input` where the Fish request is built, fixed texts and a language model's reply included: turn a Markdown link `[text](address)` into `text`, then remove any other square brackets and keep the words. Skip the call when no letters or digits are left. A cue of your own goes on after that.
 
 Done when every speech call on the list is either changed by this table or marked as staying on OpenAI with its reason.
 
@@ -120,6 +123,6 @@ Say in the report which of these ran, which failed and which were skipped.
 ## 5. Report
 
 - **Moved:** each call, by file and line.
-- **Changed or dropped:** each voice that became Hannah, each `instructions` text and the cue that replaced it, and any other option that changed.
-- **Still on OpenAI:** each speech call with its reason. Those on `tts-1`, `tts-1-hd` or `gpt-4o-mini-tts` stop working on January 6, 2027. Name the non-speech calls in one line.
+- **Changed or dropped:** each voice that became Hannah, each `instructions` text and the cue that replaced it, and any other option that changed, such as a limited `speed` or a new format.
+- **Still on OpenAI:** each speech call with its reason. Those on `tts-1`, `tts-1-hd` or `gpt-4o-mini-tts` stop working on January 6, 2027. An existing fallback to OpenAI hides failures after that date: name it here. Name the non-speech calls in one line.
 - **For the user:** set `FISH_API_KEY` where the app runs, with the `tts:write` scope if the key is scoped and API credit in the account (without them the call fails with 403 or 402), and choose voices at `https://fish.audio/discovery/`.
