@@ -44,17 +44,17 @@ const clips = {
     },
   },
   "emotions-happy": {
-    page: "developer-guide/core-features/emotions.mdx (How It Works)",
+    page: "developer-guide/core-features/emotions.mdx (introduction)",
     model: "s3-pro",
     body: { text: "[happy] What a beautiful day!", reference_id: HANNAH, format: "mp3" },
   },
   "emotions-sad": {
-    page: "developer-guide/core-features/emotions.mdx (How It Works)",
+    page: "developer-guide/core-features/emotions.mdx (introduction)",
     model: "s3-pro",
     body: { text: "[sad] I'm sorry to hear that.", reference_id: HANNAH, format: "mp3" },
   },
   "emotions-excited": {
-    page: "developer-guide/core-features/emotions.mdx (How It Works)",
+    page: "developer-guide/core-features/emotions.mdx (introduction)",
     model: "s3-pro",
     body: { text: "[excited] This is amazing news!", reference_id: HANNAH, format: "mp3" },
   },

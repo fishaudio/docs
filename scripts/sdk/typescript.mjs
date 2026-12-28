@@ -2,6 +2,7 @@
 
 import {
   WEBHOOK,
+  described,
   methodNames,
   namespaces,
   pascal,
@@ -50,10 +51,11 @@ const last = path => path.split(".").at(-1);
 const camel = name => pascal(name).replace(/^./, c => c.toLowerCase());
 const indent = (text, by = "    ") => text.replace(/^(?=.)/gm, by);
 
-function doc(text, deprecated) {
-  const parts = [text.trim(), deprecated && "@deprecated"].filter(Boolean);
-  if (!parts.length) return "";
-  const lines = parts.join("\n\n").replaceAll("*/", "*\\/").split("\n");
+function doc(description, deprecated) {
+  let text = described({ description, deprecated }, "@deprecated").trim();
+  if (deprecated) text = text.replace(/^Deprecated: /m, "@deprecated ");
+  if (!text) return "";
+  const lines = text.replaceAll("*/", "*\\/").split("\n");
   if (lines.length === 1) return `/** ${lines[0]} */\n`;
   return `/**\n${lines.map(l => ` * ${l}`.trimEnd()).join("\n")}\n */\n`;
 }
@@ -137,9 +139,13 @@ function typesFile(model) {
     ...(body?.variants?.map(v => v.type) ?? []),
   ]);
   const types = new Map(model.types.map(t => [t.name, t]));
-  const declared = withDependencies([...sent, ...received(model)], types).map(
-    t => [t.name, object(t.name, t.description, t.fields)]
-  );
+  const declared = withDependencies([...sent, ...received(model)], types).flatMap(t => [
+    [t.name, object(t.name, t.description, t.fields)],
+    ...(t.former ?? []).map(old => [
+      old,
+      `${doc(`Deprecated: use \`${t.name}\`.`, true)}export type ${old} = ${t.name};\n`,
+    ]),
+  ]);
   for (const operation of model.operations) {
     const own = request(operation);
     if (own?.declare) declared.push([own.type, own.declare]);
@@ -279,8 +285,22 @@ function method(operation) {
       `const { ${query.map(f => f.name).join(", ")}, ...${body.encoding === "json" ? "body" : "form"} } = request;`,
     `return this._client.${response.kind === "page" ? "list" : "request"}(\n${indent(inner.join("\n"))}\n);`,
   ].filter(Boolean);
-  const text = siblingNames(operation, camel);
-  return `${doc(text, operation.deprecated)}${head}\n${indent(statements.join("\n"))}\n}\n`;
+  const text = doc(siblingNames(operation, camel), operation.deprecated);
+  if (operation.queryAdded) {
+    // Released without a request object: options in first place stay the options.
+    const options = OPTIONS[retry];
+    const overload = args =>
+      `${text}${name}(\n${[...parameters.slice(0, -2), ...args].map(p => `    ${p},\n`).join("")}): ${result}`;
+    const asked = query.map(f => `"${f.name}" in request`).join(" || ");
+    statements.unshift(`if (options === undefined && !(request && (${asked}))) {\n    options = request as ${options};\n    request = {};\n}`);
+    return (
+      `${overload([`request?: types.${own.type}`, `options?: ${options}`])};\n` +
+      `${overload([`options?: ${options}`])};\n` +
+      `${overload([`request: types.${own.type} | ${options} = {}`, `options?: ${options}`]).slice(text.length)} {\n` +
+      `${indent(statements.join("\n"))}\n}\n`
+    );
+  }
+  return `${text}${head}\n${indent(statements.join("\n"))}\n}\n`;
 }
 
 // Only the descriptions sdk.yaml gives the methods of one operation name a

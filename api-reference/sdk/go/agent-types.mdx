@@ -30,7 +30,13 @@ type Agent struct {
     AllowedOrigins   Opt[[]string]         `json:"allowed_origins"`
     // Whether public access is limited to allowed_origins. When false, any origin
     // can start a public session.
-    RestrictOrigins  Opt[bool]                    `json:"restrict_origins"`
+    RestrictOrigins Opt[bool] `json:"restrict_origins"`
+    // What a visitor without an API key may override when the agent is public:
+    // voice_id lets it pick the voice (overrides.voice.voice_id), language the
+    // language (overrides.voice.speaking_language). Sessions created with an API
+    // key are not limited by this list. first_message, system_prompt, asr.model
+    // and llm.fallback are deprecated: still accepted and returned, they no longer
+    // do anything.
     OverridesAllowed Opt[[]AgentOverridesAllowed] `json:"overrides_allowed"`
     // Custom avatar for the agent: either a two-color gradient orb or an HTTPS
     // image URL. Null when using the built-in default avatar.
@@ -1981,9 +1987,10 @@ AgentPromptPatch is an object of the Agent API.
 
 ```go
 type AgentPromptPatch struct {
-    // Limited to 64000 tokens (o200k_base), 32000 when llm.model is
-    // google/gemma-4-26b-a4b-it, 32000 on realtime-1-mini when mode is realtime;
-    // keeping it under 2000 tokens is recommended for latency and cost.
+    // Limited to 64000 tokens (o200k_base), fewer on a model that lists a smaller
+    // max_system_prompt_tokens (GET /v1/agent/llm-models), 32000 on
+    // realtime-1-mini when mode is realtime; keeping it under 2000 tokens is
+    // recommended for latency and cost.
     SystemPrompt       Opt[string]                           `json:"system_prompt"`
     FirstMessageMode   Opt[AgentPromptPatchFirstMessageMode] `json:"first_message_mode"`
     FirstMessage       Opt[string]                           `json:"first_message"`
@@ -2613,8 +2620,12 @@ type AgentUpdatePayload struct {
     // Limit public access to allowed_origins. With an empty list, every public
     // request is rejected.
     RestrictOrigins Opt[bool] `json:"restrict_origins"`
-    // Which session-creation overrides callers may use. An empty list rejects all
-    // overrides.
+    // What a visitor without an API key may override when the agent is public:
+    // voice_id lets it pick the voice (overrides.voice.voice_id), language the
+    // language (overrides.voice.speaking_language). Sessions created with an API
+    // key are not limited by this list. first_message, system_prompt, asr.model
+    // and llm.fallback are deprecated: still accepted and returned, they no longer
+    // do anything.
     OverridesAllowed Opt[[]AgentUpdatePayloadOverridesAllowed] `json:"overrides_allowed"`
     // Custom avatar for the agent: either a two-color gradient orb or an HTTPS
     // image URL. Omit to keep the current value; send null to reset to the default
@@ -4301,6 +4312,17 @@ type AgentSession struct {
     // The outbound campaign that placed this call and the contact it called. Null
     // on every other session.
     Campaign Opt[SessionCampaign] `json:"campaign"`
+    // The overrides the session ran with, in the shape of PATCH
+    // /v1/agent/agents/{agent_id}/config: only what was overridden. Deprecated
+    // flat fields come back at their new paths. Credentials (api_key,
+    // auth_password, the custom LLM's headers) are never returned. {} when nothing
+    // was overridden, null once the session's content is deleted under its data
+    // retention.
+    Overrides Opt[map[string]any] `json:"overrides"`
+    // What the agent's conversation-init webhook answered that this inbound call
+    // left out, in order. Null when no webhook was asked, and once the session's
+    // content is deleted under its data retention.
+    InitWebhookIgnored Opt[[]AgentSessionInitWebhookIgnored] `json:"init_webhook_ignored"`
     // The stretches of the session that were billed at the silence rate, oldest
     // first, never overlapping. Each lies inside the seconds billed at the agent
     // rate. Their time adds up to silence_duration_seconds in whole seconds,
@@ -4313,6 +4335,12 @@ type AgentSession struct {
     LLMEndpointErrors    Opt[[]AgentSessionLLMEndpointError] `json:"llm_endpoint_errors"`
     LLMFallbacks         Opt[[]AgentSessionLLMFallback]      `json:"llm_fallbacks"`
     EngineFallbacks      Opt[[]AgentSessionEngineFallback]   `json:"engine_fallbacks"`
+    // Why the session ended without running. Set only when the agent's
+    // voice.engine is live3, its voice.live3_fallback is none and live3 could not
+    // run the session, which then ended with conversation_status error and
+    // end_reason internal_error. Null for every other session. Same fields as an
+    // engine_fallbacks item without to, since nothing spoke instead.
+    EngineRefusal Opt[AgentSessionEngineRefusal] `json:"engine_refusal"`
     // Per-turn latency, ascending by turn_id. Only returned when include=turns is
     // set; null otherwise. A turn's messages and tool calls are in items with the
     // same turn_id.
@@ -4360,72 +4388,35 @@ UnmarshalJSON keeps the object in RawJSON.
 <a id="AgentSessionASROverridesPayload"></a>
 ### type AgentSessionASROverridesPayload
 
-Per\-session subset of the agent config's asr section, same field names.
+AgentSessionASROverridesPayload is the former name of AgentASRPatch.
+
+Deprecated: use AgentASRPatch.
 
 ```go
-type AgentSessionASROverridesPayload struct {
-    // Speech recognition model for this session, same values as the agent's
-    // asr.model.
-    Model Opt[AgentSessionASROverridesPayloadModel] `json:"model"`
-    // contains filtered or unexported fields
-}
+type AgentSessionASROverridesPayload = AgentASRPatch
 ```
-
-<a id="AgentSessionASROverridesPayload.Format"></a>
-**func \(AgentSessionASROverridesPayload\) Format**
-
-```go
-func (t AgentSessionASROverridesPayload) Format(f fmt.State, verb rune)
-```
-
-Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
-
-<a id="AgentSessionASROverridesPayload.MarshalJSON"></a>
-**func \(AgentSessionASROverridesPayload\) MarshalJSON**
-
-```go
-func (t AgentSessionASROverridesPayload) MarshalJSON() ([]byte, error)
-```
-
-MarshalJSON leaves an absent Opt out.
-
-<a id="AgentSessionASROverridesPayload.RawJSON"></a>
-**func \(AgentSessionASROverridesPayload\) RawJSON**
-
-```go
-func (t AgentSessionASROverridesPayload) RawJSON() json.RawMessage
-```
-
-RawJSON returns the object as the API sent it, with every field.
-
-<a id="AgentSessionASROverridesPayload.UnmarshalJSON"></a>
-**func \(\*AgentSessionASROverridesPayload\) UnmarshalJSON**
-
-```go
-func (t *AgentSessionASROverridesPayload) UnmarshalJSON(data []byte) error
-```
-
-UnmarshalJSON keeps the object in RawJSON.
 
 <a id="AgentSessionASROverridesPayloadModel"></a>
 ### type AgentSessionASROverridesPayloadModel
 
-AgentSessionASROverridesPayloadModel is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+AgentSessionASROverridesPayloadModel is the former name of AgentASRPatchModel.
+
+Deprecated: use AgentASRPatchModel.
 
 ```go
-type AgentSessionASROverridesPayloadModel string
+type AgentSessionASROverridesPayloadModel = AgentASRPatchModel
 ```
 
-<a id="AgentSessionASROverridesPayloadModelDeepgramNova3"></a>
+<a id="AgentSessionASROverridesPayloadModelDeepgramNova3"></a>Deprecated: use the constants of AgentASRPatchModel.
 
 ```go
 const (
-    AgentSessionASROverridesPayloadModelDeepgramNova3                 AgentSessionASROverridesPayloadModel = "deepgram:nova-3"
-    AgentSessionASROverridesPayloadModelElevenlabsScribeV2Realtime    AgentSessionASROverridesPayloadModel = "elevenlabs:scribe_v2_realtime"
-    AgentSessionASROverridesPayloadModelElevenlabsScribeV2Medical     AgentSessionASROverridesPayloadModel = "elevenlabs:scribe_v2_medical"
-    AgentSessionASROverridesPayloadModelFishAudioTranscribeStream1    AgentSessionASROverridesPayloadModel = "fish_audio:transcribe-stream-1"
-    AgentSessionASROverridesPayloadModelFishAudioTranscribeStream2    AgentSessionASROverridesPayloadModel = "fish_audio:transcribe-stream-2"
-    AgentSessionASROverridesPayloadModelFishAudioTranscribeStream1Dev AgentSessionASROverridesPayloadModel = "fish_audio:transcribe-stream-1-dev"
+    AgentSessionASROverridesPayloadModelDeepgramNova3                 AgentSessionASROverridesPayloadModel = AgentASRPatchModelDeepgramNova3
+    AgentSessionASROverridesPayloadModelElevenlabsScribeV2Realtime    AgentSessionASROverridesPayloadModel = AgentASRPatchModelElevenlabsScribeV2Realtime
+    AgentSessionASROverridesPayloadModelElevenlabsScribeV2Medical     AgentSessionASROverridesPayloadModel = AgentASRPatchModelElevenlabsScribeV2Medical
+    AgentSessionASROverridesPayloadModelFishAudioTranscribeStream1    AgentSessionASROverridesPayloadModel = AgentASRPatchModelFishAudioTranscribeStream1
+    AgentSessionASROverridesPayloadModelFishAudioTranscribeStream2    AgentSessionASROverridesPayloadModel = AgentASRPatchModelFishAudioTranscribeStream2
+    AgentSessionASROverridesPayloadModelFishAudioTranscribeStream1Dev AgentSessionASROverridesPayloadModel = AgentASRPatchModelFishAudioTranscribeStream1Dev
 )
 ```
 
@@ -4508,9 +4499,10 @@ AgentSessionCreatePayload is an object of the Agent API.
 type AgentSessionCreatePayload struct {
     AgentID string      `json:"agent_id"`
     Name    Opt[string] `json:"name"`
-    // IANA timezone (like Asia/Tokyo) for the agent's sense of local date and time
-    // in this session. Overrides the agent's configured timezone, which defaults
-    // to UTC. Invalid names are rejected with 422.
+    // IANA timezone (like Asia/Tokyo) for this session. Invalid names are rejected
+    // with 422.
+    //
+    // Deprecated: use Overrides.Conversation.Timezone.
     Timezone Opt[string] `json:"timezone"`
     // The end user's device timezone as an IANA name (like Asia/Tokyo), used as a
     // fallback hint: it applies only when neither timezone nor the agent's
@@ -4519,8 +4511,7 @@ type AgentSessionCreatePayload struct {
     // agents. When your backend creates the session, forward the value from your
     // client.
     ClientTimezone Opt[string] `json:"client_timezone"`
-    // Per-session overrides of the agent's context switches (context.current_time
-    // in the agent config). A switch you leave out follows the agent.
+    // Deprecated: use Overrides.Context.
     Context          Opt[AgentSessionContextPayload]   `json:"context"`
     Overrides        Opt[AgentSessionOverridesPayload] `json:"overrides"`
     DynamicVariables Opt[map[string]any]               `json:"dynamic_variables"`
@@ -4530,7 +4521,8 @@ type AgentSessionCreatePayload struct {
     Metadata     Opt[map[string]any] `json:"metadata"`
     LLMExtraBody Opt[map[string]any] `json:"llm_extra_body"`
     ToolEvents   Opt[bool]           `json:"tool_events"`
-    RecordAudio  Opt[bool]           `json:"record_audio"`
+    // Deprecated: use Overrides.Conversation.RecordAudio.
+    RecordAudio Opt[bool] `json:"record_audio"`
     // contains filtered or unexported fields
 }
 ```
@@ -4543,6 +4535,15 @@ func (t AgentSessionCreatePayload) Format(f fmt.State, verb rune)
 ```
 
 Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="AgentSessionCreatePayload.LogValue"></a>
+**func \(AgentSessionCreatePayload\) LogValue**
+
+```go
+func (t AgentSessionCreatePayload) LogValue() slog.Value
+```
+
+LogValue gives log/slog the text %\+v prints, with each credential shown as \[redacted\]; slog would otherwise write the object through MarshalJSON.
 
 <a id="AgentSessionCreatePayload.MarshalJSON"></a>
 **func \(AgentSessionCreatePayload\) MarshalJSON**
@@ -4954,6 +4955,156 @@ const (
     AgentSessionEngineRefEngineFishTTS  AgentSessionEngineRefEngine = "fish_tts"
     AgentSessionEngineRefEngineLive3    AgentSessionEngineRefEngine = "live3"
     AgentSessionEngineRefEngineRealtime AgentSessionEngineRefEngine = "realtime"
+)
+```
+
+<a id="AgentSessionEngineRefusal"></a>
+### type AgentSessionEngineRefusal
+
+Why the session ended without running: the agent's voice.engine is live3 with voice.live3\_fallback set to none, and live3 could not run the session. No text\-to\-speech model spoke in its place, so the session ended with conversation\_status error and end\_reason internal\_error. from is what the session was set up to speak with. The fields read as an engine\_fallbacks item's.
+
+\- unsupported\_language: live3 does not speak the session's language, or the session is in another language than English and uses one of live3's own voices. detail is the session's language. \- invalid\_config: live3 refused the agent's voice. detail names the cause \(for example no\_clip, silent, too\_short or not\_found\) and message is what the engine said. \- engine\_unavailable: live3 does not offer the agent's own voices to its workspace.
+
+```go
+type AgentSessionEngineRefusal struct {
+    OccurredAt Opt[string]                     `json:"occurred_at"`
+    From       AgentSessionEngineRef           `json:"from"`
+    Reason     AgentSessionEngineRefusalReason `json:"reason"`
+    Detail     Opt[string]                     `json:"detail"`
+    Message    Opt[string]                     `json:"message"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="AgentSessionEngineRefusal.Format"></a>
+**func \(AgentSessionEngineRefusal\) Format**
+
+```go
+func (t AgentSessionEngineRefusal) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="AgentSessionEngineRefusal.MarshalJSON"></a>
+**func \(AgentSessionEngineRefusal\) MarshalJSON**
+
+```go
+func (t AgentSessionEngineRefusal) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="AgentSessionEngineRefusal.RawJSON"></a>
+**func \(AgentSessionEngineRefusal\) RawJSON**
+
+```go
+func (t AgentSessionEngineRefusal) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="AgentSessionEngineRefusal.UnmarshalJSON"></a>
+**func \(\*AgentSessionEngineRefusal\) UnmarshalJSON**
+
+```go
+func (t *AgentSessionEngineRefusal) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="AgentSessionEngineRefusalReason"></a>
+### type AgentSessionEngineRefusalReason
+
+AgentSessionEngineRefusalReason is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+
+```go
+type AgentSessionEngineRefusalReason string
+```
+
+<a id="AgentSessionEngineRefusalReasonUnsupportedLanguage"></a>
+
+```go
+const (
+    AgentSessionEngineRefusalReasonUnsupportedLanguage AgentSessionEngineRefusalReason = "unsupported_language"
+    AgentSessionEngineRefusalReasonInvalidConfig       AgentSessionEngineRefusalReason = "invalid_config"
+    AgentSessionEngineRefusalReasonEngineUnavailable   AgentSessionEngineRefusalReason = "engine_unavailable"
+)
+```
+
+<a id="AgentSessionInitWebhookIgnored"></a>
+### type AgentSessionInitWebhookIgnored
+
+Something the inbound call's conversation\-init webhook answered that the session left out. The call connected without it.
+
+```go
+type AgentSessionInitWebhookIgnored struct {
+    // Where it was in the answer: overrides.<section> for an override (a section
+    // is left out whole), dynamic_variables.<name> for a variable, else the
+    // field's name.
+    Path string `json:"path"`
+    // invalid: the wrong shape, or refused as a session creation would refuse it.
+    // not_supported: a section a session cannot override. conflict: a deprecated
+    // field sent beside the section it belongs to. too_large: over its size limit.
+    Reason AgentSessionInitWebhookIgnoredReason `json:"reason"`
+    // Why, for people to read. Not a stable value.
+    Message Opt[string] `json:"message"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="AgentSessionInitWebhookIgnored.Format"></a>
+**func \(AgentSessionInitWebhookIgnored\) Format**
+
+```go
+func (t AgentSessionInitWebhookIgnored) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="AgentSessionInitWebhookIgnored.MarshalJSON"></a>
+**func \(AgentSessionInitWebhookIgnored\) MarshalJSON**
+
+```go
+func (t AgentSessionInitWebhookIgnored) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="AgentSessionInitWebhookIgnored.RawJSON"></a>
+**func \(AgentSessionInitWebhookIgnored\) RawJSON**
+
+```go
+func (t AgentSessionInitWebhookIgnored) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="AgentSessionInitWebhookIgnored.UnmarshalJSON"></a>
+**func \(\*AgentSessionInitWebhookIgnored\) UnmarshalJSON**
+
+```go
+func (t *AgentSessionInitWebhookIgnored) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="AgentSessionInitWebhookIgnoredReason"></a>
+### type AgentSessionInitWebhookIgnoredReason
+
+AgentSessionInitWebhookIgnoredReason is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+
+```go
+type AgentSessionInitWebhookIgnoredReason string
+```
+
+<a id="AgentSessionInitWebhookIgnoredReasonInvalid"></a>
+
+```go
+const (
+    AgentSessionInitWebhookIgnoredReasonInvalid      AgentSessionInitWebhookIgnoredReason = "invalid"
+    AgentSessionInitWebhookIgnoredReasonNotSupported AgentSessionInitWebhookIgnoredReason = "not_supported"
+    AgentSessionInitWebhookIgnoredReasonConflict     AgentSessionInitWebhookIgnoredReason = "conflict"
+    AgentSessionInitWebhookIgnoredReasonTooLarge     AgentSessionInitWebhookIgnoredReason = "too_large"
 )
 ```
 
@@ -5381,52 +5532,13 @@ UnmarshalJSON keeps the object in RawJSON.
 <a id="AgentSessionLLMOverridesPayload"></a>
 ### type AgentSessionLLMOverridesPayload
 
-Per\-session subset of the agent config's llm section, same field names.
+AgentSessionLLMOverridesPayload is the former name of AgentLLMPatch.
+
+Deprecated: use AgentLLMPatch.
 
 ```go
-type AgentSessionLLMOverridesPayload struct {
-    // Replaces the agent's llm.fallback for this session, same shape and rules.
-    // Each custom entry needs its api_key.
-    Fallback Opt[AgentLLMFallbackPayload] `json:"fallback"`
-    // contains filtered or unexported fields
-}
+type AgentSessionLLMOverridesPayload = AgentLLMPatch
 ```
-
-<a id="AgentSessionLLMOverridesPayload.Format"></a>
-**func \(AgentSessionLLMOverridesPayload\) Format**
-
-```go
-func (t AgentSessionLLMOverridesPayload) Format(f fmt.State, verb rune)
-```
-
-Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
-
-<a id="AgentSessionLLMOverridesPayload.MarshalJSON"></a>
-**func \(AgentSessionLLMOverridesPayload\) MarshalJSON**
-
-```go
-func (t AgentSessionLLMOverridesPayload) MarshalJSON() ([]byte, error)
-```
-
-MarshalJSON leaves an absent Opt out.
-
-<a id="AgentSessionLLMOverridesPayload.RawJSON"></a>
-**func \(AgentSessionLLMOverridesPayload\) RawJSON**
-
-```go
-func (t AgentSessionLLMOverridesPayload) RawJSON() json.RawMessage
-```
-
-RawJSON returns the object as the API sent it, with every field.
-
-<a id="AgentSessionLLMOverridesPayload.UnmarshalJSON"></a>
-**func \(\*AgentSessionLLMOverridesPayload\) UnmarshalJSON**
-
-```go
-func (t *AgentSessionLLMOverridesPayload) UnmarshalJSON(data []byte) error
-```
-
-UnmarshalJSON keeps the object in RawJSON.
 
 <a id="AgentSessionLatencySummary"></a>
 ### type AgentSessionLatencySummary
@@ -5667,41 +5779,41 @@ const (
 <a id="AgentSessionOverridesPayload"></a>
 ### type AgentSessionOverridesPayload
 
-Agent settings to change for this session only. The agent's overrides\_allowed must cover each override; if one is not covered, session creation fails with 400. Without an API key, only language and voice\_id can be overridden.
+The agent config this session runs instead of the published one, with the shape and rules of PATCH /v1/agent/agents/\{agent\_id\}/config: each section sent is laid over the published config, a field left out keeps the agent's value.
+
+The flat fields from before \(system\_prompt, first\_message\*, voice\_id, language\) are deprecated aliases of their prompt and voice paths. A section and an alias of it in one request is a 422.
 
 ```go
 type AgentSessionOverridesPayload struct {
-    FirstMessage       Opt[string] `json:"first_message"`
+    // Replaces prompt fields for this session. Sending only first_message speaks
+    // it as a fixed opener and only first_message_prompt generates the opener,
+    // unless first_message_mode says otherwise. Both without a mode is a 422.
+    Prompt Opt[AgentPromptPatch] `json:"prompt"`
+    Voice  Opt[AgentVoicePatch]  `json:"voice"`
+    // Deprecated: use Prompt.FirstMessage.
+    FirstMessage Opt[string] `json:"first_message"`
+    // Deprecated: use Prompt.FirstMessagePrompt.
     FirstMessagePrompt Opt[string] `json:"first_message_prompt"`
-    // When the opener plays in this session instead of the agent's
-    // prompt.first_message_start: agent_first or wait_for_caller. Rides the same
-    // first_message override switch. wait_for_caller is rejected with 422 when the
-    // agent's opener is off and the session brings no first_message or
-    // first_message_prompt.
+    // Deprecated: use Prompt.FirstMessageStart.
     FirstMessageStart Opt[AgentSessionOverridesPayloadFirstMessageStart] `json:"first_message_start"`
-    // Milliseconds (1000-5000) a wait_for_caller session waits before it speaks
-    // anyway, instead of the agent's prompt.first_message_max_wait_ms.
+    // Deprecated: use Prompt.FirstMessageMaxWaitMs.
     FirstMessageMaxWaitMs Opt[int] `json:"first_message_max_wait_ms"`
-    // Whether the caller can cut the opener off in this session, instead of the
-    // agent's prompt.first_message_interruptible. false protects it: it always
-    // plays to the end and what the caller says meanwhile is dropped. Omit it or
-    // send null to keep the agent's value.
+    // Deprecated: use Prompt.FirstMessageInterruptible.
     FirstMessageInterruptible Opt[bool] `json:"first_message_interruptible"`
-    // Limited to 64000 tokens (o200k_base), 32000 when llm.model is
-    // google/gemma-4-26b-a4b-it, 32000 on realtime-1-mini when mode is realtime
-    // (the agent's), same budget as the configured prompt it replaces.
+    // Deprecated: use Prompt.SystemPrompt.
     SystemPrompt Opt[string] `json:"system_prompt"`
-    // The voice this session speaks instead of the agent's: a Voice Library voice
-    // or one of your clones by id, or one of the live3 speech model's own voices
-    // by its lowercase name (clara, nora, ...). A name on a session that runs on
-    // Fish TTS speaks the Voice Library counterpart of that voice. An id the
-    // agent's workspace cannot use (not in the Voice Library, private to another
-    // workspace, taken down, or not a trained text-to-speech voice) is rejected
-    // with 422 voice_unavailable.
-    VoiceID  Opt[string]                               `json:"voice_id"`
+    // Deprecated: use Voice.VoiceID.
+    VoiceID Opt[string] `json:"voice_id"`
+    // Deprecated: use Voice.SpeakingLanguage.
     Language Opt[AgentSessionOverridesPayloadLanguage] `json:"language"`
-    ASR      Opt[AgentSessionASROverridesPayload]      `json:"asr"`
-    LLM      Opt[AgentSessionLLMOverridesPayload]      `json:"llm"`
+    ASR      Opt[AgentASRPatch]                        `json:"asr"`
+    // keypad_menu applies to inbound calls, outbound to outbound calls and
+    // transfer_destinations to phone calls.
+    Conversation Opt[AgentConversationPatch]            `json:"conversation"`
+    Guardrails   Opt[AgentGuardrailsPatch]              `json:"guardrails"`
+    Context      Opt[AgentContextPatch]                 `json:"context"`
+    LLM          Opt[AgentLLMPatch]                     `json:"llm"`
+    Tools        Opt[AgentSessionToolsOverridesPayload] `json:"tools"`
     // contains filtered or unexported fields
 }
 ```
@@ -5714,6 +5826,15 @@ func (t AgentSessionOverridesPayload) Format(f fmt.State, verb rune)
 ```
 
 Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="AgentSessionOverridesPayload.LogValue"></a>
+**func \(AgentSessionOverridesPayload\) LogValue**
+
+```go
+func (t AgentSessionOverridesPayload) LogValue() slog.Value
+```
+
+LogValue gives log/slog the text %\+v prints, with each credential shown as \[redacted\]; slog would otherwise write the object through MarshalJSON.
 
 <a id="AgentSessionOverridesPayload.MarshalJSON"></a>
 **func \(AgentSessionOverridesPayload\) MarshalJSON**
@@ -6680,6 +6801,54 @@ const (
     AgentSessionToolResultItemStatusFailed    AgentSessionToolResultItemStatus = "failed"
 )
 ```
+
+<a id="AgentSessionToolsOverridesPayload"></a>
+### type AgentSessionToolsOverridesPayload
+
+The tools section of a session's overrides: the built\-in tools only.
+
+```go
+type AgentSessionToolsOverridesPayload struct {
+    SystemTools Opt[SystemToolsPatch] `json:"system_tools"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="AgentSessionToolsOverridesPayload.Format"></a>
+**func \(AgentSessionToolsOverridesPayload\) Format**
+
+```go
+func (t AgentSessionToolsOverridesPayload) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="AgentSessionToolsOverridesPayload.MarshalJSON"></a>
+**func \(AgentSessionToolsOverridesPayload\) MarshalJSON**
+
+```go
+func (t AgentSessionToolsOverridesPayload) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="AgentSessionToolsOverridesPayload.RawJSON"></a>
+**func \(AgentSessionToolsOverridesPayload\) RawJSON**
+
+```go
+func (t AgentSessionToolsOverridesPayload) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="AgentSessionToolsOverridesPayload.UnmarshalJSON"></a>
+**func \(\*AgentSessionToolsOverridesPayload\) UnmarshalJSON**
+
+```go
+func (t *AgentSessionToolsOverridesPayload) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
 
 <a id="AgentSessionTransferItem"></a>
 ### type AgentSessionTransferItem
@@ -15417,7 +15586,7 @@ const (
     AgentLLMConfigRedactedModelGoogleGemini4HydrogenPriority   AgentLLMConfigRedactedModel = "google/gemini-4-hydrogen-priority"
     AgentLLMConfigRedactedModelGoogleGemini4NeonPriority       AgentLLMConfigRedactedModel = "google/gemini-4-neon-priority"
     AgentLLMConfigRedactedModelGoogleGemini25Flash             AgentLLMConfigRedactedModel = "google/gemini-2.5-flash"
-    AgentLLMConfigRedactedModelGoogleGemma426bA4bIt            AgentLLMConfigRedactedModel = "google/gemma-4-26b-a4b-it"
+    AgentLLMConfigRedactedModelFishaudioRealtime1Mini          AgentLLMConfigRedactedModel = "fishaudio/realtime-1-mini"
     AgentLLMConfigRedactedModelAnthropicClaudeHaiku55          AgentLLMConfigRedactedModel = "anthropic/claude-haiku-5.5"
     AgentLLMConfigRedactedModelAnthropicClaudeHaiku45          AgentLLMConfigRedactedModel = "anthropic/claude-haiku-4.5"
     AgentLLMConfigRedactedModelAnthropicClaudeSonnet46         AgentLLMConfigRedactedModel = "anthropic/claude-sonnet-4.6"
@@ -15442,6 +15611,8 @@ const (
     AgentLLMConfigRedactedModelOpenaiGpt62SolFast              AgentLLMConfigRedactedModel = "openai/gpt-6.2-sol-fast"
     AgentLLMConfigRedactedModelOpenaiGpt4oFast                 AgentLLMConfigRedactedModel = "openai/gpt-4o-fast"
     AgentLLMConfigRedactedModelOpenaiGpt41Fast                 AgentLLMConfigRedactedModel = "openai/gpt-4.1-fast"
+    // Deprecated: the API no longer lists it.
+    AgentLLMConfigRedactedModelGoogleGemma426bA4bIt AgentLLMConfigRedactedModel = "google/gemma-4-26b-a4b-it"
 )
 ```
 
@@ -15584,66 +15755,13 @@ UnmarshalJSON keeps the object in RawJSON.
 <a id="AgentLLMCustomPayload"></a>
 ### type AgentLLMCustomPayload
 
-Write model: full base\_url policy \+ caps; stored values come only from here.
+AgentLLMCustomPayload is the former name of AgentLLMCustomConfig.
+
+Deprecated: use AgentLLMCustomConfig.
 
 ```go
-type AgentLLMCustomPayload struct {
-    BaseURL string `json:"base_url"`
-    Model   string `json:"model"`
-    // Sent to your endpoint as the Authorization bearer token; write-only, reads
-    // return null. Required when introducing custom; omit to keep the stored key
-    // when updating.
-    APIKey Opt[string] `json:"api_key"`
-    // Extra headers sent on every request to your endpoint, such as
-    // x-vercel-protection-bypass. Reads return the stored map. Omit to keep the
-    // stored headers, {} clears them.
-    Headers Opt[map[string]string] `json:"headers"`
-    // Milliseconds each request waits for your endpoint to start its response (the
-    // response headers, not the first token), 1000 to 60000. Past it the request
-    // fails as a timeout and is sent once more; once the response has started
-    // nothing limits it. Default 10000 (10 seconds). Omit to keep the stored
-    // value; send 10000 to go back to the default. With llm.fallback.mode manual
-    // the endpoint's llm.fallback.primary.ttft_timeout_ms applies instead.
-    ResponseTimeoutMs Opt[int] `json:"response_timeout_ms"`
-    // contains filtered or unexported fields
-}
+type AgentLLMCustomPayload = AgentLLMCustomConfig
 ```
-
-<a id="AgentLLMCustomPayload.Format"></a>
-**func \(AgentLLMCustomPayload\) Format**
-
-```go
-func (t AgentLLMCustomPayload) Format(f fmt.State, verb rune)
-```
-
-Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
-
-<a id="AgentLLMCustomPayload.MarshalJSON"></a>
-**func \(AgentLLMCustomPayload\) MarshalJSON**
-
-```go
-func (t AgentLLMCustomPayload) MarshalJSON() ([]byte, error)
-```
-
-MarshalJSON leaves an absent Opt out.
-
-<a id="AgentLLMCustomPayload.RawJSON"></a>
-**func \(AgentLLMCustomPayload\) RawJSON**
-
-```go
-func (t AgentLLMCustomPayload) RawJSON() json.RawMessage
-```
-
-RawJSON returns the object as the API sent it, with every field.
-
-<a id="AgentLLMCustomPayload.UnmarshalJSON"></a>
-**func \(\*AgentLLMCustomPayload\) UnmarshalJSON**
-
-```go
-func (t *AgentLLMCustomPayload) UnmarshalJSON(data []byte) error
-```
-
-UnmarshalJSON keeps the object in RawJSON.
 
 <a id="AgentLLMFallback"></a>
 ### type AgentLLMFallback
@@ -15821,7 +15939,7 @@ const (
     AgentLLMFallbackModelModelGoogleGemini4HydrogenPriority   AgentLLMFallbackModelModel = "google/gemini-4-hydrogen-priority"
     AgentLLMFallbackModelModelGoogleGemini4NeonPriority       AgentLLMFallbackModelModel = "google/gemini-4-neon-priority"
     AgentLLMFallbackModelModelGoogleGemini25Flash             AgentLLMFallbackModelModel = "google/gemini-2.5-flash"
-    AgentLLMFallbackModelModelGoogleGemma426bA4bIt            AgentLLMFallbackModelModel = "google/gemma-4-26b-a4b-it"
+    AgentLLMFallbackModelModelFishaudioRealtime1Mini          AgentLLMFallbackModelModel = "fishaudio/realtime-1-mini"
     AgentLLMFallbackModelModelAnthropicClaudeHaiku55          AgentLLMFallbackModelModel = "anthropic/claude-haiku-5.5"
     AgentLLMFallbackModelModelAnthropicClaudeHaiku45          AgentLLMFallbackModelModel = "anthropic/claude-haiku-4.5"
     AgentLLMFallbackModelModelAnthropicClaudeSonnet46         AgentLLMFallbackModelModel = "anthropic/claude-sonnet-4.6"
@@ -15846,121 +15964,73 @@ const (
     AgentLLMFallbackModelModelOpenaiGpt62SolFast              AgentLLMFallbackModelModel = "openai/gpt-6.2-sol-fast"
     AgentLLMFallbackModelModelOpenaiGpt4oFast                 AgentLLMFallbackModelModel = "openai/gpt-4o-fast"
     AgentLLMFallbackModelModelOpenaiGpt41Fast                 AgentLLMFallbackModelModel = "openai/gpt-4.1-fast"
+    // Deprecated: the API no longer lists it.
+    AgentLLMFallbackModelModelGoogleGemma426bA4bIt AgentLLMFallbackModelModel = "google/gemma-4-26b-a4b-it"
 )
 ```
 
 <a id="AgentLLMFallbackModelPayload"></a>
 ### type AgentLLMFallbackModelPayload
 
-One fallback, write model: model or custom, under the same rules as llm.model / llm.custom.
+AgentLLMFallbackModelPayload is the former name of AgentLLMFallbackModel.
+
+Deprecated: use AgentLLMFallbackModel.
 
 ```go
-type AgentLLMFallbackModelPayload struct {
-    Model Opt[AgentLLMFallbackModelPayloadModel] `json:"model"`
-    // A customer endpoint, with the same rules as llm.custom. Omit api_key to keep
-    // the stored key of the fallback with the same base_url and model.
-    Custom Opt[AgentLLMCustomPayload] `json:"custom"`
-    // Milliseconds the model gets to start its reply (first text or tool call).
-    // Past it, the reply moves to the next fallback model. Not set: defaults to
-    // 5000 ms (5 seconds).
-    TTFTTimeoutMs Opt[int] `json:"ttft_timeout_ms"`
-    // Milliseconds the model gets to finish its reply. Past it, a reply nothing of
-    // which was spoken yet moves to the next fallback model; one already being
-    // spoken fails like any failed reply. At least ttft_timeout_ms when both are
-    // set. Not set: no limit.
-    TotalTimeoutMs Opt[int] `json:"total_timeout_ms"`
-    // First entry only: request this model together with the agent's own model.
-    // Both requests bill their tokens.
-    Parallel Opt[AgentLLMParallelPayload] `json:"parallel"`
-    // contains filtered or unexported fields
-}
+type AgentLLMFallbackModelPayload = AgentLLMFallbackModel
 ```
-
-<a id="AgentLLMFallbackModelPayload.Format"></a>
-**func \(AgentLLMFallbackModelPayload\) Format**
-
-```go
-func (t AgentLLMFallbackModelPayload) Format(f fmt.State, verb rune)
-```
-
-Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
-
-<a id="AgentLLMFallbackModelPayload.MarshalJSON"></a>
-**func \(AgentLLMFallbackModelPayload\) MarshalJSON**
-
-```go
-func (t AgentLLMFallbackModelPayload) MarshalJSON() ([]byte, error)
-```
-
-MarshalJSON leaves an absent Opt out.
-
-<a id="AgentLLMFallbackModelPayload.RawJSON"></a>
-**func \(AgentLLMFallbackModelPayload\) RawJSON**
-
-```go
-func (t AgentLLMFallbackModelPayload) RawJSON() json.RawMessage
-```
-
-RawJSON returns the object as the API sent it, with every field.
-
-<a id="AgentLLMFallbackModelPayload.UnmarshalJSON"></a>
-**func \(\*AgentLLMFallbackModelPayload\) UnmarshalJSON**
-
-```go
-func (t *AgentLLMFallbackModelPayload) UnmarshalJSON(data []byte) error
-```
-
-UnmarshalJSON keeps the object in RawJSON.
 
 <a id="AgentLLMFallbackModelPayloadModel"></a>
 ### type AgentLLMFallbackModelPayloadModel
 
-AgentLLMFallbackModelPayloadModel is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+AgentLLMFallbackModelPayloadModel is the former name of AgentLLMFallbackModelModel.
+
+Deprecated: use AgentLLMFallbackModelModel.
 
 ```go
-type AgentLLMFallbackModelPayloadModel string
+type AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModel
 ```
 
-<a id="AgentLLMFallbackModelPayloadModelGoogleGemini35FlashLite"></a>
+<a id="AgentLLMFallbackModelPayloadModelGoogleGemini35FlashLite"></a>Deprecated: use the constants of AgentLLMFallbackModelModel.
 
 ```go
 const (
-    AgentLLMFallbackModelPayloadModelGoogleGemini35FlashLite         AgentLLMFallbackModelPayloadModel = "google/gemini-3.5-flash-lite"
-    AgentLLMFallbackModelPayloadModelGoogleGemini36Flash             AgentLLMFallbackModelPayloadModel = "google/gemini-3.6-flash"
-    AgentLLMFallbackModelPayloadModelGoogleGemini38Flash             AgentLLMFallbackModelPayloadModel = "google/gemini-3.8-flash"
-    AgentLLMFallbackModelPayloadModelGoogleGemini36FlashPriority     AgentLLMFallbackModelPayloadModel = "google/gemini-3.6-flash-priority"
-    AgentLLMFallbackModelPayloadModelGoogleGemini38FlashPriority     AgentLLMFallbackModelPayloadModel = "google/gemini-3.8-flash-priority"
-    AgentLLMFallbackModelPayloadModelGoogleGemini35FlashLitePriority AgentLLMFallbackModelPayloadModel = "google/gemini-3.5-flash-lite-priority"
-    AgentLLMFallbackModelPayloadModelGoogleGemini4Hydrogen           AgentLLMFallbackModelPayloadModel = "google/gemini-4-hydrogen"
-    AgentLLMFallbackModelPayloadModelGoogleGemini4Neon               AgentLLMFallbackModelPayloadModel = "google/gemini-4-neon"
-    AgentLLMFallbackModelPayloadModelGoogleGemini4HydrogenPriority   AgentLLMFallbackModelPayloadModel = "google/gemini-4-hydrogen-priority"
-    AgentLLMFallbackModelPayloadModelGoogleGemini4NeonPriority       AgentLLMFallbackModelPayloadModel = "google/gemini-4-neon-priority"
-    AgentLLMFallbackModelPayloadModelGoogleGemini25Flash             AgentLLMFallbackModelPayloadModel = "google/gemini-2.5-flash"
-    AgentLLMFallbackModelPayloadModelGoogleGemma426bA4bIt            AgentLLMFallbackModelPayloadModel = "google/gemma-4-26b-a4b-it"
-    AgentLLMFallbackModelPayloadModelAnthropicClaudeHaiku55          AgentLLMFallbackModelPayloadModel = "anthropic/claude-haiku-5.5"
-    AgentLLMFallbackModelPayloadModelAnthropicClaudeHaiku45          AgentLLMFallbackModelPayloadModel = "anthropic/claude-haiku-4.5"
-    AgentLLMFallbackModelPayloadModelAnthropicClaudeSonnet46         AgentLLMFallbackModelPayloadModel = "anthropic/claude-sonnet-4.6"
-    AgentLLMFallbackModelPayloadModelAnthropicClaudeSonnet55         AgentLLMFallbackModelPayloadModel = "anthropic/claude-sonnet-5.5"
-    AgentLLMFallbackModelPayloadModelAnthropicClaudeOpus55           AgentLLMFallbackModelPayloadModel = "anthropic/claude-opus-5.5"
-    AgentLLMFallbackModelPayloadModelAnthropicClaudeFable51          AgentLLMFallbackModelPayloadModel = "anthropic/claude-fable-5.1"
-    AgentLLMFallbackModelPayloadModelAnthropicClaudeFable52          AgentLLMFallbackModelPayloadModel = "anthropic/claude-fable-5.2"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt56Luna                 AgentLLMFallbackModelPayloadModel = "openai/gpt-5.6-luna"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt6Luna                  AgentLLMFallbackModelPayloadModel = "openai/gpt-6-luna"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt5                      AgentLLMFallbackModelPayloadModel = "openai/gpt-5"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt61Sol                  AgentLLMFallbackModelPayloadModel = "openai/gpt-6.1-sol"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt61Terra                AgentLLMFallbackModelPayloadModel = "openai/gpt-6.1-terra"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt6Astra                 AgentLLMFallbackModelPayloadModel = "openai/gpt-6-astra"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt62Sol                  AgentLLMFallbackModelPayloadModel = "openai/gpt-6.2-sol"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt4o                     AgentLLMFallbackModelPayloadModel = "openai/gpt-4o"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt41                     AgentLLMFallbackModelPayloadModel = "openai/gpt-4.1"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt56LunaFast             AgentLLMFallbackModelPayloadModel = "openai/gpt-5.6-luna-fast"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt6LunaFast              AgentLLMFallbackModelPayloadModel = "openai/gpt-6-luna-fast"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt61TerraFast            AgentLLMFallbackModelPayloadModel = "openai/gpt-6.1-terra-fast"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt61SolFast              AgentLLMFallbackModelPayloadModel = "openai/gpt-6.1-sol-fast"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt6AstraFast             AgentLLMFallbackModelPayloadModel = "openai/gpt-6-astra-fast"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt62SolFast              AgentLLMFallbackModelPayloadModel = "openai/gpt-6.2-sol-fast"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt4oFast                 AgentLLMFallbackModelPayloadModel = "openai/gpt-4o-fast"
-    AgentLLMFallbackModelPayloadModelOpenaiGpt41Fast                 AgentLLMFallbackModelPayloadModel = "openai/gpt-4.1-fast"
+    AgentLLMFallbackModelPayloadModelGoogleGemini35FlashLite         AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini35FlashLite
+    AgentLLMFallbackModelPayloadModelGoogleGemini36Flash             AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini36Flash
+    AgentLLMFallbackModelPayloadModelGoogleGemini38Flash             AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini38Flash
+    AgentLLMFallbackModelPayloadModelGoogleGemini36FlashPriority     AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini36FlashPriority
+    AgentLLMFallbackModelPayloadModelGoogleGemini38FlashPriority     AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini38FlashPriority
+    AgentLLMFallbackModelPayloadModelGoogleGemini35FlashLitePriority AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini35FlashLitePriority
+    AgentLLMFallbackModelPayloadModelGoogleGemini4Hydrogen           AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini4Hydrogen
+    AgentLLMFallbackModelPayloadModelGoogleGemini4Neon               AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini4Neon
+    AgentLLMFallbackModelPayloadModelGoogleGemini4HydrogenPriority   AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini4HydrogenPriority
+    AgentLLMFallbackModelPayloadModelGoogleGemini4NeonPriority       AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini4NeonPriority
+    AgentLLMFallbackModelPayloadModelGoogleGemini25Flash             AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemini25Flash
+    AgentLLMFallbackModelPayloadModelAnthropicClaudeHaiku55          AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelAnthropicClaudeHaiku55
+    AgentLLMFallbackModelPayloadModelAnthropicClaudeHaiku45          AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelAnthropicClaudeHaiku45
+    AgentLLMFallbackModelPayloadModelAnthropicClaudeSonnet46         AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelAnthropicClaudeSonnet46
+    AgentLLMFallbackModelPayloadModelAnthropicClaudeSonnet55         AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelAnthropicClaudeSonnet55
+    AgentLLMFallbackModelPayloadModelAnthropicClaudeOpus55           AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelAnthropicClaudeOpus55
+    AgentLLMFallbackModelPayloadModelAnthropicClaudeFable51          AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelAnthropicClaudeFable51
+    AgentLLMFallbackModelPayloadModelAnthropicClaudeFable52          AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelAnthropicClaudeFable52
+    AgentLLMFallbackModelPayloadModelOpenaiGpt56Luna                 AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt56Luna
+    AgentLLMFallbackModelPayloadModelOpenaiGpt6Luna                  AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt6Luna
+    AgentLLMFallbackModelPayloadModelOpenaiGpt5                      AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt5
+    AgentLLMFallbackModelPayloadModelOpenaiGpt61Sol                  AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt61Sol
+    AgentLLMFallbackModelPayloadModelOpenaiGpt61Terra                AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt61Terra
+    AgentLLMFallbackModelPayloadModelOpenaiGpt6Astra                 AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt6Astra
+    AgentLLMFallbackModelPayloadModelOpenaiGpt62Sol                  AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt62Sol
+    AgentLLMFallbackModelPayloadModelOpenaiGpt4o                     AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt4o
+    AgentLLMFallbackModelPayloadModelOpenaiGpt41                     AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt41
+    AgentLLMFallbackModelPayloadModelOpenaiGpt56LunaFast             AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt56LunaFast
+    AgentLLMFallbackModelPayloadModelOpenaiGpt6LunaFast              AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt6LunaFast
+    AgentLLMFallbackModelPayloadModelOpenaiGpt61TerraFast            AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt61TerraFast
+    AgentLLMFallbackModelPayloadModelOpenaiGpt61SolFast              AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt61SolFast
+    AgentLLMFallbackModelPayloadModelOpenaiGpt6AstraFast             AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt6AstraFast
+    AgentLLMFallbackModelPayloadModelOpenaiGpt62SolFast              AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt62SolFast
+    AgentLLMFallbackModelPayloadModelOpenaiGpt4oFast                 AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt4oFast
+    AgentLLMFallbackModelPayloadModelOpenaiGpt41Fast                 AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelOpenaiGpt41Fast
+    AgentLLMFallbackModelPayloadModelGoogleGemma426bA4bIt            AgentLLMFallbackModelPayloadModel = AgentLLMFallbackModelModelGoogleGemma426bA4bIt
 )
 ```
 
@@ -16049,7 +16119,7 @@ const (
     AgentLLMFallbackModelRedactedModelGoogleGemini4HydrogenPriority   AgentLLMFallbackModelRedactedModel = "google/gemini-4-hydrogen-priority"
     AgentLLMFallbackModelRedactedModelGoogleGemini4NeonPriority       AgentLLMFallbackModelRedactedModel = "google/gemini-4-neon-priority"
     AgentLLMFallbackModelRedactedModelGoogleGemini25Flash             AgentLLMFallbackModelRedactedModel = "google/gemini-2.5-flash"
-    AgentLLMFallbackModelRedactedModelGoogleGemma426bA4bIt            AgentLLMFallbackModelRedactedModel = "google/gemma-4-26b-a4b-it"
+    AgentLLMFallbackModelRedactedModelFishaudioRealtime1Mini          AgentLLMFallbackModelRedactedModel = "fishaudio/realtime-1-mini"
     AgentLLMFallbackModelRedactedModelAnthropicClaudeHaiku55          AgentLLMFallbackModelRedactedModel = "anthropic/claude-haiku-5.5"
     AgentLLMFallbackModelRedactedModelAnthropicClaudeHaiku45          AgentLLMFallbackModelRedactedModel = "anthropic/claude-haiku-4.5"
     AgentLLMFallbackModelRedactedModelAnthropicClaudeSonnet46         AgentLLMFallbackModelRedactedModel = "anthropic/claude-sonnet-4.6"
@@ -16074,77 +16144,40 @@ const (
     AgentLLMFallbackModelRedactedModelOpenaiGpt62SolFast              AgentLLMFallbackModelRedactedModel = "openai/gpt-6.2-sol-fast"
     AgentLLMFallbackModelRedactedModelOpenaiGpt4oFast                 AgentLLMFallbackModelRedactedModel = "openai/gpt-4o-fast"
     AgentLLMFallbackModelRedactedModelOpenaiGpt41Fast                 AgentLLMFallbackModelRedactedModel = "openai/gpt-4.1-fast"
+    // Deprecated: the API no longer lists it.
+    AgentLLMFallbackModelRedactedModelGoogleGemma426bA4bIt AgentLLMFallbackModelRedactedModel = "google/gemma-4-26b-a4b-it"
 )
 ```
 
 <a id="AgentLLMFallbackPayload"></a>
 ### type AgentLLMFallbackPayload
 
-Replaces the whole fallback: mode and models travel together.
+AgentLLMFallbackPayload is the former name of AgentLLMFallback.
+
+Deprecated: use AgentLLMFallback.
 
 ```go
-type AgentLLMFallbackPayload struct {
-    Mode AgentLLMFallbackPayloadMode `json:"mode"`
-    // Fallback models in order, 1 to 3. Only with mode manual.
-    Models Opt[[]AgentLLMFallbackModelPayload] `json:"models"`
-    // The agent's own model's timeouts. Only with mode manual.
-    Primary Opt[AgentLLMTimeoutsPayload] `json:"primary"`
-    // contains filtered or unexported fields
-}
+type AgentLLMFallbackPayload = AgentLLMFallback
 ```
-
-<a id="AgentLLMFallbackPayload.Format"></a>
-**func \(AgentLLMFallbackPayload\) Format**
-
-```go
-func (t AgentLLMFallbackPayload) Format(f fmt.State, verb rune)
-```
-
-Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
-
-<a id="AgentLLMFallbackPayload.MarshalJSON"></a>
-**func \(AgentLLMFallbackPayload\) MarshalJSON**
-
-```go
-func (t AgentLLMFallbackPayload) MarshalJSON() ([]byte, error)
-```
-
-MarshalJSON leaves an absent Opt out.
-
-<a id="AgentLLMFallbackPayload.RawJSON"></a>
-**func \(AgentLLMFallbackPayload\) RawJSON**
-
-```go
-func (t AgentLLMFallbackPayload) RawJSON() json.RawMessage
-```
-
-RawJSON returns the object as the API sent it, with every field.
-
-<a id="AgentLLMFallbackPayload.UnmarshalJSON"></a>
-**func \(\*AgentLLMFallbackPayload\) UnmarshalJSON**
-
-```go
-func (t *AgentLLMFallbackPayload) UnmarshalJSON(data []byte) error
-```
-
-UnmarshalJSON keeps the object in RawJSON.
 
 <a id="AgentLLMFallbackPayloadMode"></a>
 ### type AgentLLMFallbackPayloadMode
 
-AgentLLMFallbackPayloadMode is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+AgentLLMFallbackPayloadMode is the former name of AgentLLMFallbackMode.
+
+Deprecated: use AgentLLMFallbackMode.
 
 ```go
-type AgentLLMFallbackPayloadMode string
+type AgentLLMFallbackPayloadMode = AgentLLMFallbackMode
 ```
 
-<a id="AgentLLMFallbackPayloadModePlatform"></a>
+<a id="AgentLLMFallbackPayloadModePlatform"></a>Deprecated: use the constants of AgentLLMFallbackMode.
 
 ```go
 const (
-    AgentLLMFallbackPayloadModePlatform AgentLLMFallbackPayloadMode = "platform"
-    AgentLLMFallbackPayloadModeManual   AgentLLMFallbackPayloadMode = "manual"
-    AgentLLMFallbackPayloadModeOff      AgentLLMFallbackPayloadMode = "off"
+    AgentLLMFallbackPayloadModePlatform AgentLLMFallbackPayloadMode = AgentLLMFallbackModePlatform
+    AgentLLMFallbackPayloadModeManual   AgentLLMFallbackPayloadMode = AgentLLMFallbackModeManual
+    AgentLLMFallbackPayloadModeOff      AgentLLMFallbackPayloadMode = AgentLLMFallbackModeOff
 )
 ```
 
@@ -16416,7 +16449,7 @@ const (
     AgentLLMPatchModelGoogleGemini4HydrogenPriority   AgentLLMPatchModel = "google/gemini-4-hydrogen-priority"
     AgentLLMPatchModelGoogleGemini4NeonPriority       AgentLLMPatchModel = "google/gemini-4-neon-priority"
     AgentLLMPatchModelGoogleGemini25Flash             AgentLLMPatchModel = "google/gemini-2.5-flash"
-    AgentLLMPatchModelGoogleGemma426bA4bIt            AgentLLMPatchModel = "google/gemma-4-26b-a4b-it"
+    AgentLLMPatchModelFishaudioRealtime1Mini          AgentLLMPatchModel = "fishaudio/realtime-1-mini"
     AgentLLMPatchModelAnthropicClaudeHaiku55          AgentLLMPatchModel = "anthropic/claude-haiku-5.5"
     AgentLLMPatchModelAnthropicClaudeHaiku45          AgentLLMPatchModel = "anthropic/claude-haiku-4.5"
     AgentLLMPatchModelAnthropicClaudeSonnet46         AgentLLMPatchModel = "anthropic/claude-sonnet-4.6"
@@ -16441,6 +16474,8 @@ const (
     AgentLLMPatchModelOpenaiGpt62SolFast              AgentLLMPatchModel = "openai/gpt-6.2-sol-fast"
     AgentLLMPatchModelOpenaiGpt4oFast                 AgentLLMPatchModel = "openai/gpt-4o-fast"
     AgentLLMPatchModelOpenaiGpt41Fast                 AgentLLMPatchModel = "openai/gpt-4.1-fast"
+    // Deprecated: the API no longer lists it.
+    AgentLLMPatchModelGoogleGemma426bA4bIt AgentLLMPatchModel = "google/gemma-4-26b-a4b-it"
 )
 ```
 
@@ -16866,7 +16901,7 @@ const (
     LLMModelIDGoogleGemini4HydrogenPriority   LLMModelID = "google/gemini-4-hydrogen-priority"
     LLMModelIDGoogleGemini4NeonPriority       LLMModelID = "google/gemini-4-neon-priority"
     LLMModelIDGoogleGemini25Flash             LLMModelID = "google/gemini-2.5-flash"
-    LLMModelIDGoogleGemma426bA4bIt            LLMModelID = "google/gemma-4-26b-a4b-it"
+    LLMModelIDFishaudioRealtime1Mini          LLMModelID = "fishaudio/realtime-1-mini"
     LLMModelIDAnthropicClaudeHaiku55          LLMModelID = "anthropic/claude-haiku-5.5"
     LLMModelIDAnthropicClaudeHaiku45          LLMModelID = "anthropic/claude-haiku-4.5"
     LLMModelIDAnthropicClaudeSonnet46         LLMModelID = "anthropic/claude-sonnet-4.6"
@@ -16891,6 +16926,8 @@ const (
     LLMModelIDOpenaiGpt62SolFast              LLMModelID = "openai/gpt-6.2-sol-fast"
     LLMModelIDOpenaiGpt4oFast                 LLMModelID = "openai/gpt-4o-fast"
     LLMModelIDOpenaiGpt41Fast                 LLMModelID = "openai/gpt-4.1-fast"
+    // Deprecated: the API no longer lists it.
+    LLMModelIDGoogleGemma426bA4bIt LLMModelID = "google/gemma-4-26b-a4b-it"
 )
 ```
 
@@ -17300,6 +17337,22 @@ type AgentVoiceConfig struct {
     // live3 only. The situation the speech model speaks in: P2 (phone support), DT
     // (drive-thru) or AIR (airline). Empty: the default. Ignored on fish_tts.
     Live3Prompt Opt[string] `json:"live3_prompt"`
+    // live3 only. What happens to a session live3 cannot speak. fish_tts
+    // (default): the session runs on Fish TTS in the agent's voice, and the
+    // session lists why in engine_fallbacks. none: no Fish TTS. What can be known
+    // before the call is refused with 422: publishing, making an older version
+    // live, or creating a session (web or outbound call, the console test call
+    // too), when the language is not one live3 speaks (en, ja, zh, ko, es, fr, de,
+    // pt), when one of the speech model's own voices meets a language other than
+    // English, or when the agent's voice is not a Voice Library voice or clone the
+    // team can use. A session's overrides are checked the same way, once laid over
+    // the config. Draft saves are not checked. An inbound call's conversation-init
+    // webhook voice override that live3 cannot run is left out, and the call runs
+    // on the agent's own voice and language. A session live3 still cannot run (an
+    // inbound call, or a voice the engine refuses when the call starts) ends with
+    // conversation_status error and end_reason internal_error, and the session's
+    // engine_refusal says why. Ignored on fish_tts.
+    Live3Fallback Opt[AgentVoiceConfigLive3Fallback] `json:"live3_fallback"`
     // How the agent's voice sounds on web calls (the console test call, the
     // widget, the SDK). none (default): the clean voice. phone: a handset line,
     // the 300 to 3400 Hz band with the codec's grain. intercom: a small overdriven
@@ -17387,6 +17440,24 @@ type AgentVoiceConfigEngine string
 const (
     AgentVoiceConfigEngineFishTTS AgentVoiceConfigEngine = "fish_tts"
     AgentVoiceConfigEngineLive3   AgentVoiceConfigEngine = "live3"
+)
+```
+
+<a id="AgentVoiceConfigLive3Fallback"></a>
+### type AgentVoiceConfigLive3Fallback
+
+AgentVoiceConfigLive3Fallback is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+
+```go
+type AgentVoiceConfigLive3Fallback string
+```
+
+<a id="AgentVoiceConfigLive3FallbackFishTTS"></a>
+
+```go
+const (
+    AgentVoiceConfigLive3FallbackFishTTS AgentVoiceConfigLive3Fallback = "fish_tts"
+    AgentVoiceConfigLive3FallbackNone    AgentVoiceConfigLive3Fallback = "none"
 )
 ```
 
@@ -17517,6 +17588,22 @@ type AgentVoicePatch struct {
     // live3 only. The situation the speech model speaks in: P2 (phone support), DT
     // (drive-thru) or AIR (airline). Empty: the default. Ignored on fish_tts.
     Live3Prompt Opt[string] `json:"live3_prompt"`
+    // live3 only. What happens to a session live3 cannot speak. fish_tts
+    // (default): the session runs on Fish TTS in the agent's voice, and the
+    // session lists why in engine_fallbacks. none: no Fish TTS. What can be known
+    // before the call is refused with 422: publishing, making an older version
+    // live, or creating a session (web or outbound call, the console test call
+    // too), when the language is not one live3 speaks (en, ja, zh, ko, es, fr, de,
+    // pt), when one of the speech model's own voices meets a language other than
+    // English, or when the agent's voice is not a Voice Library voice or clone the
+    // team can use. A session's overrides are checked the same way, once laid over
+    // the config. Draft saves are not checked. An inbound call's conversation-init
+    // webhook voice override that live3 cannot run is left out, and the call runs
+    // on the agent's own voice and language. A session live3 still cannot run (an
+    // inbound call, or a voice the engine refuses when the call starts) ends with
+    // conversation_status error and end_reason internal_error, and the session's
+    // engine_refusal says why. Ignored on fish_tts.
+    Live3Fallback Opt[AgentVoicePatchLive3Fallback] `json:"live3_fallback"`
     // How the agent's voice sounds on web calls (the console test call, the
     // widget, the SDK). none (default): the clean voice. phone: a handset line,
     // the 300 to 3400 Hz band with the codec's grain. intercom: a small overdriven
@@ -17604,6 +17691,24 @@ type AgentVoicePatchEngine string
 const (
     AgentVoicePatchEngineFishTTS AgentVoicePatchEngine = "fish_tts"
     AgentVoicePatchEngineLive3   AgentVoicePatchEngine = "live3"
+)
+```
+
+<a id="AgentVoicePatchLive3Fallback"></a>
+### type AgentVoicePatchLive3Fallback
+
+AgentVoicePatchLive3Fallback is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+
+```go
+type AgentVoicePatchLive3Fallback string
+```
+
+<a id="AgentVoicePatchLive3FallbackFishTTS"></a>
+
+```go
+const (
+    AgentVoicePatchLive3FallbackFishTTS AgentVoicePatchLive3Fallback = "fish_tts"
+    AgentVoicePatchLive3FallbackNone    AgentVoicePatchLive3Fallback = "none"
 )
 ```
 
@@ -18636,6 +18741,15 @@ func (t PhoneCallCreatePayload) Format(f fmt.State, verb rune)
 ```
 
 Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="PhoneCallCreatePayload.LogValue"></a>
+**func \(PhoneCallCreatePayload\) LogValue**
+
+```go
+func (t PhoneCallCreatePayload) LogValue() slog.Value
+```
+
+LogValue gives log/slog the text %\+v prints, with each credential shown as \[redacted\]; slog would otherwise write the object through MarshalJSON.
 
 <a id="PhoneCallCreatePayload.MarshalJSON"></a>
 **func \(PhoneCallCreatePayload\) MarshalJSON**
@@ -19913,6 +20027,9 @@ type IntegrationConnectionCreate struct {
     Options    Opt[map[string]any] `json:"options"`
     // calcom or calendly. google_calendar connects through OAuth in the dashboard.
     ProviderKey string `json:"provider_key"`
+    // The workspace the connection is created in. Defaults to the default
+    // workspace of the API key's owner.
+    WorkspaceID Opt[string] `json:"workspace_id"`
     // contains filtered or unexported fields
 }
 ```
@@ -20786,9 +20903,16 @@ AgentWebhooksPatch is an object of the Agent API.
 ```go
 type AgentWebhooksPatch struct {
     // Pre-call webhook for inbound phone calls: called while the call is being set
-    // up; the response's dynamic_variables render into the published prompt before
-    // the agent speaks. An explicit null removes it. Takes effect after the next
-    // publish.
+    // up. The response's dynamic_variables render into the published prompt before
+    // the agent speaks. It can also carry overrides, end_user_id, metadata and
+    // llm_extra_body, same names and shapes as on POST /v1/agent/sessions, as an
+    // API key with every scope would send them. A field the call cannot use is
+    // left out and the call still connects. An override is left out a section at a
+    // time (voice, prompt, ...). On a live3 agent with voice.live3_fallback none,
+    // that includes a voice override live3 cannot run: the call runs on the
+    // agent's own language and voice. The session detail's init_webhook_ignored
+    // lists what was left out and why. An explicit null removes the webhook. Takes
+    // effect after the next publish.
     ConversationInit Opt[ConversationInitWebhookPayload] `json:"conversation_init"`
     // Up to 5 endpoints, each receiving every post-call event. Replaces the
     // configured list wholesale; a single object is still accepted and is stored
@@ -21322,7 +21446,7 @@ type ConversationInitWebhookPayload struct {
     // ignored. Takes effect after the next publish.
     KeepPreviousSecretForSeconds Opt[int] `json:"keep_previous_secret_for_seconds"`
     // How long the platform waits for the endpoint before connecting the call
-    // without variables.
+    // without its answer.
     TimeoutSeconds Opt[float64] `json:"timeout_seconds"`
     // contains filtered or unexported fields
 }
@@ -21441,6 +21565,15 @@ InboundCallResponse is an object of the Agent API.
 type InboundCallResponse struct {
     // Values for the placeholders in the agent's prompt and first message.
     DynamicVariables Opt[map[string]any] `json:"dynamic_variables"`
+    // Configuration changes for this call, in the shape of overrides on session
+    // creation. An invalid section is left out whole.
+    Overrides Opt[AgentSessionOverridesPayload] `json:"overrides"`
+    // Your identifier for the caller, up to 256 characters.
+    EndUserID Opt[string] `json:"end_user_id"`
+    // Your own key-value object, up to 16 KB.
+    Metadata Opt[map[string]any] `json:"metadata"`
+    // A JSON object, up to 16 KB, forwarded to your custom LLM endpoint.
+    LLMExtraBody Opt[map[string]any] `json:"llm_extra_body"`
     // contains filtered or unexported fields
 }
 ```
@@ -21453,6 +21586,15 @@ func (t InboundCallResponse) Format(f fmt.State, verb rune)
 ```
 
 Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="InboundCallResponse.LogValue"></a>
+**func \(InboundCallResponse\) LogValue**
+
+```go
+func (t InboundCallResponse) LogValue() slog.Value
+```
+
+LogValue gives log/slog the text %\+v prints, with each credential shown as \[redacted\]; slog would otherwise write the object through MarshalJSON.
 
 <a id="InboundCallResponse.MarshalJSON"></a>
 **func \(InboundCallResponse\) MarshalJSON**
@@ -21496,10 +21638,8 @@ type PhoneCallDialFinishedEvent struct {
     DialStatus    PhoneCallDialFinishedEventDialStatus `json:"dial_status"`
     DialSIPStatus Opt[int]                             `json:"dial_sip_status"`
     DialSIPReason Opt[string]                          `json:"dial_sip_reason"`
-    // Answering-machine detection has been removed. unknown once the call is
-    // answered, null before.
-    //
-    // Deprecated: the API no longer uses it.
+    // Nobody has spoken yet, so unknown on an answered call. Null when the call
+    // was not answered. call.analyzed carries the final value.
     AnsweredBy Opt[PhoneCallDialFinishedEventAnsweredBy] `json:"answered_by"`
     // contains filtered or unexported fields
 }
@@ -21837,16 +21977,15 @@ WebhookSession is an object of the Agent API.
 
 ```go
 type WebhookSession struct {
-    SessionID     string                        `json:"session_id"`
-    AgentID       string                        `json:"agent_id"`
-    Source        WebhookSessionSource          `json:"source"`
-    Status        WebhookSessionStatus          `json:"status"`
-    EndReason     Opt[WebhookSessionEndReason]  `json:"end_reason"`
-    Direction     WebhookSessionDirection       `json:"direction"`
-    DialStatus    Opt[WebhookSessionDialStatus] `json:"dial_status"`
-    DialSIPStatus Opt[int]                      `json:"dial_sip_status"`
-    DialSIPReason Opt[string]                   `json:"dial_sip_reason"`
-    // Deprecated: the API no longer uses it.
+    SessionID          string                        `json:"session_id"`
+    AgentID            string                        `json:"agent_id"`
+    Source             WebhookSessionSource          `json:"source"`
+    Status             WebhookSessionStatus          `json:"status"`
+    EndReason          Opt[WebhookSessionEndReason]  `json:"end_reason"`
+    Direction          WebhookSessionDirection       `json:"direction"`
+    DialStatus         Opt[WebhookSessionDialStatus] `json:"dial_status"`
+    DialSIPStatus      Opt[int]                      `json:"dial_sip_status"`
+    DialSIPReason      Opt[string]                   `json:"dial_sip_reason"`
     AnsweredBy         Opt[WebhookSessionAnsweredBy] `json:"answered_by"`
     DoNotCallRequested Opt[bool]                     `json:"do_not_call_requested"`
     CallbackRequested  Opt[bool]                     `json:"callback_requested"`
@@ -21873,21 +22012,13 @@ type WebhookSession struct {
     AgentName       string                      `json:"agent_name"`
     ConfigHash      string                      `json:"config_hash"`
     KeypadMenu      Opt[AgentSessionKeypadMenu] `json:"keypad_menu"`
-    // Use session_id.
-    //
-    // Deprecated: the API no longer uses it.
+    // Deprecated: use SessionID.
     ID  string `json:"id"`
-    // Internal identifier.
-    //
-    // Deprecated: the API no longer uses it.
+    // Deprecated: an internal identifier, safe to ignore.
     BranchID string `json:"branch_id"`
-    // Use started_at.
-    //
-    // Deprecated: the API no longer uses it.
+    // Deprecated: use StartedAt.
     ConversationStartedAt Opt[string] `json:"conversation_started_at"`
-    // Use ended_at.
-    //
-    // Deprecated: the API no longer uses it.
+    // Deprecated: use EndedAt.
     ConversationEndedAt Opt[string] `json:"conversation_ended_at"`
     // contains filtered or unexported fields
 }
@@ -22079,7 +22210,13 @@ type Campaign struct {
     MaxConcurrency          int                        `json:"max_concurrency"`
     VoicemailMessageOn      CampaignVoicemailMessageOn `json:"voicemail_message_on"`
     DefaultDynamicVariables map[string]any             `json:"default_dynamic_variables"`
-    Status                  CampaignStatus             `json:"status"`
+    Outcomes                CampaignOutcomes           `json:"outcomes"`
+    // Calls answered earlier are being sorted: the ones never sorted, after
+    // outcomes changed, or the ones Agents.Campaigns.RejudgeOutcomes sorts again.
+    // The report moves until it is false.
+    OutcomesJudging Opt[bool]      `json:"outcomes_judging"`
+    ContactFields   []string       `json:"contact_fields"`
+    Status          CampaignStatus `json:"status"`
     // Paused only: manual, or the reason a dial was refused with, as on the phone
     // calls API.
     PauseReason  Opt[string]         `json:"pause_reason"`
@@ -22130,6 +22267,58 @@ RawJSON returns the object as the API sent it, with every field.
 
 ```go
 func (t *Campaign) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignAttemptCount"></a>
+### type CampaignAttemptCount
+
+CampaignAttemptCount is an object of the Agent API.
+
+```go
+type CampaignAttemptCount struct {
+    // Which call to its contact, from 1.
+    Attempt int `json:"attempt"`
+    Calls   int `json:"calls"`
+    // The calls a person answered.
+    Conversations int `json:"conversations"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignAttemptCount.Format"></a>
+**func \(CampaignAttemptCount\) Format**
+
+```go
+func (t CampaignAttemptCount) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignAttemptCount.MarshalJSON"></a>
+**func \(CampaignAttemptCount\) MarshalJSON**
+
+```go
+func (t CampaignAttemptCount) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignAttemptCount.RawJSON"></a>
+**func \(CampaignAttemptCount\) RawJSON**
+
+```go
+func (t CampaignAttemptCount) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignAttemptCount.UnmarshalJSON"></a>
+**func \(\*CampaignAttemptCount\) UnmarshalJSON**
+
+```go
+func (t *CampaignAttemptCount) UnmarshalJSON(data []byte) error
 ```
 
 UnmarshalJSON keeps the object in RawJSON.
@@ -22194,6 +22383,83 @@ func (t *CampaignCall) UnmarshalJSON(data []byte) error
 
 UnmarshalJSON keeps the object in RawJSON.
 
+<a id="CampaignCallResultCount"></a>
+### type CampaignCallResultCount
+
+CampaignCallResultCount is an object of the Agent API.
+
+```go
+type CampaignCallResultCount struct {
+    // conversation: a person answered. voicemail_message: a voicemail answered and
+    // the agent left its message. voicemail: a voicemail answered and the agent
+    // hung up. no_conversation: answered with nothing to read. in_progress: no
+    // result yet.
+    Result CampaignCallResultCountResult `json:"result"`
+    Calls  int                           `json:"calls"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignCallResultCount.Format"></a>
+**func \(CampaignCallResultCount\) Format**
+
+```go
+func (t CampaignCallResultCount) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignCallResultCount.MarshalJSON"></a>
+**func \(CampaignCallResultCount\) MarshalJSON**
+
+```go
+func (t CampaignCallResultCount) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignCallResultCount.RawJSON"></a>
+**func \(CampaignCallResultCount\) RawJSON**
+
+```go
+func (t CampaignCallResultCount) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignCallResultCount.UnmarshalJSON"></a>
+**func \(\*CampaignCallResultCount\) UnmarshalJSON**
+
+```go
+func (t *CampaignCallResultCount) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignCallResultCountResult"></a>
+### type CampaignCallResultCountResult
+
+CampaignCallResultCountResult is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+
+```go
+type CampaignCallResultCountResult string
+```
+
+<a id="CampaignCallResultCountResultConversation"></a>
+
+```go
+const (
+    CampaignCallResultCountResultConversation     CampaignCallResultCountResult = "conversation"
+    CampaignCallResultCountResultVoicemailMessage CampaignCallResultCountResult = "voicemail_message"
+    CampaignCallResultCountResultVoicemail        CampaignCallResultCountResult = "voicemail"
+    CampaignCallResultCountResultNoConversation   CampaignCallResultCountResult = "no_conversation"
+    CampaignCallResultCountResultNoAnswer         CampaignCallResultCountResult = "no_answer"
+    CampaignCallResultCountResultBusy             CampaignCallResultCountResult = "busy"
+    CampaignCallResultCountResultFailed           CampaignCallResultCountResult = "failed"
+    CampaignCallResultCountResultInProgress       CampaignCallResultCountResult = "in_progress"
+)
+```
+
 <a id="CampaignContact"></a>
 ### type CampaignContact
 
@@ -22218,9 +22484,17 @@ type CampaignContact struct {
     NextAttemptCallback Opt[bool]         `json:"next_attempt_callback"`
     RemovalPending      Opt[bool]         `json:"removal_pending"`
     LastCall            Opt[CampaignCall] `json:"last_call"`
-    CreatedAt           string            `json:"created_at"`
-    CallbackSummary     Opt[string]       `json:"callback_summary"`
-    Calls               []CampaignCall    `json:"calls"`
+    // What the contact's last call a person answered was sorted into. Null when
+    // nobody answered yet, the campaign has no outcomes and the person did not ask
+    // to be left alone, the call is not sorted yet, or its content is past its
+    // retention.
+    Outcome Opt[CampaignContactOutcome] `json:"outcome"`
+    // The campaign's contact_fields on that same call, by name.
+    Fields          Opt[map[string]any]          `json:"fields"`
+    CreatedAt       string                       `json:"created_at"`
+    CallbackSummary Opt[string]                  `json:"callback_summary"`
+    Calls           []CampaignCall               `json:"calls"`
+    Analysis        Opt[CampaignContactAnalysis] `json:"analysis"`
     // contains filtered or unexported fields
 }
 ```
@@ -22257,6 +22531,56 @@ RawJSON returns the object as the API sent it, with every field.
 
 ```go
 func (t *CampaignContact) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignContactAnalysis"></a>
+### type CampaignContactAnalysis
+
+The post\-call analysis of the contact's last call a person answered.
+
+```go
+type CampaignContactAnalysis struct {
+    SessionID string                          `json:"session_id"`
+    Summary   Opt[string]                     `json:"summary"`
+    Data      []AgentSessionAnalysisDataValue `json:"data"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignContactAnalysis.Format"></a>
+**func \(CampaignContactAnalysis\) Format**
+
+```go
+func (t CampaignContactAnalysis) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignContactAnalysis.MarshalJSON"></a>
+**func \(CampaignContactAnalysis\) MarshalJSON**
+
+```go
+func (t CampaignContactAnalysis) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignContactAnalysis.RawJSON"></a>
+**func \(CampaignContactAnalysis\) RawJSON**
+
+```go
+func (t CampaignContactAnalysis) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignContactAnalysis.UnmarshalJSON"></a>
+**func \(\*CampaignContactAnalysis\) UnmarshalJSON**
+
+```go
+func (t *CampaignContactAnalysis) UnmarshalJSON(data []byte) error
 ```
 
 UnmarshalJSON keeps the object in RawJSON.
@@ -22314,6 +22638,58 @@ RawJSON returns the object as the API sent it, with every field.
 
 ```go
 func (t *CampaignContactInput) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignContactOutcome"></a>
+### type CampaignContactOutcome
+
+CampaignContactOutcome is an object of the Agent API.
+
+```go
+type CampaignContactOutcome struct {
+    // The id of one of the campaign's outcomes, other (the call fits none of them)
+    // or do_not_call (the person asked not to be called again).
+    ID  string `json:"id"`
+    // Null for other and do_not_call.
+    Name Opt[string] `json:"name"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignContactOutcome.Format"></a>
+**func \(CampaignContactOutcome\) Format**
+
+```go
+func (t CampaignContactOutcome) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignContactOutcome.MarshalJSON"></a>
+**func \(CampaignContactOutcome\) MarshalJSON**
+
+```go
+func (t CampaignContactOutcome) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignContactOutcome.RawJSON"></a>
+**func \(CampaignContactOutcome\) RawJSON**
+
+```go
+func (t CampaignContactOutcome) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignContactOutcome.UnmarshalJSON"></a>
+**func \(\*CampaignContactOutcome\) UnmarshalJSON**
+
+```go
+func (t *CampaignContactOutcome) UnmarshalJSON(data []byte) error
 ```
 
 UnmarshalJSON keeps the object in RawJSON.
@@ -22421,7 +22797,14 @@ type CampaignContactSummary struct {
     NextAttemptCallback Opt[bool]         `json:"next_attempt_callback"`
     RemovalPending      Opt[bool]         `json:"removal_pending"`
     LastCall            Opt[CampaignCall] `json:"last_call"`
-    CreatedAt           string            `json:"created_at"`
+    // What the contact's last call a person answered was sorted into. Null when
+    // nobody answered yet, the campaign has no outcomes and the person did not ask
+    // to be left alone, the call is not sorted yet, or its content is past its
+    // retention.
+    Outcome Opt[CampaignContactOutcome] `json:"outcome"`
+    // The campaign's contact_fields on that same call, by name.
+    Fields    Opt[map[string]any] `json:"fields"`
+    CreatedAt string              `json:"created_at"`
     // contains filtered or unexported fields
 }
 ```
@@ -22664,6 +23047,15 @@ type CampaignCreatePayload struct {
     MaxConcurrency          Opt[int]                                     `json:"max_concurrency"`
     VoicemailMessageOn      Opt[CampaignCreatePayloadVoicemailMessageOn] `json:"voicemail_message_on"`
     DefaultDynamicVariables Opt[map[string]any]                          `json:"default_dynamic_variables"`
+    // Omitted: none, and no call is sorted. The campaign returned has the id of
+    // each outcome. In a later Agents.Campaigns.Update, send each existing outcome
+    // back with its id: one without an id becomes a new outcome, the contacts
+    // already sorted under the old one fall to other, and sorting them again is a
+    // paid Agents.Campaigns.RejudgeOutcomes.
+    Outcomes Opt[CampaignOutcomesInput] `json:"outcomes"`
+    // Up to two fields of the agent's post-call analysis that the contact list
+    // returns for each contact, from its last call a person answered.
+    ContactFields Opt[[]string] `json:"contact_fields"`
     // contains filtered or unexported fields
 }
 ```
@@ -22721,6 +23113,205 @@ const (
     CampaignCreatePayloadVoicemailMessageOnEveryCall CampaignCreatePayloadVoicemailMessageOn = "every_call"
 )
 ```
+
+<a id="CampaignFunnel"></a>
+### type CampaignFunnel
+
+CampaignFunnel is an object of the Agent API.
+
+```go
+type CampaignFunnel struct {
+    Steps []CampaignOutcome `json:"steps"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignFunnel.Format"></a>
+**func \(CampaignFunnel\) Format**
+
+```go
+func (t CampaignFunnel) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignFunnel.MarshalJSON"></a>
+**func \(CampaignFunnel\) MarshalJSON**
+
+```go
+func (t CampaignFunnel) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignFunnel.RawJSON"></a>
+**func \(CampaignFunnel\) RawJSON**
+
+```go
+func (t CampaignFunnel) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignFunnel.UnmarshalJSON"></a>
+**func \(\*CampaignFunnel\) UnmarshalJSON**
+
+```go
+func (t *CampaignFunnel) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignFunnelCounts"></a>
+### type CampaignFunnelCounts
+
+CampaignFunnelCounts is an object of the Agent API.
+
+```go
+type CampaignFunnelCounts struct {
+    // Each with the contacts at that step or a later one.
+    Steps []CampaignOutcomeCount `json:"steps"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignFunnelCounts.Format"></a>
+**func \(CampaignFunnelCounts\) Format**
+
+```go
+func (t CampaignFunnelCounts) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignFunnelCounts.MarshalJSON"></a>
+**func \(CampaignFunnelCounts\) MarshalJSON**
+
+```go
+func (t CampaignFunnelCounts) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignFunnelCounts.RawJSON"></a>
+**func \(CampaignFunnelCounts\) RawJSON**
+
+```go
+func (t CampaignFunnelCounts) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignFunnelCounts.UnmarshalJSON"></a>
+**func \(\*CampaignFunnelCounts\) UnmarshalJSON**
+
+```go
+func (t *CampaignFunnelCounts) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignFunnelInput"></a>
+### type CampaignFunnelInput
+
+CampaignFunnelInput is an object of the Agent API.
+
+```go
+type CampaignFunnelInput struct {
+    // One to three steps a contact goes through, first step first. A contact at a
+    // later step counts for the earlier ones too.
+    Steps []CampaignOutcomeInput `json:"steps"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignFunnelInput.Format"></a>
+**func \(CampaignFunnelInput\) Format**
+
+```go
+func (t CampaignFunnelInput) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignFunnelInput.MarshalJSON"></a>
+**func \(CampaignFunnelInput\) MarshalJSON**
+
+```go
+func (t CampaignFunnelInput) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignFunnelInput.RawJSON"></a>
+**func \(CampaignFunnelInput\) RawJSON**
+
+```go
+func (t CampaignFunnelInput) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignFunnelInput.UnmarshalJSON"></a>
+**func \(\*CampaignFunnelInput\) UnmarshalJSON**
+
+```go
+func (t *CampaignFunnelInput) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignHourCount"></a>
+### type CampaignHourCount
+
+CampaignHourCount is an object of the Agent API.
+
+```go
+type CampaignHourCount struct {
+    // The hour the calls started in, on each contact's own clock.
+    Hour  int `json:"hour"`
+    Calls int `json:"calls"`
+    // The calls a person answered.
+    Conversations int `json:"conversations"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignHourCount.Format"></a>
+**func \(CampaignHourCount\) Format**
+
+```go
+func (t CampaignHourCount) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignHourCount.MarshalJSON"></a>
+**func \(CampaignHourCount\) MarshalJSON**
+
+```go
+func (t CampaignHourCount) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignHourCount.RawJSON"></a>
+**func \(CampaignHourCount\) RawJSON**
+
+```go
+func (t CampaignHourCount) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignHourCount.UnmarshalJSON"></a>
+**func \(\*CampaignHourCount\) UnmarshalJSON**
+
+```go
+func (t *CampaignHourCount) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
 
 <a id="CampaignNextCall"></a>
 ### type CampaignNextCall
@@ -22796,6 +23387,519 @@ const (
     CampaignNextCallReasonScheduled    CampaignNextCallReason = "scheduled"
 )
 ```
+
+<a id="CampaignNotAnsweredCount"></a>
+### type CampaignNotAnsweredCount
+
+CampaignNotAnsweredCount is an object of the Agent API.
+
+```go
+type CampaignNotAnsweredCount struct {
+    // Whether a call was placed to them.
+    Called   bool                           `json:"called"`
+    Status   CampaignNotAnsweredCountStatus `json:"status"`
+    Contacts int                            `json:"contacts"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignNotAnsweredCount.Format"></a>
+**func \(CampaignNotAnsweredCount\) Format**
+
+```go
+func (t CampaignNotAnsweredCount) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignNotAnsweredCount.MarshalJSON"></a>
+**func \(CampaignNotAnsweredCount\) MarshalJSON**
+
+```go
+func (t CampaignNotAnsweredCount) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignNotAnsweredCount.RawJSON"></a>
+**func \(CampaignNotAnsweredCount\) RawJSON**
+
+```go
+func (t CampaignNotAnsweredCount) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignNotAnsweredCount.UnmarshalJSON"></a>
+**func \(\*CampaignNotAnsweredCount\) UnmarshalJSON**
+
+```go
+func (t *CampaignNotAnsweredCount) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignNotAnsweredCountStatus"></a>
+### type CampaignNotAnsweredCountStatus
+
+CampaignNotAnsweredCountStatus is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+
+```go
+type CampaignNotAnsweredCountStatus string
+```
+
+<a id="CampaignNotAnsweredCountStatusPending"></a>
+
+```go
+const (
+    CampaignNotAnsweredCountStatusPending    CampaignNotAnsweredCountStatus = "pending"
+    CampaignNotAnsweredCountStatusInProgress CampaignNotAnsweredCountStatus = "in_progress"
+    CampaignNotAnsweredCountStatusReached    CampaignNotAnsweredCountStatus = "reached"
+    CampaignNotAnsweredCountStatusNotReached CampaignNotAnsweredCountStatus = "not_reached"
+    CampaignNotAnsweredCountStatusDoNotCall  CampaignNotAnsweredCountStatus = "do_not_call"
+    CampaignNotAnsweredCountStatusInvalid    CampaignNotAnsweredCountStatus = "invalid"
+    CampaignNotAnsweredCountStatusRemoved    CampaignNotAnsweredCountStatus = "removed"
+    CampaignNotAnsweredCountStatusCanceled   CampaignNotAnsweredCountStatus = "canceled"
+)
+```
+
+<a id="CampaignOutcome"></a>
+### type CampaignOutcome
+
+CampaignOutcome is an object of the Agent API.
+
+```go
+type CampaignOutcome struct {
+    ID     string `json:"id"`
+    Name   string `json:"name"`
+    Prompt string `json:"prompt"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignOutcome.Format"></a>
+**func \(CampaignOutcome\) Format**
+
+```go
+func (t CampaignOutcome) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignOutcome.MarshalJSON"></a>
+**func \(CampaignOutcome\) MarshalJSON**
+
+```go
+func (t CampaignOutcome) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignOutcome.RawJSON"></a>
+**func \(CampaignOutcome\) RawJSON**
+
+```go
+func (t CampaignOutcome) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignOutcome.UnmarshalJSON"></a>
+**func \(\*CampaignOutcome\) UnmarshalJSON**
+
+```go
+func (t *CampaignOutcome) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignOutcomeCount"></a>
+### type CampaignOutcomeCount
+
+CampaignOutcomeCount is an object of the Agent API.
+
+```go
+type CampaignOutcomeCount struct {
+    ID       string `json:"id"`
+    Name     string `json:"name"`
+    Contacts int    `json:"contacts"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignOutcomeCount.Format"></a>
+**func \(CampaignOutcomeCount\) Format**
+
+```go
+func (t CampaignOutcomeCount) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignOutcomeCount.MarshalJSON"></a>
+**func \(CampaignOutcomeCount\) MarshalJSON**
+
+```go
+func (t CampaignOutcomeCount) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignOutcomeCount.RawJSON"></a>
+**func \(CampaignOutcomeCount\) RawJSON**
+
+```go
+func (t CampaignOutcomeCount) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignOutcomeCount.UnmarshalJSON"></a>
+**func \(\*CampaignOutcomeCount\) UnmarshalJSON**
+
+```go
+func (t *CampaignOutcomeCount) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignOutcomeCounts"></a>
+### type CampaignOutcomeCounts
+
+The contacts a person answered, by what their last such call was sorted into. Each is in one place.
+
+```go
+type CampaignOutcomeCounts struct {
+    Funnels []CampaignFunnelCounts `json:"funnels"`
+    Others  []CampaignOutcomeCount `json:"others"`
+    // Answered contacts in none of the campaign's outcomes, the ones not sorted
+    // yet among them.
+    Other int `json:"other"`
+    // Answered contacts who asked not to be called again.
+    DoNotCall int `json:"do_not_call"`
+    // The calls sorted under other outcomes than the campaign holds now.
+    // Agents.Campaigns.RejudgeOutcomes sorts them again.
+    Outdated CampaignOutcomesOutdated `json:"outdated"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignOutcomeCounts.Format"></a>
+**func \(CampaignOutcomeCounts\) Format**
+
+```go
+func (t CampaignOutcomeCounts) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignOutcomeCounts.MarshalJSON"></a>
+**func \(CampaignOutcomeCounts\) MarshalJSON**
+
+```go
+func (t CampaignOutcomeCounts) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignOutcomeCounts.RawJSON"></a>
+**func \(CampaignOutcomeCounts\) RawJSON**
+
+```go
+func (t CampaignOutcomeCounts) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignOutcomeCounts.UnmarshalJSON"></a>
+**func \(\*CampaignOutcomeCounts\) UnmarshalJSON**
+
+```go
+func (t *CampaignOutcomeCounts) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignOutcomeInput"></a>
+### type CampaignOutcomeInput
+
+CampaignOutcomeInput is an object of the Agent API.
+
+```go
+type CampaignOutcomeInput struct {
+    // Given by the server. Sent back, it keeps the outcome and the contacts
+    // counted under it. An outcome sent without an id of this campaign is a new
+    // one.
+    ID  Opt[string] `json:"id"`
+    // Up to 40 characters, different for each outcome of the campaign.
+    Name string `json:"name"`
+    // When a call counts for this outcome, in your own words, in up to 500
+    // characters. Empty: the outcome is read from its name.
+    Prompt Opt[string] `json:"prompt"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignOutcomeInput.Format"></a>
+**func \(CampaignOutcomeInput\) Format**
+
+```go
+func (t CampaignOutcomeInput) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignOutcomeInput.MarshalJSON"></a>
+**func \(CampaignOutcomeInput\) MarshalJSON**
+
+```go
+func (t CampaignOutcomeInput) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignOutcomeInput.RawJSON"></a>
+**func \(CampaignOutcomeInput\) RawJSON**
+
+```go
+func (t CampaignOutcomeInput) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignOutcomeInput.UnmarshalJSON"></a>
+**func \(\*CampaignOutcomeInput\) UnmarshalJSON**
+
+```go
+func (t *CampaignOutcomeInput) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignOutcomes"></a>
+### type CampaignOutcomes
+
+CampaignOutcomes is an object of the Agent API.
+
+```go
+type CampaignOutcomes struct {
+    Funnels Opt[[]CampaignFunnel]  `json:"funnels"`
+    Others  Opt[[]CampaignOutcome] `json:"others"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignOutcomes.Format"></a>
+**func \(CampaignOutcomes\) Format**
+
+```go
+func (t CampaignOutcomes) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignOutcomes.MarshalJSON"></a>
+**func \(CampaignOutcomes\) MarshalJSON**
+
+```go
+func (t CampaignOutcomes) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignOutcomes.RawJSON"></a>
+**func \(CampaignOutcomes\) RawJSON**
+
+```go
+func (t CampaignOutcomes) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignOutcomes.UnmarshalJSON"></a>
+**func \(\*CampaignOutcomes\) UnmarshalJSON**
+
+```go
+func (t *CampaignOutcomes) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignOutcomesInput"></a>
+### type CampaignOutcomesInput
+
+What a call of the campaign can end with. Each call a person answered is sorted into one of them, or into none. It changes nothing about the calls, and may change in every status.
+
+```go
+type CampaignOutcomesInput struct {
+    // Up to three, the most important first: a call that fits steps of two funnels
+    // counts for the one listed first.
+    Funnels Opt[[]CampaignFunnelInput] `json:"funnels"`
+    // Up to ten outcomes that are no step of a funnel.
+    Others Opt[[]CampaignOutcomeInput] `json:"others"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignOutcomesInput.Format"></a>
+**func \(CampaignOutcomesInput\) Format**
+
+```go
+func (t CampaignOutcomesInput) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignOutcomesInput.MarshalJSON"></a>
+**func \(CampaignOutcomesInput\) MarshalJSON**
+
+```go
+func (t CampaignOutcomesInput) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignOutcomesInput.RawJSON"></a>
+**func \(CampaignOutcomesInput\) RawJSON**
+
+```go
+func (t CampaignOutcomesInput) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignOutcomesInput.UnmarshalJSON"></a>
+**func \(\*CampaignOutcomesInput\) UnmarshalJSON**
+
+```go
+func (t *CampaignOutcomesInput) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignOutcomesOutdated"></a>
+### type CampaignOutcomesOutdated
+
+Calls sorted under other outcomes than the campaign holds now. In a report: the ones that can be sorted again, and what that would cost. From Agents.Campaigns.RejudgeOutcomes: the ones it sorts again, and what it charged.
+
+```go
+type CampaignOutcomesOutdated struct {
+    // The number of these calls, at most one for each contact. 0 when there is
+    // none, once you had them sorted again, and once the outcomes are put back as
+    // they were when the calls were sorted.
+    Calls int `json:"calls"`
+    // USD for one call sorted again.
+    RateUSD string `json:"rate_usd"`
+    // In a report, calls times rate_usd. From Agents.Campaigns.RejudgeOutcomes,
+    // what was charged.
+    AmountUSD string `json:"amount_usd"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignOutcomesOutdated.Format"></a>
+**func \(CampaignOutcomesOutdated\) Format**
+
+```go
+func (t CampaignOutcomesOutdated) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignOutcomesOutdated.MarshalJSON"></a>
+**func \(CampaignOutcomesOutdated\) MarshalJSON**
+
+```go
+func (t CampaignOutcomesOutdated) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignOutcomesOutdated.RawJSON"></a>
+**func \(CampaignOutcomesOutdated\) RawJSON**
+
+```go
+func (t CampaignOutcomesOutdated) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignOutcomesOutdated.UnmarshalJSON"></a>
+**func \(\*CampaignOutcomesOutdated\) UnmarshalJSON**
+
+```go
+func (t *CampaignOutcomesOutdated) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
+
+<a id="CampaignReport"></a>
+### type CampaignReport
+
+What a campaign's calls reached and what came of its contacts. A removed contact leaves the contact counts. One removed after the content of its call was gone stays in them: what it was counted as cannot be taken out any more. The calls of a removed contact stay in the call counts.
+
+```go
+type CampaignReport struct {
+    // Contacts called at least once.
+    Called int `json:"called"`
+    // Contacts a person answered at least once, whatever their status now: one
+    // waiting for a callback and one who asked not to be called again are among
+    // them.
+    Answered int `json:"answered"`
+    // The calls by what they reached. A result no call has is left out.
+    CallResults []CampaignCallResultCount `json:"call_results"`
+    // The calls by which call to their contact they were. Calls with no result yet
+    // are left out.
+    CallsByAttempt []CampaignAttemptCount `json:"calls_by_attempt"`
+    // The calls by the hour they started in. Calls with no result yet, and hours
+    // with no call, are left out.
+    CallsByHour []CampaignHourCount `json:"calls_by_hour"`
+    // The data fields of the agent's published post-call analysis: what the
+    // campaign's contact_fields can name.
+    AnalysisFields []AgentAnalysisDataField `json:"analysis_fields"`
+    Outcomes       CampaignOutcomeCounts    `json:"outcomes"`
+    // The contacts no person has answered, by whether a call was placed to them
+    // and by their status. With answered they are every contact of the campaign.
+    NotAnswered []CampaignNotAnsweredCount `json:"not_answered"`
+    // contains filtered or unexported fields
+}
+```
+
+<a id="CampaignReport.Format"></a>
+**func \(CampaignReport\) Format**
+
+```go
+func (t CampaignReport) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential the API sent shown as \[redacted\]; RawJSON and MarshalJSON still have it.
+
+<a id="CampaignReport.MarshalJSON"></a>
+**func \(CampaignReport\) MarshalJSON**
+
+```go
+func (t CampaignReport) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON leaves an absent Opt out.
+
+<a id="CampaignReport.RawJSON"></a>
+**func \(CampaignReport\) RawJSON**
+
+```go
+func (t CampaignReport) RawJSON() json.RawMessage
+```
+
+RawJSON returns the object as the API sent it, with every field.
+
+<a id="CampaignReport.UnmarshalJSON"></a>
+**func \(\*CampaignReport\) UnmarshalJSON**
+
+```go
+func (t *CampaignReport) UnmarshalJSON(data []byte) error
+```
+
+UnmarshalJSON keeps the object in RawJSON.
 
 <a id="CampaignRetry"></a>
 ### type CampaignRetry
@@ -22885,6 +23989,15 @@ type CampaignUpdatePayload struct {
     MaxConcurrency          Opt[int]                                     `json:"max_concurrency"`
     VoicemailMessageOn      Opt[CampaignUpdatePayloadVoicemailMessageOn] `json:"voicemail_message_on"`
     DefaultDynamicVariables Opt[map[string]any]                          `json:"default_dynamic_variables"`
+    // Replaced whole. Send each existing outcome back with its id: one without an
+    // id becomes a new outcome, also under the same name, and the contacts already
+    // sorted under the old one fall to other. Sorting them again is a paid
+    // Agents.Campaigns.RejudgeOutcomes. Calls answered before the change that were
+    // never sorted are sorted now, as far as their content is still kept.
+    Outcomes Opt[CampaignOutcomesInput] `json:"outcomes"`
+    // Replaced whole. Up to two fields of the agent's post-call analysis that the
+    // contact list returns for each contact, from its last call a person answered.
+    ContactFields Opt[[]string] `json:"contact_fields"`
     // contains filtered or unexported fields
 }
 ```
@@ -22971,7 +24084,14 @@ type CampaignsContactsListParams struct {
     Status Opt[CampaignsContactsListParamsStatus] `query:"status"`
     // A whole number in E.164 or its first digits.
     ToNumber Opt[string] `query:"to_number"`
-    PageSize Opt[int]    `query:"page_size"`
+    // The id of one of the campaign's outcomes, other or do_not_call. A name
+    // matches nothing: the result has no contacts, and there is no error.
+    Outcome Opt[string] `query:"outcome"`
+    // The id of a funnel step: the contacts at that step or at a later one of its
+    // funnel. A name matches nothing: the result has no contacts, and there is no
+    // error.
+    FunnelStep Opt[string] `query:"funnel_step"`
+    PageSize   Opt[int]    `query:"page_size"`
     // next_cursor of the page before.
     Cursor Opt[string] `query:"cursor"`
 }
@@ -23007,6 +24127,57 @@ const (
     CampaignsContactsListParamsStatusInvalid    CampaignsContactsListParamsStatus = "invalid"
     CampaignsContactsListParamsStatusRemoved    CampaignsContactsListParamsStatus = "removed"
     CampaignsContactsListParamsStatusCanceled   CampaignsContactsListParamsStatus = "canceled"
+)
+```
+
+<a id="CampaignsExportParams"></a>
+### type CampaignsExportParams
+
+CampaignsExportParams holds the parameters of agents.campaigns.export.
+
+```go
+type CampaignsExportParams struct {
+    Status Opt[CampaignsExportParamsStatus] `query:"status"`
+    // The id of one of the campaign's outcomes, other or do_not_call. A name
+    // matches nothing: the result has no contacts, and there is no error.
+    Outcome Opt[string] `query:"outcome"`
+    // The id of a funnel step: the contacts at that step or at a later one of its
+    // funnel. A name matches nothing: the result has no contacts, and there is no
+    // error.
+    FunnelStep Opt[string] `query:"funnel_step"`
+}
+```
+
+<a id="CampaignsExportParams.Format"></a>
+**func \(CampaignsExportParams\) Format**
+
+```go
+func (t CampaignsExportParams) Format(f fmt.State, verb rune)
+```
+
+Format prints the exported fields, as fmt would, with a credential shown as \[redacted\].
+
+<a id="CampaignsExportParamsStatus"></a>
+### type CampaignsExportParamsStatus
+
+CampaignsExportParamsStatus is a value the API knows; it may also send or accept a value that this version of the SDK has no constant for.
+
+```go
+type CampaignsExportParamsStatus string
+```
+
+<a id="CampaignsExportParamsStatusPending"></a>
+
+```go
+const (
+    CampaignsExportParamsStatusPending    CampaignsExportParamsStatus = "pending"
+    CampaignsExportParamsStatusInProgress CampaignsExportParamsStatus = "in_progress"
+    CampaignsExportParamsStatusReached    CampaignsExportParamsStatus = "reached"
+    CampaignsExportParamsStatusNotReached CampaignsExportParamsStatus = "not_reached"
+    CampaignsExportParamsStatusDoNotCall  CampaignsExportParamsStatus = "do_not_call"
+    CampaignsExportParamsStatusInvalid    CampaignsExportParamsStatus = "invalid"
+    CampaignsExportParamsStatusRemoved    CampaignsExportParamsStatus = "removed"
+    CampaignsExportParamsStatusCanceled   CampaignsExportParamsStatus = "canceled"
 )
 ```
 

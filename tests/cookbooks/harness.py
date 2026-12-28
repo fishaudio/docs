@@ -14,7 +14,7 @@ from fishaudio import AsyncFishAudio as _AsyncFishAudio
 from fishaudio import FishAudio as _FishAudio
 
 BASE_URL = "https://api.fish.audio"
-# Validated public voice ("Energetic Male"), used to fill <voice-id> placeholders.
+# Validated public voice ("Hannah"), used to fill <voice-id> placeholders.
 PUBLIC_VOICE = "9a9cf47702da476aa4629e2506d4a857"
 _WORKSPACE_ENV = "/Users/shawnlai/project/fish-audio/.env"
 _LOCAL_KEYFILE = "/tmp/claude/fishdoctest/fishkey"

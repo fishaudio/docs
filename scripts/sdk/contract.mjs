@@ -37,7 +37,7 @@ export function applyOverlay(spec, overlay, problems) {
     const nodes = [...jsonpath.query(target, spec)];
     if (!nodes.length) problems.push(`overlay: nothing matches ${target}`);
     if (target === "$.paths") ownNames(spec.paths, update, problems);
-    for (const { value } of nodes) merge(value, structuredClone(update));
+    for (const { value } of nodes) merge(value, structuredClone(update), problems);
   }
 }
 
@@ -66,19 +66,36 @@ function ownNames(paths, update, problems) {
   }
 }
 
-function merge(into, from) {
+// A key that is new goes after the one the update names before it, so that an
+// update can put a field back where it was: the SDKs send fields in this order.
+// `name: {}` only marks that place, so the field has to be there.
+function merge(into, from, problems) {
+  let before;
   for (const [key, value] of Object.entries(from)) {
     const old = into[key];
     if (Array.isArray(old) && Array.isArray(value)) old.push(...value);
-    else if (isObject(old) && isObject(value)) merge(old, value);
-    else into[key] = value;
+    else if (isObject(old) && isObject(value)) merge(old, value, problems);
+    else if (old === undefined && isObject(value) && !Object.keys(value).length) {
+      problems.push(`overlay: "${key}: {}" marks a place, and there is no ${key} in the spec`);
+      continue;
+    } else {
+      const keys = Object.keys(into);
+      const later = before in into && !(key in into) ? keys.slice(keys.indexOf(before) + 1) : [];
+      into[key] = value;
+      for (const k of later) {
+        const moved = into[k];
+        delete into[k];
+        into[k] = moved;
+      }
+    }
+    before = key;
   }
 }
 
 // What a schema may say. Anything else could change what an SDK must send, so it
 // is an error until the generator knows it, and never skipped.
 const NOTES =
-  "title description default examples example deprecated discriminator x-sensitive".split(
+  "title description default examples example deprecated discriminator x-sensitive x-former-names x-former-values".split(
     " "
   );
 const LIMITS =
@@ -92,7 +109,7 @@ const SHAPE =
 const isObject = v => typeof v === "object" && v !== null && !Array.isArray(v);
 const isList = name => /^list(_|$)/.test(name.split(".").at(-1));
 
-export function buildModel(spec, rows, problems) {
+export function buildModel(spec, { breaks = [], ...rows }, problems) {
   const types = new TypeTable(spec, problems);
   const operations = [];
   const seen = new Map();
@@ -190,7 +207,18 @@ export function buildModel(spec, rows, problems) {
   for (const [, name] of JSON.stringify([spec, rows]).matchAll(/\{\{sdk:([\w.]+)\}\}/g)) {
     if (!names.has(name)) problems.push(`{{sdk:${name}}} names no method`);
   }
-  return { operations, webhooks, types: all };
+  for (const entry of breaks) {
+    const { sdk, name, change, reason, major, ...unknown } = entry;
+    if (
+      !["python", "typescript", "go"].includes(sdk) ||
+      ![name, change, reason].every(text => typeof text === "string" && text.trim()) ||
+      !Number.isInteger(major) ||
+      Object.keys(unknown).length
+    ) {
+      problems.push(`sdk.yaml breaks: an entry has sdk, name, change, reason and major, not ${JSON.stringify(entry)}`);
+    }
+  }
+  return { operations, webhooks, types: all, breaks };
 }
 
 function unhonoured(spec) {
@@ -217,8 +245,8 @@ function unhonoured(spec) {
 const quiet = () => {};
 const isMap = type =>
   type.kind === "map" || (type.kind === "union" && type.of.some(isMap));
-// The backend's own pattern for a header that carries a credential
-// (apps/agents/public/tools.py), and any field named for headers.
+// The backend's own pattern for a header that carries a credential, and any
+// field named for headers.
 const CREDENTIAL_NAME =
   /auth|token|secret|passw|pwd|cookie|signature|credential|bearer|jwt|api[-_]?key|(?:^|[-_])key(?:$|[-_])|header/i;
 // An object of names to strings, such as a map of headers.
@@ -272,7 +300,7 @@ const jsonSchema = node => node?.content?.["application/json"]?.schema;
 
 function operation({ name, method, path, op, row, types, problems }) {
   const fail = message => problems.push(`${name}: ${message}`);
-  const { retry, items, timeout, methods, ...unknown } = row;
+  const { retry, items, timeout, methods, query_added, ...unknown } = row;
 
   for (const key of Object.keys(unknown))
     fail(`unknown key ${key} in sdk.yaml`);
@@ -335,6 +363,9 @@ function operation({ name, method, path, op, row, types, problems }) {
   }
   if (joined) fail(`the SDKs repeat ${joined.name} for each value of a list`);
   const body = requestBody(op.requestBody, name, types, fail);
+  if (query_added && (!query.length || query.some(f => f.required) || body)) {
+    fail("query_added is for a query with no required field, and no body");
+  }
 
   const names = [...pathParams, ...query, ...(body?.fields ?? [])].map(
     f => f?.name
@@ -357,6 +388,7 @@ function operation({ name, method, path, op, row, types, problems }) {
     response: response({ name, op, items, types, fail }),
     retry,
     ...(timeout === undefined ? {} : { timeout }),
+    ...(query_added ? { queryAdded: true } : {}),
   };
 }
 
@@ -649,6 +681,7 @@ class TypeTable {
         description: object.description ?? "",
         in: [],
         fields: [],
+        ...(object["x-former-names"] && { former: object["x-former-names"] }),
       };
       this.types.set(name, type);
     }
@@ -800,9 +833,10 @@ class TypeTable {
     }
     const listed = schema.const === undefined ? schema.enum : [schema.const];
     if (listed) {
-      const values = listed.filter(v => v !== null);
+      const former = schema["x-former-values"];
+      const values = [...listed.filter(v => v !== null), ...(former ?? [])];
       return union([
-        ...(values.length ? [{ kind: "enum", values }] : []),
+        ...(values.length ? [{ kind: "enum", values, ...(former && { former }) }] : []),
         ...(values.length < listed.length ? [{ kind: "null" }] : []),
       ]);
     }
