@@ -89,6 +89,10 @@ Place an outbound call from one of your phone numbers. Platform numbers dial US,
 
 Errors carry a machine\-readable reason \(e.g. destination\_not\_allowed, insufficient\_credit, concurrency\_limit\_exceeded\).
 
+overrides works as on POST /v1/agent/sessions: the agent config this call runs instead of the published one, in the shape of PATCH /v1/agent/agents/\{agent\_id\}/config. Overriding llm.custom, llm.fallback or conversation.transfer\_destinations needs the agents:write scope.
+
+An agent whose voice.engine is live3 with voice.live3\_fallback none answers 422 with reason: "live3\_setup\_unsupported" when live3 cannot run the call with its overrides applied: a language live3 does not speak, one of live3's own voices with a language other than English, or a voice that is no Voice Library voice or clone of the workspace. mismatches lists each one as \{reason, detail, message\}. Nothing is dialed.
+
 <a id="AgentsCampaignsContactsService"></a>
 ## type AgentsCampaignsContactsService
 
@@ -197,9 +201,18 @@ Delete a draft, completed or stopped campaign and its contacts. The sessions of 
 func (s *AgentsCampaignsService) Export(ctx context.Context, campaignID string, opts ...RequestOptions) (string, error)
 ```
 
-Export sends GET /v1/agent/campaigns/\{campaign\_id\}/export.
+Export is ExportWithParams without parameters.
 
-Every contact as a CSV row: its number, status, calls and next call, its own variables as var. columns, and the post\-call analysis of its last answered call.
+<a id="AgentsCampaignsService.ExportWithParams"></a>
+### func \(\*AgentsCampaignsService\) ExportWithParams
+
+```go
+func (s *AgentsCampaignsService) ExportWithParams(ctx context.Context, campaignID string, params *CampaignsExportParams, opts ...RequestOptions) (string, error)
+```
+
+ExportWithParams sends GET /v1/agent/campaigns/\{campaign\_id\}/export.
+
+A CSV row per contact, every contact or the ones status, outcome and funnel\_step narrow it to: its number, status, calls, next call and outcome, its own variables as var. columns, and the post\-call analysis of its last call a person answered \(else of its last answered call\).
 
 
 <a id="AgentsCampaignsService.Get"></a>
@@ -212,6 +225,17 @@ func (s *AgentsCampaignsService) Get(ctx context.Context, campaignID string, opt
 Get sends GET /v1/agent/campaigns/\{campaign\_id\}.
 
 One campaign with its counts.
+
+<a id="AgentsCampaignsService.GetReport"></a>
+### func \(\*AgentsCampaignsService\) GetReport
+
+```go
+func (s *AgentsCampaignsService) GetReport(ctx context.Context, campaignID string, opts ...RequestOptions) (*CampaignReport, error)
+```
+
+GetReport sends GET /v1/agent/campaigns/\{campaign\_id\}/report.
+
+What a campaign's calls reached \(by result, by which call to the contact it was, by the hour it started\) and what came of its contacts: the ones a person answered by the outcome their last such call was sorted into, the others by whether they were called and by status.
 
 <a id="AgentsCampaignsService.List"></a>
 ### func \(\*AgentsCampaignsService\) List
@@ -234,6 +258,19 @@ func (s *AgentsCampaignsService) Pause(ctx context.Context, campaignID string, o
 Pause sends POST /v1/agent/campaigns/\{campaign\_id\}/pause.
 
 Place no new calls. Calls in progress finish.
+
+<a id="AgentsCampaignsService.RejudgeOutcomes"></a>
+### func \(\*AgentsCampaignsService\) RejudgeOutcomes
+
+```go
+func (s *AgentsCampaignsService) RejudgeOutcomes(ctx context.Context, campaignID string, opts ...RequestOptions) (*CampaignOutcomesOutdated, error)
+```
+
+RejudgeOutcomes sends POST /v1/agent/campaigns/\{campaign\_id\}/outcomes/rejudge.
+
+Sort the campaign's earlier calls again under its outcomes as they are now, and charge for each of them. These are the calls that kept their outcome when the campaign's outcomes changed: outcomes.outdated of Agents.Campaigns.GetReport has their number and price beforehand.
+
+Returns how many calls it sorts again in calls and what was charged for them in amount\_usd. With no such call, calls is 0 and nothing is charged. The calls are sorted after the answer: the campaign's outcomes\_judging is true until that is done. Asked again for the same outcomes, it charges nothing more. 402 insufficient\_credit when the balance does not cover it, 409 outcomes\_changed when the outcomes changed while it ran, 503 billing\_maintenance while billing is under maintenance: nothing is charged then.
 
 <a id="AgentsCampaignsService.Resume"></a>
 ### func \(\*AgentsCampaignsService\) Resume
@@ -277,7 +314,7 @@ func (s *AgentsCampaignsService) Update(ctx context.Context, campaignID string, 
 
 Update sends PATCH /v1/agent/campaigns/\{campaign\_id\}.
 
-Change the fields sent. A draft takes any of them. A scheduled, running or completed campaign takes name, max\_concurrency, voicemail\_message\_on and calling\_hours.excluded\_dates. A paused one also takes agent\_id, phone\_number\_ids, calling\_hours and default\_dynamic\_variables.
+Change the fields sent. A draft takes any of them. A scheduled, running or completed campaign takes name, max\_concurrency, voicemail\_message\_on and calling\_hours.excluded\_dates. A paused one also takes agent\_id, phone\_number\_ids, calling\_hours and default\_dynamic\_variables. outcomes and contact\_fields can change in every status.
 
 <a id="AgentsConfigService"></a>
 ## type AgentsConfigService
@@ -311,7 +348,7 @@ func (s *AgentsConfigService) Update(ctx context.Context, agentID string, params
 
 Update sends PATCH /v1/agent/agents/\{agent\_id\}/config.
 
-Patch the draft configuration section by section; omitted sections keep their value. Changes only affect live sessions after the next publish. prompt.system\_prompt is limited to 64000 tokens, 32000 when llm.model is google/gemma\-4\-26b\-a4b\-it or the agent runs realtime\-1\-mini in realtime mode \(422 beyond\); keeping it under 2000 tokens is recommended for latency and cost. voice.voice\_id accepts any public voice model id. voice.speaking\_language accepts any of the 52 supported ISO 639\-1 codes \(the same set the console offers, see the Voice & language docs\); anything else is 422. voice.expressive \(default true\) enables richer expressive delivery \(emotion steering, laughter and sounds, pauses\); off keeps the standard delivery. The asr section configures speech recognition. asr.model picks the model when voice.engine is fish\_tts: fish\_audio:transcribe\-stream\-2 or fish\_audio:transcribe\-stream\-1 \(Fish realtime recognition, which also decides end of turn and whether the caller is interrupting\), or deepgram:nova\-3. Under live3, speech recognition is managed automatically by the platform. Its former id fish\_audio:transcribe\-1\-pro\-realtime is still accepted and reads back as fish\_audio:transcribe\-stream\-1. asr.multilingual \(default false\) lets recognition follow callers who switch language mid\-call, off tells the recognizer to expect voice.speaking\_language \(models other than deepgram:nova\-3 may still transcribe clear speech in another language\). asr.strict\_language \(default false\) enforces voice.speaking\_language whatever asr.multilingual says: speech recognized as another language reaches the agent as \[unintelligible speech\]. Language is detected per utterance, so a short or heavily accented phrase in the speaking language can occasionally be detected as another language and replaced too. Only enable it when you explicitly need to stop the agent from understanding other languages. asr.keyterms is a recognition vocabulary of up to 50 plain terms \(brand names, product terms, personal names\), each at most 100 characters with no commas or semicolons. \[\] clears it and 20\-50 focused terms work best. voice.background\_sound sets a looping ambience the worker mixes under the agent's voice: preset is off \(default\) or one of office, call\_center, restaurant, cafe, city\_street, phone\_line, phone\_line\_digital, custom. volume \(0\-1, default 0.15\) is the ambience's gain relative to the voice. custom\_asset\_id names a clip uploaded through POST /v1/agent/background\-sounds; required with preset: "custom", refused otherwise \(422\). Replaces the whole object; an explicit null resets it to off. tool\_ids and knowledge\_source\_ids replace their attachment lists wholesale and every id must resolve, else 422. The knowledge\_sources list a config read returns under knowledge\_base is read\-only \(422 if sent\): drop it before sending a read knowledge\_base back. llm.custom points the agent at your own OpenAI\-compatible endpoint; mutually exclusive with llm.model, cleared with an explicit null. Its response\_timeout\_ms \(1000\-60000, default 10000 ms, i.e. 10 seconds, when not set\) is how long each request waits for the endpoint to start its response; omitted, the stored value is kept. llm.fallback sets what the agent tries after its model fails: platform \(default\), manual \(models in order, 1 to 3\) or off. In manual, each model and primary \(the agent's own model\) take optional ttft\_timeout\_ms \(500\-30000, default 5000 ms, i.e. 5 seconds, when not set\) and total\_timeout\_ms \(1000\-120000, at least ttft\_timeout\_ms when both are set, no limit when not set\), and the first model can set parallel.kick\_in\_ms \(300\-10000, default 1500\) to run alongside the agent's own model.
+Patch the draft configuration section by section; omitted sections keep their value. Changes only affect live sessions after the next publish. prompt.system\_prompt is limited to 64000 tokens, fewer on a model that lists a smaller max\_system\_prompt\_tokens \(see List LLM Models\), and 32000 when the agent runs realtime\-1\-mini in realtime mode \(422 beyond\). Keeping it under 2000 tokens is recommended for latency and cost. voice.voice\_id accepts any public voice model id. voice.speaking\_language accepts any of the 52 supported ISO 639\-1 codes \(the same set the console offers, see the Voice & language docs\); anything else is 422. voice.expressive \(default true\) enables richer expressive delivery \(emotion steering, laughter and sounds, pauses\); off keeps the standard delivery. The asr section configures speech recognition. asr.model picks the model when voice.engine is fish\_tts: fish\_audio:transcribe\-stream\-2 or fish\_audio:transcribe\-stream\-1 \(Fish realtime recognition, which also decides end of turn and whether the caller is interrupting\), or deepgram:nova\-3. Under live3, speech recognition is managed automatically by the platform. Its former id fish\_audio:transcribe\-1\-pro\-realtime is still accepted and reads back as fish\_audio:transcribe\-stream\-1. asr.multilingual \(default false\) lets recognition follow callers who switch language mid\-call, off tells the recognizer to expect voice.speaking\_language \(models other than deepgram:nova\-3 may still transcribe clear speech in another language\). asr.strict\_language \(default false\) enforces voice.speaking\_language whatever asr.multilingual says: speech recognized as another language reaches the agent as \[unintelligible speech\]. Language is detected per utterance, so a short or heavily accented phrase in the speaking language can occasionally be detected as another language and replaced too. Only enable it when you explicitly need to stop the agent from understanding other languages. asr.keyterms is a recognition vocabulary of up to 50 plain terms \(brand names, product terms, personal names\), each at most 100 characters with no commas or semicolons. \[\] clears it and 20\-50 focused terms work best. voice.background\_sound sets a looping ambience the worker mixes under the agent's voice: preset is off \(default\) or one of office, call\_center, restaurant, cafe, city\_street, phone\_line, phone\_line\_digital, custom. volume \(0\-1, default 0.15\) is the ambience's gain relative to the voice. custom\_asset\_id names a clip uploaded through POST /v1/agent/background\-sounds; required with preset: "custom", refused otherwise \(422\). Replaces the whole object; an explicit null resets it to off. tool\_ids and knowledge\_source\_ids replace their attachment lists wholesale and every id must resolve, else 422. The knowledge\_sources list a config read returns under knowledge\_base is read\-only \(422 if sent\): drop it before sending a read knowledge\_base back. llm.custom points the agent at your own OpenAI\-compatible endpoint; mutually exclusive with llm.model, cleared with an explicit null. Its response\_timeout\_ms \(1000\-60000, default 10000 ms, i.e. 10 seconds, when not set\) is how long each request waits for the endpoint to start its response; omitted, the stored value is kept. llm.fallback sets what the agent tries after its model fails: platform \(default\), manual \(models in order, 1 to 3\) or off. In manual, each model and primary \(the agent's own model\) take optional ttft\_timeout\_ms \(500\-30000, default 5000 ms, i.e. 5 seconds, when not set\) and total\_timeout\_ms \(1000\-120000, at least ttft\_timeout\_ms when both are set, no limit when not set\), and the first model can set parallel.kick\_in\_ms \(300\-10000, default 1500\) to run alongside the agent's own model.
 
 The response is the draft as stored, which can differ from the request: \- Every field comes back. Omitted fields keep their value or default. \- asr.keyterms and voice.pronunciation\_dictionary\_ids are trimmed and de\-duplicated in order. tool\_ids is de\-duplicated in order. \- A tool that was archived drops out of tool\_ids at the next tools write. \- conversation.interruption\_ignore\_phrases collapses inner spaces and drops case\-insensitive duplicates. \- conversation.timezone, transfer phone numbers and transfer text fields are trimmed. \- conversation.eagerness and conversation.response\_wait\_ms move together. The wait wins when both are sent, and the tier is derived from it. \- conversation.response\_max\_wait\_ms: 0 reads back as null \(automatic\). \- conversation.backchannel keeps the fields you omit. strength: null goes back to the speech engine's own setting. \- conversation.reengage keeps the fields you omit, and conversation.reengage.schedule reads back as conversation.reengage.steps. \- conversation also returns reengage\_enabled, copied from reengage.enabled. It is deprecated. \- knowledge\_base.enabled becomes true when you attach sources and omit it. \- llm.custom.base\_url drops a trailing / and /chat/completions. llm.custom.model is trimmed. Setting llm.custom resets llm.model to the platform default. \- Secrets read back as has\_secret, and llm.custom.api\_key as null. \- voice.voice\_id reads back as the name while the agent speaks one of the live3 voices. Switching voice.engine to fish\_tts returns it to the agent's Voice Library voice, and switching back to live3 restores the name. A new agent, and one still on the default voice when it switches to live3, starts on clara. \- voice.live3\_voice is deprecated and mirrors that name capitalized \(Clara\), null when voice.voice\_id is a Voice Library voice. \- voice also returns keyterms, multilingual\_asr and asr\_model copied from asr. They are deprecated. \- config\_hash and updated\_at are set by the server.
 
@@ -520,7 +557,7 @@ func (s *AgentsIntegrationsConnectionsService) Create(ctx context.Context, param
 
 Create sends POST /v1/agent/integration\-connections.
 
-Connect a provider with a token you paste: Cal.com or Calendly. Fish checks the token with the provider first, read\-only, and stores it encrypted only if the check passes. The connection is created in the default workspace of the API key's owner and comes back without the token.
+Connect a provider with a token you paste: Cal.com or Calendly. Fish checks the token with the provider first, read\-only, and stores it encrypted only if the check passes. The connection is created in workspace\_id, or in the default workspace of the API key's owner when you leave it out, and comes back without the token. A workspace\_id that is not one of your team's returns 404.
 
 Only providers that take a token can be created here: Cal.com and Calendly. Google Calendar connects through OAuth; connect it in the dashboard \(asking for it here returns 422 with reason oauth\_provider\). A provider\_key Fish does not know also returns 422, as does a token the provider refuses: the response carries reason \(for example not\_connected or missing\_scope\) and a message you can show.
 
@@ -618,7 +655,7 @@ func (s *AgentsIntegrationsProvidersService) List(ctx context.Context, opts ...R
 
 List sends GET /v1/agent/integration\-providers.
 
-List the third\-party providers an agent can connect to \(calendars today\): how each one authenticates, what the token form asks for, the tools it adds to an agent and the options it offers. A provider with a credential takes a pasted token; one without it connects through OAuth in the dashboard. The catalogue is short, so it comes back in one page: has\_more is always false.
+List the third\-party providers an agent can connect to: how each one authenticates, what the token form asks for, the tools it adds to an agent and the options it offers. A provider with a credential takes a pasted token; one without it connects in the dashboard, through OAuth or, for a remote MCP server \(auth\_kind mcp\), by its address. An MCP server lists its own tools, so tools is empty for it here. The catalogue is short, so it comes back in one page: has\_more is always false.
 
 <a id="AgentsIntegrationsService"></a>
 ## type AgentsIntegrationsService
@@ -1068,6 +1105,8 @@ Publishing copies the draft as it is stored. It does not change any field. Write
 
 The body is optional: \- expected\_config\_hash publishes only while the draft still has that config\_hash. Take it from Get Draft Config or Update Draft Config. On a mismatch the call returns 409 with reason: "draft\_changed" and the draft's current config\_hash. Nothing is written. \- config applies draft changes first, in the same shape as Update Draft Config. The changes and the publish are one atomic step. If either fails, the draft stays as it was. \- With both, expected\_config\_hash is checked against the draft before config is applied. \- version\_title and version\_description label a new version.
 
+An agent whose voice.engine is live3 with voice.live3\_fallback none is not published when live3 cannot run its draft: 422 with reason: "live3\_setup\_unsupported" when the language is not one live3 speaks, one of live3's own voices meets a language other than English, or the voice is no Voice Library voice or clone of the workspace. mismatches lists each one as \{reason, detail, message\}. Nothing is written.
+
 <a id="AgentsService.TestCustomLLM"></a>
 ### func \(\*AgentsService\) TestCustomLLM
 
@@ -1122,15 +1161,19 @@ Start a conversation session with an agent and receive a join token for the sess
 
 This call only issues the join token. The conversation starts when a client \(the web SDK or the widget\) joins with it, so create a session when a user starts a call, one per call. A session that no client joins before expires\_at ends as failed.
 
-language \(and overrides.language\) accepts en, ja, zh, ko, es, fr, de, pt, it, nl; anything else is 422. Omit it to use the agent's configured speaking language.
+overrides is the agent config this session runs instead of the published one, in the shape of PATCH /v1/agent/agents/\{agent\_id\}/config with the same rules: each section sent is laid over the published config, and a field left out keeps the agent's value. A session can override prompt, voice, asr, conversation, guardrails, context, llm and tools.system\_tools. variables, analysis, webhooks, knowledge\_base and the other tools fields are a 422: code that runs after the call reads them from the published version. Sending only prompt.first\_message speaks it as a fixed opener, only prompt.first\_message\_prompt generates the opener.
 
-overrides.asr.model picks the speech recognition model for this session, nested like the agent config's asr section and with the same values as asr.model. It needs an API key.
+With an API key every section is open. Overriding llm.custom, llm.fallback or conversation.transfer\_destinations also needs the agents:write scope, else 403. Without credentials only voice.voice\_id and voice.speaking\_language can be overridden, each while the agent's overrides\_allowed has voice\_id or language, and record\_audio and llm\_extra\_body are a 400.
 
-overrides.llm.fallback replaces the agent's llm.fallback for this session, with the same shape and rules; each custom model needs its api\_key. It needs an API key and llm.fallback in the agent's overrides\_allowed.
+The flat fields from before \(system\_prompt, first\_message\*, voice\_id, language\) and the top\-level timezone, record\_audio and context are deprecated and still accepted. One of them sent with the section it belongs to is a 422.
+
+The session detail returns the overrides the session ran with.
+
+An agent whose voice.engine is live3 with voice.live3\_fallback none answers 422 with reason: "live3\_setup\_unsupported" when live3 cannot run the session with its overrides applied: a language live3 does not speak, one of live3's own voices with a language other than English, or a voice that is no Voice Library voice or clone of the workspace. mismatches lists each one as \{reason, detail, message\}. Nothing is started.
 
 When every concurrent line of your team is in use the answer is 429 with code: concurrency\_limit\_exceeded, a retry\_after in seconds and a Retry\-After header. The limit of a pay as you go team grows with its total top\-ups, and burst admits sessions above it.
 
-When the session has no voice it can speak the answer is 422 with code: voice\_unavailable: the agent's voice was deleted from the Voice Library or taken down since it was saved, or overrides.voice\_id names a voice the agent's workspace cannot use. Select another voice.
+When the session has no voice it can speak the answer is 422 with code: voice\_unavailable: the agent's voice was deleted from the Voice Library or taken down since it was saved, or overrides.voice.voice\_id names a voice the agent's workspace cannot use. Select another voice.
 
 <a id="AgentsSessionsService.Delete"></a>
 ### func \(\*AgentsSessionsService\) Delete
@@ -1780,6 +1823,8 @@ The response is version \(the live version, is\_live: true\), previous\_version\
 The body is optional: \- expected\_live\_version switches only while that is the live version number. Take it from List Agent Versions. Otherwise the call returns 409 with reason: "live\_changed" and live\_version\_number. Nothing is written. \- reason is stored on the deployment record.
 
 409 with reason: "missing\_references" means the target version uses something that no longer exists: a knowledge source's pinned revision or an integration connection \(deleted\). A deleted knowledge source does not block the rollback: the version keeps using it until the next publish. missing lists each as \{type, id\}. Restore it or choose another version; the live version stays.
+
+422 with reason: "live3\_setup\_unsupported" means the target version's voice.engine is live3 with voice.live3\_fallback none and live3 cannot run it: a language live3 does not speak, one of live3's own voices with a language other than English, or a voice that is no longer a Voice Library voice or clone of the workspace. mismatches lists each one as \{reason, detail, message\}. The live version stays.
 
 <a id="AgentsVersionsService.Update"></a>
 ### func \(\*AgentsVersionsService\) Update
