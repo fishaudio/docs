@@ -8582,6 +8582,9 @@ in a task from ``session.started`` on, and fills gaps in it with silence
 unless you turned that off. When the source ends, the session closes
 normally and the loop ends after the server's last events.
 
+Cancelling a call that sends, or a timeout around it, does not take back a
+message it has begun to send. A call still waiting for its turn sends nothing.
+
 ``aclose()`` ends the session at once, and so does leaving an
 ``async with`` block (a bare ``break`` does not, so use ``async with``),
 and cancelling the task that reads: the ``CancelledError`` is raised
@@ -8743,6 +8746,8 @@ sends it again.
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")  # a Scoped key with tokens:mint
     minted = client.auth.tokens.create(
         scopes=["stt:write"],
@@ -8810,6 +8815,8 @@ sends it again.
 **Example**:
 
     ```python
+    from fishaudio import AsyncFishAudio
+
     client = AsyncFishAudio(api_key="...")  # a Scoped key with tokens:mint
     minted = await client.auth.tokens.create(
         scopes=["stt:write"],
@@ -9253,6 +9260,8 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")
 
     # List your own voices, one page at a time
@@ -9307,6 +9316,8 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")
     voice = client.voices.get("voice_id_here")
     print(voice.title, voice.description)
@@ -9369,6 +9380,8 @@ before you create it again, or you may get two."
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")
 
     with open("voice1.wav", "rb") as f1, open("voice2.wav", "rb") as f2:
@@ -9425,6 +9438,8 @@ safe."
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")
     client.voices.update(
         "voice_id_here",
@@ -9465,6 +9480,8 @@ returns 404 if it was."
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")
     client.voices.delete("voice_id_here")
     ```
@@ -9734,6 +9751,9 @@ Closing cancels the task that reads the audio stream and closes the stream
 if it is an async generator. Up to 256 events are buffered for a consumer
 that reads slowly; beyond that the session stops reading from the server
 until the consumer catches up.
+
+Cancelling a call that sends, or a timeout around it, does not take back a
+message it has begun to send. A call still waiting for its turn sends nothing.
 
 Read the events from one task at a time: a read started while another is
 waiting raises ``RuntimeError``. A read that was cancelled (for example by
@@ -10147,8 +10167,8 @@ send it again below the SDK.
 
   TTSTimestampResult with the complete audio, the timing of each word
   in seconds from the start of the audio, and the audio duration.
-  When the API has no timings for the text (for example text without
-  words), `segments` is empty and `duration` is None.
+  When the API has no timings for the text (for example only a sound
+  tag), `segments` is empty and `duration` is None.
   
 
 **Raises**:
@@ -10230,7 +10250,7 @@ Perfect for conversational AI, live captioning, and streaming applications.
   emit a FutureWarning.
 - `max_workers` - ThreadPoolExecutor workers for concurrent sender
 - `ws_options` - WebSocket connection options for configuring timeouts, message size limits, etc.
-  Useful for long-running generations that may exceed default timeout values.
+  For example, a longer wait for the answer to a keepalive ping.
   See WebSocketOptions class for available parameters.
 - `auto_flush` - When the text sent so far ends a sentence and text_stream
   then gives nothing for 300 ms, send one FlushEvent, so the
@@ -10306,6 +10326,8 @@ Perfect for conversational AI, live captioning, and streaming applications.
             f.write(audio_chunk)
 
     # With references parameter
+    with open("reference.wav", "rb") as f:
+        audio_bytes = f.read()
     with open("output.mp3", "wb") as f:
         for audio_chunk in client.tts.stream_websocket(
             text_generator(),
@@ -10313,8 +10335,8 @@ Perfect for conversational AI, live captioning, and streaming applications.
         ):
             f.write(audio_chunk)
 
-    # With WebSocket options for long-running generations
-    # Useful if you're generating very long responses that may take >20 seconds
+    # With WebSocket options: wait up to 60 seconds for the answer to a
+    # keepalive ping
     ws_options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
     with open("output.mp3", "wb") as f:
         for audio_chunk in client.tts.stream_websocket(
@@ -10653,8 +10675,8 @@ send it again below the SDK.
 
   TTSTimestampResult with the complete audio, the timing of each word
   in seconds from the start of the audio, and the audio duration.
-  When the API has no timings for the text (for example text without
-  words), `segments` is empty and `duration` is None.
+  When the API has no timings for the text (for example only a sound
+  tag), `segments` is empty and `duration` is None.
   
 
 **Raises**:
@@ -10739,7 +10761,7 @@ Perfect for conversational AI, live captioning, and streaming applications.
   retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
   emit a FutureWarning.
 - `ws_options` - WebSocket connection options for configuring timeouts, message size limits, etc.
-  Useful for long-running generations that may exceed default timeout values.
+  For example, a longer wait for the answer to a keepalive ping.
   See WebSocketOptions class for available parameters.
 - `auto_flush` - When the text sent so far ends a sentence and text_stream
   then gives nothing for 300 ms, send one FlushEvent, so the
@@ -10797,51 +10819,53 @@ Perfect for conversational AI, live captioning, and streaming applications.
         yield "async streaming!"
 
     # Simple usage with defaults
-    async with aiofiles.open("output.mp3", "wb") as f:
+    with open("output.mp3", "wb") as f:
         async for audio_chunk in client.tts.stream_websocket(text_generator()):
-            await f.write(audio_chunk)
+            f.write(audio_chunk)
 
     # With format and speed parameters
-    async with aiofiles.open("output.wav", "wb") as f:
+    with open("output.wav", "wb") as f:
         async for audio_chunk in client.tts.stream_websocket(
             text_generator(),
             format="wav",
             speed=1.3
         ):
-            await f.write(audio_chunk)
+            f.write(audio_chunk)
 
     # With reference_id parameter
-    async with aiofiles.open("output.mp3", "wb") as f:
+    with open("output.mp3", "wb") as f:
         async for audio_chunk in client.tts.stream_websocket(text_generator(), reference_id="your_model_id"):
-            await f.write(audio_chunk)
+            f.write(audio_chunk)
 
     # With references parameter
-    async with aiofiles.open("output.mp3", "wb") as f:
+    with open("reference.wav", "rb") as f:
+        audio_bytes = f.read()
+    with open("output.mp3", "wb") as f:
         async for audio_chunk in client.tts.stream_websocket(
             text_generator(),
             references=[ReferenceAudio(audio=audio_bytes, text="sample")]
         ):
-            await f.write(audio_chunk)
+            f.write(audio_chunk)
 
-    # With WebSocket options for long-running generations
-    # Useful if you're generating very long responses that may take >20 seconds
+    # With WebSocket options: wait up to 60 seconds for the answer to a
+    # keepalive ping
     ws_options = WebSocketOptions(keepalive_ping_timeout_seconds=60.0)
-    async with aiofiles.open("output.mp3", "wb") as f:
+    with open("output.mp3", "wb") as f:
         async for audio_chunk in client.tts.stream_websocket(
             text_generator(),
             ws_options=ws_options
         ):
-            await f.write(audio_chunk)
+            f.write(audio_chunk)
 
     # Parameters override config values
     config = TTSConfig(format="mp3", latency="balanced")
-    async with aiofiles.open("output.wav", "wb") as f:
+    with open("output.wav", "wb") as f:
         async for audio_chunk in client.tts.stream_websocket(
             text_generator(),
             format="wav",  # Parameter wins
             config=config
         ):
-            await f.write(audio_chunk)
+            f.write(audio_chunk)
     ```
 
 <a id="fishaudio.resources.asr"></a>
@@ -10946,6 +10970,8 @@ is safe, but may bill it twice."
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")
 
     with open("audio.mp3", "rb") as f:
@@ -11232,10 +11258,12 @@ is safe, but may bill it twice."
 **Example**:
 
     ```python
+    from fishaudio import AsyncFishAudio
+
     client = AsyncFishAudio(api_key="...")
 
-    async with aiofiles.open("audio.mp3", "rb") as f:
-        audio_bytes = await f.read()
+    with open("audio.mp3", "rb") as f:
+        audio_bytes = f.read()
 
     result = await client.asr.transcribe(
         audio=audio_bytes, model="transcribe-2-pro"
@@ -11469,6 +11497,8 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")
     credits = client.account.get_credits()
     print(f"Available credits: {float(credits.credit)}")
@@ -11507,6 +11537,8 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")
     package = client.account.get_package()
     print(f"Balance: {package.balance}/{package.total}")
@@ -11565,6 +11597,8 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
 **Example**:
 
     ```python
+    from fishaudio import FishAudio
+
     client = FishAudio(api_key="...")  # a key with billing:read
     usage = client.account.get_billing_usage()  # 30 UTC days up to today
     if usage.summary.cost_usd is not None:
@@ -11613,6 +11647,8 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
 **Example**:
 
     ```python
+    from fishaudio import AsyncFishAudio
+
     client = AsyncFishAudio(api_key="...")
     credits = await client.account.get_credits()
     print(f"Available credits: {float(credits.credit)}")
@@ -11651,6 +11687,8 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
 **Example**:
 
     ```python
+    from fishaudio import AsyncFishAudio
+
     client = AsyncFishAudio(api_key="...")
     package = await client.account.get_package()
     print(f"Balance: {package.balance}/{package.total}")
@@ -11709,6 +11747,8 @@ Sent again after a lost connection, 408, 429 or 5xx, at most
 **Example**:
 
     ```python
+    from fishaudio import AsyncFishAudio
+
     client = AsyncFishAudio(api_key="...")  # a key with billing:read
     usage = await client.account.get_billing_usage()  # 30 UTC days up to today
     if usage.summary.cost_usd is not None:
