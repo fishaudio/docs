@@ -68,7 +68,7 @@ Response: JSON `{ candidates: VoiceDesignCandidate[] }`. Each candidate includes
 | `num_step` | int | 32 | Diffusion steps. Range: 1 to 128. |
 | `guidance_scale` | number | 2.0 | Prompt guidance. Must be at least 0. |
 | `instruct_guidance_scale` | number | 0.0 | Instruction guidance. Must be at least 0. |
-| `seed` | int \| null | null | Optional deterministic seed for candidate generation. |
+| `seed` | int \| null | null | Optional seed. Does not guarantee the same candidate. |
 
 Do **not** send MessagePack, multipart form data, inline reference audio, or service-internal fields such as `features`, `features_json_file`, or `include_audio_base64`.
 
