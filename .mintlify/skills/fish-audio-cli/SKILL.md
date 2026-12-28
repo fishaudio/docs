@@ -208,6 +208,8 @@ fa asr --live meeting.mp3 --use-api-key --jsonl
 ### Outbound campaigns
 
 - Use `fa agent campaign list --json`, then `fa agent call list --campaign-id CAMPAIGN_ID --json` for placed calls. Treat contacts, CSV exports and do-not-call entries as private.
+- Read `fa agent campaign report CAMPAIGN_ID --json` for contact counts and funnel steps. `outcomes.outdated` estimates the cost for eligible past calls across the whole campaign. Never start re-evaluation to get an estimate. Check `outcomes_judging` with `fa agent campaign get CAMPAIGN_ID --json` before treating counts as final.
+- Use `--outcome` for an exact result or `--funnel-step` for that stage and later stages in the same funnel on `campaign contacts` or `campaign export`. Use IDs from the report. Combined filters intersect.
 - Create a draft with a unique `--idempotency-key`. Retry only with the same key and body within 24 hours. Confirm team, recipients, consent and charges before adding contacts, starting or resuming calls. Active campaigns can dial new contacts immediately.
 - Obtain explicit approval before using `--yes`. Stopping is permanent. Removing do-not-call entries allows dialing again. Use `fa agent do-not-call list --json` to review the workspace list.
 - Capture `--json` even on exit `1`. Check `rejected` or `invalid` for partially applied batches and `pause_reason` if the campaign remains paused. Never retry a batch blindly.
