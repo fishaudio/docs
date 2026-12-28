@@ -1,6 +1,6 @@
 ---
 name: fish-audio-agents
-description: Build, publish, and talk to a Fish Audio voice agent through the Agents API (`/v1/agent`). Use when the user wants to create a voice agent, give it a phone number, put it on a web page, or read back its calls. For text-to-speech or speech-to-text alone, use the `fish-audio-sdk` or `fish-audio-api` skill instead.
+description: Build, publish, and talk to a Fish Audio voice agent through the Agents API (`/v1/agent`). One account and one API key cover listening, thinking (the LLM), and speaking. Use when the user wants to create a voice agent, give it a phone number, put it on a web page, or read back its calls. For text-to-speech or speech-to-text alone, use the `fish-audio-sdk` or `fish-audio-api` skill instead.
 ---
 
 # Fish Audio Agents Skill
