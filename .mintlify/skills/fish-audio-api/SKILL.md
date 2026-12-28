@@ -72,8 +72,8 @@ Conversations that listen and speak at once: `https://docs.fish.audio/features/f
 | Transcribe a recording | `transcribe-2-pro` |
 | Transcribe live audio | `transcribe-stream-2` |
 
-- `s2.1-pro` and `s2-pro` are earlier models. `s1` is deprecated: it retires on December 31, 2026, and is then served by `s3-pro` (`https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1.md`).
-- A missing or misspelled `model` is not an error. Speech falls back to `s3-pro`; a recording falls back to `transcribe-1` through December 31, 2026, and to `transcribe-2-pro` after that; live transcription falls back to `transcribe-stream-1`. Each is billed as the model that served it.
+- `s2.1-pro` and `s2-pro` are earlier models. `s1` was retired on December 31, 2026, and its requests are served by `s3-pro` (`https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1.md`).
+- A missing or misspelled `model` is not an error. Speech falls back to `s3-pro`; a recording falls back to `transcribe-2-pro` (`transcribe-1` was retired on December 31, 2026); live transcription falls back to `transcribe-stream-1`. Each is billed as the model that served it.
 - Speech is billed per UTF-8 byte of `text`, tags included: an English letter is 1 byte, a Chinese, Japanese or Korean character 3. A pronunciation alias is billed as the text that replaces the word. `s3-pro` is $15 and `drama-3` $50 per million bytes. Current prices, transcription prices and limits: `https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits.md`. State the expected cost before you generate a large amount of speech.
 
 ## Expression
@@ -106,7 +106,7 @@ Add `"reference_id": "<voice id>"` to choose a voice. Find one with `GET /model?
 - A voice from a clip, once → `POST /v1/tts` with a **MessagePack** body and `references`: the audio is raw bytes, and a base64 string in JSON gets a `400`.
 - A voice to reuse → `POST /model` with `multipart/form-data`, then its `_id` as `reference_id`.
 - A voice from a description, with no clip → `POST /v1/voice-design`.
-- Dialogue → `reference_id` as an array, and `<|speaker:0|>`, `<|speaker:1|>` in `text`. Not on `s1`.
+- Dialogue → `reference_id` as an array, and `<|speaker:0|>`, `<|speaker:1|>` in `text`.
 - A transcript → `POST /v1/asr` with `multipart/form-data` (or MessagePack; no base64 JSON).
 - Live transcription → `/v1/asr/realtime`, with the `model` header from a server or `?model=transcribe-stream-2` in the URL from a browser.
 - Every frame of `/v1/tts/live` is binary MessagePack. The closing event is `stop`, not `close`.

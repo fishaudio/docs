@@ -28,7 +28,7 @@ if err := os.WriteFile("order.wav", audio, 0o644); err != nil {
 }
 ```
 
-- Models: `ModelS3Pro` (default), `ModelS3ProFree`, `ModelDrama3`, `ModelS21Pro`, `ModelS2Pro`, `ModelS1` (deprecated).
+- Models: `ModelS3Pro` (default), `ModelS3ProFree`, `ModelDrama3`, `ModelS21Pro`, `ModelS2Pro`, `ModelS1` (S1 is retired; served by `s3-pro`).
 - `ReferenceID` is one voice. For a dialogue with several voices, send the request yourself (`fish-audio-api` skill).
 
 Write chunks as they arrive:
