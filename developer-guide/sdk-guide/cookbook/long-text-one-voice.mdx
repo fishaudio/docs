@@ -86,14 +86,14 @@ print("Wrote audiobook.wav")
 ```javascript JavaScript
 // Save as audiobook.mjs: top-level await needs an ES module
 import { FishAudioClient } from "fish-audio";
-import { writeFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 
 const VOICE_ID = "933563129e564b19a115bedd57b7406a"; // Sarah; replace with your voice
 const MAX_CHARS = 3000; // per request
 const PAUSE_SECONDS = 0.5; // between chunks
 const SAMPLE_RATE = 44100;
 
-// For your own text: await readFile("book.txt", "utf8"), from node:fs/promises
+// For your own text: import readFile too, and use await readFile("book.txt", "utf8")
 const text = `The lighthouse had been dark for eleven years when Ines first rowed out to it.
 
 She climbed the stair with a lantern in one hand. At the top she found a desk, a bed, and a window full of sea.
@@ -136,10 +136,15 @@ function wavHeader(dataBytes) {
 
 const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
 const pause = Buffer.alloc(Math.floor(SAMPLE_RATE * PAUSE_SECONDS) * 2);
-const audio = [];
+const out = await open("audiobook.wav", "w");
+await out.write(Buffer.alloc(44)); // room for the header
+let dataBytes = 0;
 
 for (const chunk of splitText(text, MAX_CHARS)) {
-  if (audio.length > 0) audio.push(pause);
+  if (dataBytes > 0) {
+    await out.write(pause);
+    dataBytes += pause.length;
+  }
   const stream = await client.textToSpeech.convert(
     {
       text: chunk,
@@ -149,11 +154,14 @@ for (const chunk of splitText(text, MAX_CHARS)) {
     },
     "s3-pro"
   );
-  for await (const bytes of stream) audio.push(Buffer.from(bytes));
+  for await (const bytes of stream) {
+    await out.write(bytes);
+    dataBytes += bytes.length;
+  }
 }
 
-const pcm = Buffer.concat(audio);
-await writeFile("audiobook.wav", Buffer.concat([wavHeader(pcm.length), pcm]));
+await out.write(wavHeader(dataBytes), 0, 44, 0); // now the size is known
+await out.close();
 console.log("Wrote audiobook.wav");
 ```
 </CodeGroup>
@@ -164,6 +172,7 @@ console.log("Wrote audiobook.wav");
 - **Keep the model and settings the same,** `speed` and `volume` included.
 - **Redo one chunk, not the book.** Save the audio of each chunk, and send only the one you want to change.
 - **Join raw PCM.** WAV and MP3 responses each carry their own file headers.
+- **Write one file per chapter for a long book.** A WAV file holds up to 4 GB, about 13 hours of audio at these settings.
 
 ## Related
 

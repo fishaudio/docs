@@ -60,7 +60,16 @@ SPECS = [
     {
         "slug": "long-text-one-voice",
         "path": f"{COOKBOOK}/long-text-one-voice.mdx",
-        "cases": [{"name": "chunks to one WAV", "block": 0, "file": ("audiobook.wav", "wav")}],
+        "cases": [
+            {
+                "name": "chunks to one WAV",
+                "block": 0,
+                "file": ("audiobook.wav", "wav"),
+                # One request per paragraph, so that the joining runs too.
+                "subs": {"MAX_CHARS = 3000": "MAX_CHARS = 50"},
+                "postamble": "assert len(split_text(text, MAX_CHARS)) == 3",
+            }
+        ],
     },
     {
         "slug": "instant-voice-cloning",
