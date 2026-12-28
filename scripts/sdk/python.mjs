@@ -5,6 +5,7 @@
 
 import {
   WEBHOOK,
+  described,
   methodNames,
   namespaces,
   pascal,
@@ -209,7 +210,13 @@ export const entry = (name, text) => {
 
 // --- fishaudio.types.agents ----------------------------------------------
 
-const describe = f => (f.description ? `\n${docstring(f.description, 4)}` : "");
+const DEPRECATED = ["Deprecated.", /^Deprecated\b/m];
+const describe = f => {
+  const text = described(f, ...DEPRECATED);
+  return text ? `\n${docstring(text, 4)}` : "";
+};
+// A released type under its former name.
+const alias = ([old, now]) => `${old} = ${now}\n${docstring(`Deprecated: use \`${now}\`.`, 0)}\n`;
 
 function responseModel(type, types) {
   unique(
@@ -347,8 +354,9 @@ function method(op, mode, types) {
 
   const describedArgs = [
     ...[...op.pathParams, ...keywords]
-      .filter(f => f.description)
-      .map(f => entry(attribute(f.name), f.description)),
+      .map(f => [f, described(f, ...DEPRECATED)])
+      .filter(([, text]) => text)
+      .map(([f, text]) => entry(attribute(f.name), text)),
     ...(op.retry === "idempotency"
       ? [
           entry(
@@ -359,8 +367,7 @@ function method(op, mode, types) {
       : []),
     "request_options: Request-level overrides",
   ];
-  const described = siblingNames(op, m => m);
-  const doc = `${wrap(described, 80)}\n\nArgs:\n${indent(describedArgs.join("\n"), 4)}`;
+  const doc = `${wrap(siblingNames(op, m => m), 80)}\n\nArgs:\n${indent(describedArgs.join("\n"), 4)}`;
 
   const table = list =>
     `{${list.map(f => `${str(f.name)}: ${attribute(f.name)}`).join(", ")}}`;
@@ -409,7 +416,8 @@ ${indent(`"""\n${escape(doc)}\n"""`, 8)}
 
 // --- files ---------------------------------------------------------------
 
-export function python(source) {
+// `released`: what has the names of the last release (released.mjs).
+export function python(source, { released = new Map() } = {}) {
   const model = methodNames(source, name => name);
   const types = new Map(model.types.map(t => [t.name, t]));
   const files = new Map();
@@ -419,14 +427,26 @@ export function python(source) {
 
   const params = withDependencies(sent, types);
   const models = withDependencies(received(model), types);
+  // A former name as a param, as a model, or both: whichever was released.
+  const former = (list, name) =>
+    list
+      .flatMap(t => (t.former ?? []).map(old => [name(old), name(t.name)]))
+      .filter(([old]) => released.has(`fishaudio.types.agents.${old}`));
+  const paramAliases = former(params, paramName);
+  const modelAliases = former(models, name => name);
+  const paramNames = [...params.map(t => paramName(t.name)), ...paramAliases.map(([old]) => old)];
   const names = [
-    ...params.map(t => paramName(t.name)),
+    ...paramNames,
     ...models.map(t => t.name),
+    ...modelAliases.map(([old]) => old),
     ...(model.webhooks.length ? [WEBHOOK.name] : []),
   ];
   unique(names);
 
-  const paramText = params.map(t => paramDict(t, types)).join("\n\n");
+  const paramText = [
+    ...params.map(t => paramDict(t, types)),
+    ...paramAliases.map(alias),
+  ].join("\n\n");
   files.set(
     "src/fishaudio/types/agents/params.py",
     `${HEADER}"""What the methods of \`\`client.agents\`\` take: plain dicts."""\n\n` +
@@ -436,6 +456,7 @@ export function python(source) {
   );
   const modelText = [
     ...models.map(t => responseModel(t, types)),
+    ...modelAliases.map(alias),
     ...(model.webhooks.length
       ? [
           `${WEBHOOK.name} = ${typeText(WEBHOOK.type(model), "response", types)}\n` +
@@ -457,9 +478,9 @@ export function python(source) {
     `${HEADER}"""Types of \`\`client.agents\`\`."""\n\n` +
       from(
         ".params",
-        params.map(t => paramName(t.name))
+        paramNames
       ) +
-      from(".responses", names.slice(params.length)) +
+      from(".responses", names.slice(paramNames.length)) +
       `\n${all(names)}`
   );
 
