@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the SDK and API skills in .mintlify/skills:
+// Checks the SDK, API and OpenAI migration skills in .mintlify/skills:
 //   - the frontmatter of each SKILL.md is plain or JSON-quoted `key: value`
 //     lines, with the folder's name and a description;
 //   - every fenced code block names its language and parses in it (Python,
@@ -57,7 +57,10 @@ const { values: args } = parseArgs({
 });
 process.chdir(args.root);
 
-const SKILLS = ["fish-audio-sdk", "fish-audio-api"];
+const WITH_REFERENCES = ["fish-audio-sdk", "fish-audio-api"];
+// One file each: what an agent needs is all in SKILL.md.
+const SINGLE_FILE = ["fish-audio-migrate-openai"];
+const SKILLS = [...WITH_REFERENCES, ...SINGLE_FILE];
 const RAW = "https://raw.githubusercontent.com/fishaudio/docs/main/";
 const DOCS = "https://docs.fish.audio/";
 const ref = process.env.SKILLS_REF || "fishaudio/docs/main";
@@ -249,11 +252,13 @@ for (const skill of SKILLS) {
     errors.push(
       `${dir}/SKILL.md: the description must have 1 to 1,024 characters`
     );
-  if (!index.includes(`${RAW}${dir}/\``))
+  const single = SINGLE_FILE.includes(skill);
+  if (!single && !index.includes(`${RAW}${dir}/\``))
     errors.push(
       `${dir}/SKILL.md: does not say where to fetch a missing reference file`
     );
-  if (files.length < 2) errors.push(`${dir}: has no reference files`);
+  if (!single && files.length < 2)
+    errors.push(`${dir}: has no reference files`);
 
   const pages = new Map(
     files.map(f => [path.join(dir, f), readFileSync(path.join(dir, f), "utf8")])
@@ -421,7 +426,7 @@ let requested = 0;
 const queue = args.offline ? [] : [...requests];
 await Promise.all(
   Array.from({ length: 8 }, async () => {
-    for (let next; (next = queue.shift());) {
+    for (let next; (next = queue.shift()); ) {
       const [address, { file, hashes }] = next;
       const target = address.replace(
         RAW,
