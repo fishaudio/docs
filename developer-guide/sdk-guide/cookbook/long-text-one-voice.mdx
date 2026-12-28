@@ -1,0 +1,181 @@
+---
+title: "Consistent voice across long text"
+sidebarTitle: "Long text in one voice"
+description: "Turn a chapter or a whole audiobook into one audio file with the same voice throughout: split long text into chunks and send the same reference_id with each"
+icon: "book-open"
+---
+
+import Prerequisites from "/snippets/prerequisites.mdx";
+
+**Pass the same `reference_id` on every request.** That keeps one voice from the first line to the last, however many requests the text takes. Without it, each request can speak in a different voice.
+
+| Your text | Requests | What to do |
+| --- | --- | --- |
+| A page or a chapter | One | Send the whole text. The API splits it and returns one continuous recording. |
+| A book, or parts you want to redo on their own | One per chunk | Split at paragraph breaks and join the audio, as in the recipe below. |
+
+## Prerequisites
+
+<Prerequisites />
+
+You also need a voice: a [Voice Library](/overview/platform) voice, or [your own](/features/voice-cloning). The recipe uses Sarah, a public library voice.
+
+## Recipe
+
+The recipe groups paragraphs into chunks, generates each one with the same voice, model, and settings, and writes one WAV file with a short pause between chunks.
+
+Install the SDK first: `pip install fish-audio-sdk` or `npm install fish-audio`.
+
+<CodeGroup>
+```python Python
+import re
+import wave
+
+from fishaudio import FishAudio
+from fishaudio.types import TTSConfig
+
+VOICE_ID = "933563129e564b19a115bedd57b7406a"  # Sarah; replace with your voice
+MAX_CHARS = 3000  # per request
+PAUSE_SECONDS = 0.5  # between chunks
+SAMPLE_RATE = 44100
+
+# For your own text: open("book.txt", encoding="utf-8").read()
+text = """The lighthouse had been dark for eleven years when Ines first rowed out to it.
+
+She climbed the stair with a lantern in one hand. At the top she found a desk, a bed, and a window full of sea.
+
+The logbook was still open. She sat down, found the pen, and turned to a clean page."""
+
+
+def split_text(text, max_chars):
+    """Group whole paragraphs into chunks of up to max_chars characters."""
+    chunks = []
+    for paragraph in re.split(r"\n\s*\n", text):
+        paragraph = paragraph.strip()
+        if not paragraph:
+            continue
+        if chunks and len(chunks[-1]) + 2 + len(paragraph) <= max_chars:
+            chunks[-1] += "\n\n" + paragraph
+        else:
+            chunks.append(paragraph)
+    return chunks
+
+
+client = FishAudio()  # reads FISH_API_KEY
+config = TTSConfig(format="pcm", sample_rate=SAMPLE_RATE)
+pause = b"\x00\x00" * int(SAMPLE_RATE * PAUSE_SECONDS)
+
+with wave.open("audiobook.wav", "wb") as out:
+    out.setnchannels(1)  # mono
+    out.setsampwidth(2)  # 16-bit
+    out.setframerate(SAMPLE_RATE)
+    for i, chunk in enumerate(split_text(text, MAX_CHARS)):
+        if i > 0:
+            out.writeframes(pause)
+        audio = client.tts.convert(
+            text=chunk,
+            reference_id=VOICE_ID,  # the same voice every time
+            model="s3-pro",
+            config=config,
+        )
+        out.writeframes(audio)
+
+print("Wrote audiobook.wav")
+```
+
+```javascript JavaScript
+// Save as audiobook.mjs: top-level await needs an ES module
+import { FishAudioClient } from "fish-audio";
+import { open } from "node:fs/promises";
+
+const VOICE_ID = "933563129e564b19a115bedd57b7406a"; // Sarah; replace with your voice
+const MAX_CHARS = 3000; // per request
+const PAUSE_SECONDS = 0.5; // between chunks
+const SAMPLE_RATE = 44100;
+
+// For your own text: import readFile too, and use await readFile("book.txt", "utf8")
+const text = `The lighthouse had been dark for eleven years when Ines first rowed out to it.
+
+She climbed the stair with a lantern in one hand. At the top she found a desk, a bed, and a window full of sea.
+
+The logbook was still open. She sat down, found the pen, and turned to a clean page.`;
+
+// Group whole paragraphs into chunks of up to maxChars characters.
+function splitText(text, maxChars) {
+  const chunks = [];
+  for (const part of text.split(/\n\s*\n/)) {
+    const paragraph = part.trim();
+    if (!paragraph) continue;
+    const last = chunks.length - 1;
+    if (last >= 0 && chunks[last].length + 2 + paragraph.length <= maxChars) {
+      chunks[last] += "\n\n" + paragraph;
+    } else {
+      chunks.push(paragraph);
+    }
+  }
+  return chunks;
+}
+
+// The 44-byte header of a mono, 16-bit WAV file.
+function wavHeader(dataBytes) {
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + dataBytes, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(1, 22); // mono
+  header.writeUInt32LE(SAMPLE_RATE, 24);
+  header.writeUInt32LE(SAMPLE_RATE * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34); // 16-bit
+  header.write("data", 36);
+  header.writeUInt32LE(dataBytes, 40);
+  return header;
+}
+
+const client = new FishAudioClient({ apiKey: process.env.FISH_API_KEY });
+const pause = Buffer.alloc(Math.floor(SAMPLE_RATE * PAUSE_SECONDS) * 2);
+const out = await open("audiobook.wav", "w");
+await out.write(Buffer.alloc(44)); // room for the header
+let dataBytes = 0;
+
+for (const chunk of splitText(text, MAX_CHARS)) {
+  if (dataBytes > 0) {
+    await out.write(pause);
+    dataBytes += pause.length;
+  }
+  const stream = await client.textToSpeech.convert(
+    {
+      text: chunk,
+      reference_id: VOICE_ID, // the same voice every time
+      format: "pcm",
+      sample_rate: SAMPLE_RATE,
+    },
+    "s3-pro"
+  );
+  for await (const bytes of stream) {
+    await out.write(bytes);
+    dataBytes += bytes.length;
+  }
+}
+
+await out.write(wavHeader(dataBytes), 0, 44, 0); // now the size is known
+await out.close();
+console.log("Wrote audiobook.wav");
+```
+</CodeGroup>
+
+## Keep the delivery even
+
+- **Split at paragraph breaks,** not at a fixed character count. A new request starts a new reading, so its start should be a place where a narrator would pause. A paragraph longer than `MAX_CHARS` is sent whole.
+- **Keep the model and settings the same,** `speed` and `volume` included.
+- **Redo one chunk, not the book.** Save the audio of each chunk, and send only the one you want to change.
+- **Join raw PCM.** A WAV response is a complete file with its own header, so joining WAV files byte by byte does not make one recording.
+- **Write one file per chapter for a long book.** A WAV file holds up to 4 GB, about 13 hours of audio at these settings.
+
+## Related
+
+- [Clone a voice](/features/voice-cloning)
+- [Find a voice in the Voice Library](/developer-guide/sdk-guide/cookbook/discover-library-voice)
+- [Stream TTS to a file](/developer-guide/sdk-guide/cookbook/streaming-to-file)
