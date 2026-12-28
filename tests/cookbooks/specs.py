@@ -58,6 +58,11 @@ SPECS = [
         ],
     },
     {
+        "slug": "long-text-one-voice",
+        "path": f"{COOKBOOK}/long-text-one-voice.mdx",
+        "cases": [{"name": "chunks to one WAV", "block": 0, "file": ("audiobook.wav", "wav")}],
+    },
+    {
         "slug": "instant-voice-cloning",
         "path": f"{COOKBOOK}/instant-voice-cloning.mdx",
         "cases": [
