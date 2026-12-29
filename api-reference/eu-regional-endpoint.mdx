@@ -1,0 +1,279 @@
+---
+title: "EU Regional Endpoint"
+description: "Route Fish Audio text-to-speech and batch speech-to-text inference requests to eu.api.fish.audio for processing inside the European Union."
+icon: "globe"
+iconType: "solid"
+---
+
+Use the EU regional endpoint (`https://eu.api.fish.audio`) when you want inference requests received, relayed, and served only in data centers inside the European Union.
+
+At present, there is a single data center inside the EU. Requests sent to `https://eu.api.fish.audio` are never routed or relayed outside the EU. If a requested model or endpoint is not available in the EU, or the EU data center cannot serve the request, the endpoint returns an error instead of failing over to another region.
+
+## Prerequisites
+
+- A Fish Audio API key (`sk-fish-...`). See [Get Your API Key](/developer-guide/getting-started/api-key) if you do not have one yet.
+- Sufficient API credit on your account.
+
+You use the **same API key** on `https://eu.api.fish.audio` as on `https://api.fish.audio`.
+
+## How to Use
+
+Point your inference requests (text to speech and batch speech to text) to `https://eu.api.fish.audio` instead of `https://api.fish.audio`.
+
+Keep using `https://api.fish.audio` for account, API key, voice, model, billing, and token-minting endpoints (such as `/model`, `/apikey/self`, `/v1/auth/tokens`, and `/v1/billing/usage`). Those paths are not served on the EU regional endpoint and return HTTP `404`:
+
+```json
+{
+  "status": 404,
+  "message": "This path is not served on this regional endpoint."
+}
+```
+
+### REST Examples
+
+<CodeGroup>
+
+```bash Text to Speech
+curl --fail --request POST https://eu.api.fish.audio/v1/tts \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --header "model: s3-pro" \
+  --data '{
+    "text": "Hello from the EU regional endpoint.",
+    "format": "mp3"
+  }' \
+  --output speech.mp3
+```
+
+```bash Speech to Text
+curl --fail --request POST https://eu.api.fish.audio/v1/asr \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "model: transcribe-1-pro" \
+  --form audio=@speech.mp3
+```
+
+</CodeGroup>
+
+### SDK Configuration
+
+Pass `https://eu.api.fish.audio` as the client base URL. Each SDK reads your key from `FISH_API_KEY` automatically.
+
+<Tabs>
+  <Tab title="Python">
+
+    Set `base_url` on [`FishAudio`](/api-reference/sdk/python/client#fishaudio-objects) (or `AsyncFishAudio`):
+
+    ```python
+    from pathlib import Path
+    from fishaudio import FishAudio
+
+    client = FishAudio(base_url="https://eu.api.fish.audio")
+
+    # Text to speech
+    audio = client.tts.convert(
+        text="Hello from the EU regional endpoint.",
+        model="s3-pro",
+        format="mp3",
+    )
+    Path("speech.mp3").write_bytes(audio)
+
+    # Batch speech to text
+    result = client.asr.transcribe(
+        audio=Path("speech.mp3").read_bytes(),
+        model="transcribe-1-pro",
+    )
+    print(result.text)
+    ```
+
+  </Tab>
+  <Tab title="JavaScript / TypeScript">
+
+    Set `baseUrl` on [`FishAudioClient`](/api-reference/sdk/javascript/api-reference#client):
+
+    ```typescript
+    import { FishAudioClient } from "fish-audio";
+    import { readFile, writeFile } from "node:fs/promises";
+
+    const client = new FishAudioClient({
+      baseUrl: "https://eu.api.fish.audio",
+    });
+
+    // Text to speech
+    const stream = await client.textToSpeech.convert(
+      {
+        text: "Hello from the EU regional endpoint.",
+        format: "mp3",
+      },
+      "s3-pro"
+    );
+    await writeFile("speech.mp3", stream);
+
+    // Batch speech to text
+    const audio = await readFile("speech.mp3");
+    const result = await client.speechToText.convert({
+      audio: new File([audio], "speech.mp3"),
+      model: "transcribe-1-pro",
+    });
+    console.log(result.text);
+    ```
+
+  </Tab>
+  <Tab title="Go">
+
+    Pass [`fishaudio.WithBaseURL`](/api-reference/sdk/go/client#WithBaseURL) to `fishaudio.NewClient`:
+
+    ```go
+    package main
+
+    import (
+    	"context"
+    	"fmt"
+    	"log"
+    	"os"
+
+    	fishaudio "github.com/fishaudio/fish-audio-go"
+    )
+
+    func main() {
+    	client := fishaudio.NewClient(
+    		fishaudio.WithBaseURL("https://eu.api.fish.audio"),
+    	)
+    	defer client.Close()
+
+    	ctx := context.Background()
+
+    	// Text to speech
+    	audio, err := client.TTS.Convert(ctx, &fishaudio.ConvertParams{
+    		Text:   "Hello from the EU regional endpoint.",
+    		Model:  "s3-pro",
+    		Format: "mp3",
+    	})
+    	if err != nil {
+    		log.Fatal(err)
+    	}
+    	if err := os.WriteFile("speech.mp3", audio, 0o644); err != nil {
+    		log.Fatal(err)
+    	}
+
+    	// Batch speech to text
+    	result, err := client.ASR.Transcribe(ctx, audio, &fishaudio.TranscribeParams{
+    		Model: "transcribe-1-pro",
+    	})
+    	if err != nil {
+    		log.Fatal(err)
+    	}
+    	fmt.Println(result.Text)
+    }
+    ```
+
+  </Tab>
+</Tabs>
+
+<Tip>
+  If your application both manages voices or account resources and runs
+  inference in the EU, initialize two SDK clients: one with the default
+  `https://api.fish.audio` base URL for management calls, and one with
+  `https://eu.api.fish.audio` for inference calls.
+</Tip>
+
+## Available Models
+
+The following models are currently available on `https://eu.api.fish.audio`:
+
+| Endpoint | `model` header | Notes |
+| --- | --- | --- |
+| [Text to Speech](/api-reference/endpoint/openapi-v1/text-to-speech) (`POST /v1/tts`) | [`s3-pro`](/developer-guide/models-pricing/models/s3-pro) | Recommended. Default when the `model` header is omitted. |
+| `POST /v1/tts` | [`s2.1-pro`](/developer-guide/models-pricing/models/legacy) | Legacy. |
+| `POST /v1/tts` | [`s2-pro`](/developer-guide/models-pricing/models/legacy) | Legacy. |
+| `POST /v1/tts` | [`drama-3`](/features/text-to-speech/drama-3) | Expressive speech with direction cues. |
+| [Speech to Text](/api-reference/endpoint/openapi-v1/speech-to-text) (`POST /v1/asr`) | [`transcribe-1-pro`](/developer-guide/models-pricing/models/legacy#transcribe-1) | Batch transcription up to 60 minutes, with speaker labels and audio tags. |
+| `POST /v1/asr` | [`transcribe-1`](/developer-guide/models-pricing/models/legacy#transcribe-1) | Deprecated. Current default on `/v1/asr` when the `model` header is omitted. |
+
+When you omit the `model` header:
+
+- `POST /v1/tts` defaults to `s3-pro`.
+- `POST /v1/asr` defaults to `transcribe-1`.
+
+Send the `model` header explicitly on every request (for example, `model: s3-pro` or `model: transcribe-1-pro`).
+
+## Errors and Unavailable Features
+
+### Unavailable models and endpoints (`503`)
+
+If you request a model or endpoint that is not available in the EU (or if a deployed service in the EU is temporarily unavailable, such as during maintenance), the request is not routed outside the EU. The gateway returns HTTP `503` with:
+
+- `x-fish-error-code: region_unavailable`
+- `x-fish-error-source: gateway`
+- `Retry-After: 1`
+- `x-fish-region-entry: region:all:allow:eu`
+- `x-fish-trace-id: <trace-id>`
+
+Response body:
+
+```json
+{
+  "status": 503,
+  "message": "no datacenter in an allowed region can serve this request"
+}
+```
+
+For WebSocket endpoints that are not available in the EU (such as realtime speech to text), the endpoint returns the same HTTP `503` response during the upgrade handshake and does not upgrade the connection.
+
+If an upstream service in the EU data center fails or cannot be reached, the request is still not routed outside the EU. Depending on the failure, you may receive HTTP `503`, HTTP `502` (`x-fish-error-code: upstream_connect_failed`), or the upstream `5xx` status.
+
+### Non-inference paths (`404`)
+
+Management and other non-inference paths are rejected at the edge with HTTP `404` and:
+
+```json
+{
+  "status": 404,
+  "message": "This path is not served on this regional endpoint."
+}
+```
+
+Because this response is returned before reaching the gateway, it does not include `x-fish-region-entry` or `x-fish-trace-id`. Send management requests to `https://api.fish.audio`.
+
+### Handling errors in the SDKs
+
+The official SDKs expose `x-fish-error-code` as `e.error_code` (Python), `err.errorCode` (JavaScript), and `apiErr.ErrorCode` (Go), and expose `x-fish-trace-id` for support investigations. See [Errors](/api-reference/errors#read-the-machine-code) for full status-code tables, retry guidance, and SDK exception handling.
+
+## Response Headers and Health Check
+
+### Region response header
+
+Every response that reaches the gateway on `https://eu.api.fish.audio`—including successful inference responses, the regional health check, and gateway error responses such as `503`—includes:
+
+```text
+x-fish-region-entry: region:all:allow:eu
+```
+
+Responses returned directly at the CDN edge before reaching the gateway (such as the `404` on non-inference paths) do not include this header. You can inspect response headers directly over HTTP or through the SDKs (see [Read It with the SDKs](/api-reference/observability#read-it-with-the-sdks)).
+
+### Health check
+
+Send an unauthenticated `GET` request to `/health/regional` to verify reachability of the EU regional endpoint:
+
+```bash
+curl --include https://eu.api.fish.audio/health/regional
+```
+
+A healthy response returns HTTP `200` with `x-fish-region-entry: region:all:allow:eu` and:
+
+```json
+{
+  "status": "ok",
+  "region": "eu"
+}
+```
+
+## Scope and Boundaries
+
+The EU regional endpoint is subject to the following operational boundaries:
+
+- **CDN edge TLS termination**: HTTPS connections are decrypted at the CDN edge node nearest to your client, which may be located outside the EU. The EU regional processing scope begins when the request reaches the EU data center.
+- **Single EU data center and availability**: Currently, there is one data center in the EU and no failover to data centers outside the EU. This endpoint does not promise higher availability than a single data center provides. If the EU data center or a service in it is unavailable (including during maintenance), requests fail rather than failing over outside the EU. The scope covers the European Union rather than a specific country; if additional EU data centers are added in the future, requests may be served by any data center inside the EU.
+- **Zero Data Retention (ZDR)**: The EU regional endpoint controls where inference requests are processed and does not enable Zero Data Retention or change your team's privacy settings. Data retention follows your team's ZDR configuration.
+- **Authentication and billing**: API key authentication, balance checks, and usage billing are handled by the global platform service outside the EU. The platform receives your credentials and usage metadata, not your request content (input text, input audio, or generated output).
+
+For more detailed compliance documentation, or to discuss Zero Data Retention (ZDR) and enterprise agreements, contact [support@fish.audio](mailto:support@fish.audio).
