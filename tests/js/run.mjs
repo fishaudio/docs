@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { FishAudioClient } from "fish-audio";
+import { deleteVoice, tagTitles } from "../../scripts/examples/run-examples.mjs";
 import { SPECS } from "./specs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -102,6 +103,9 @@ for (const spec of SPECS) {
     let code = blocks[c.block];
     if (code === undefined) { console.log(`FAIL  ${spec.slug}::${c.name}\n      block ${c.block} not found`); fail++; continue; }
     for (const [k, v] of Object.entries(c.subs || {})) code = code.split(k).join(v.replace("<PUBLIC_VOICE>", PUBLIC_VOICE));
+    // The title tag of the examples runner: its sweep (examples-sweep.yaml) deletes
+    // tagged voices that an interrupted run left, and a run next to this one ignores them.
+    code = tagTitles(code);
     const dir = join(RUNS, `${spec.slug}-${c.block}`);
     mkdirSync(dir, { recursive: true });
     for (const f of ["speech.wav", "reference.wav", "sample.wav"]) writeFileSync(join(dir, f), sampleWav);
@@ -165,9 +169,14 @@ for (const spec of SPECS) {
   }
   const ids = new Set([...recorded, ...unrecorded]);
   const left = [];
+  let failedDeletes = 0; // not counting the team's hourly delete quota: the sweep deletes those
+  const state = {};
   for (const id of ids) {
-    try { await client.voices.delete(id); console.log(`deleted test voice ${id}`); }
-    catch (e) { console.log(`could not delete test voice ${id}: ${e.message}`); left.push(id); }
+    const res = await deleteVoice({ _id: id }, state);
+    if (!res) { console.log(`deleted test voice ${id}`); continue; }
+    console.log(`could not delete test voice ${id}: ${res.why}`);
+    left.push(id);
+    if (!res.quota) failedDeletes++;
   }
   if (left.length || damaged.length) {
     // Write the new list next to the old one and rename it over, so the old list stays
@@ -182,5 +191,5 @@ for (const spec of SPECS) {
   if (unknownCreates) console.log(`${unknownCreates} voice(s) were created but the response had no id, so nothing was deleted for them; check the account`);
   if (damaged.length) console.log(`${damaged.length} line(s) in ${CREATED} could not be read, so no voice was deleted for them; check the account: ${damaged.join(" | ")}`);
   if (left.length) console.log(`${left.length} test voice(s) could not be deleted; ids kept in ${CREATED}: ${left.join(" ")}`);
-  process.exitCode = fail || unverified || left.length || damaged.length || unknownCreates ? 1 : 0;
+  process.exitCode = fail || unverified || failedDeletes || damaged.length || unknownCreates ? 1 : 0;
 }
