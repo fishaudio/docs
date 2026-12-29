@@ -21,7 +21,8 @@ than fails, so it's safe in CI without secrets.
 
 The JavaScript examples have their own runner, `tests/js/run.mjs`, with its specs in
 `tests/js/specs.mjs` (page, `javascript` block index, expected output file, expected
-output lines). It tests the exact `fish-audio` version in `tests/js/package.json`. It reads
+output lines). It tests the latest `fish-audio` release; the
+[Examples workflow](../../.github/workflows/examples.yaml) runs it once a day. It reads
 the key from `FISH_API_KEY`, or from a `FISH_API_KEY=` line in a `.env` file in the
 directory above the repository root (not the repository's own `.env`); with neither, it
 prints `SKIP` and exits 0. Audio outputs are decoded with `ffprobe` (from FFmpeg), which
