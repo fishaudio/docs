@@ -887,14 +887,17 @@ test("a method named in a text is written in each SDK's spelling", () => {
   }
 });
 
-// overlay.yaml writes these two bodies out, so a field the API adds to them
-// would be missing from the SDKs without a word.
-test("the single-token integration bodies leave out only the form of several fields", () => {
+// overlay.yaml writes these two bodies out, so what the API changes in them
+// would not reach the SDKs, without a word.
+test("the single-token integration bodies are the API's, without the form of several fields", () => {
   const api = JSON.parse(FILES[0]);
   const sdk = structuredClone(api);
   const found = [];
   applyOverlay(sdk, YAML.parse(FILES[1]), found);
   assert.deepEqual(found, []);
+  const at = (spec, ref) => ref.slice(2).split("/").reduce((node, key) => node[key], spec);
+  // The texts may differ.
+  const bare = ({ title, description, default: _, ...schema }) => schema;
   const connections = "/v1/agent/integration-connections";
   for (const [path, method, form] of [
     [connections, "post", ["credentials", "auth_kind"]],
@@ -902,12 +905,17 @@ test("the single-token integration bodies leave out only the form of several fie
   ]) {
     const [theirs, ours] = [api, sdk].map(spec => {
       const { $ref } = spec.paths[path][method].requestBody.content["application/json"].schema;
-      return Object.keys(spec.components.schemas[$ref.split("/").at(-1)].properties);
+      const { properties, required = [], ...body } = bare(at(spec, $ref));
+      const fields = Object.entries(properties).map(([name, field]) => [
+        name,
+        bare(field.$ref ? at(spec, field.$ref) : field),
+      ]);
+      return { ...body, required: new Set(required), fields: Object.fromEntries(fields) };
     });
-    assert.deepEqual(
-      theirs.filter(f => !form.includes(f)),
-      ours,
-      `${method.toUpperCase()} ${path}: add the field to its body in overlay.yaml, or here when the SDKs leave it out`
-    );
+    for (const name of form) delete theirs.fields[name];
+    // The token is optional in the API only because the form can take its place.
+    theirs.required.add("credential");
+    theirs.fields.credential = theirs.fields.credential.anyOf.find(s => s.type !== "null");
+    assert.deepEqual(ours, theirs, `${method.toUpperCase()} ${path}: bring its body in overlay.yaml in line with the API`);
   }
 });
