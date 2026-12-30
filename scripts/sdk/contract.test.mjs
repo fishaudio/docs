@@ -886,3 +886,28 @@ test("a method named in a text is written in each SDK's spelling", () => {
     assert.doesNotMatch(out, /\{\{sdk:|Refresh Knowledge Source (is|reads)/);
   }
 });
+
+// overlay.yaml writes these two bodies out, so a field the API adds to them
+// would be missing from the SDKs without a word.
+test("the single-token integration bodies leave out only the form of several fields", () => {
+  const api = JSON.parse(FILES[0]);
+  const sdk = structuredClone(api);
+  const found = [];
+  applyOverlay(sdk, YAML.parse(FILES[1]), found);
+  assert.deepEqual(found, []);
+  const connections = "/v1/agent/integration-connections";
+  for (const [path, method, form] of [
+    [connections, "post", ["credentials", "auth_kind"]],
+    [`${connections}/{connection_id}/credentials`, "put", ["credentials"]],
+  ]) {
+    const [theirs, ours] = [api, sdk].map(spec => {
+      const { $ref } = spec.paths[path][method].requestBody.content["application/json"].schema;
+      return Object.keys(spec.components.schemas[$ref.split("/").at(-1)].properties);
+    });
+    assert.deepEqual(
+      theirs.filter(f => !form.includes(f)),
+      ours,
+      `${method.toUpperCase()} ${path}: add the field to its body in overlay.yaml, or here when the SDKs leave it out`
+    );
+  }
+});
