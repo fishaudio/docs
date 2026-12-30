@@ -133,24 +133,29 @@ The session also exposes `sessionId` (use it to look up the [conversation record
 
 The session is a typed event emitter: subscribe with `session.on(event, handler)`, remove with `off`, or use `once`.
 
-| Event                | Payload                                                 | Fires when                                                                  |
-| -------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `connect`            | `{ sessionId }`                                         | The session is connected and live                                           |
-| `disconnect`         | `{ reason: EndReason }`                                 | The session has ended                                                       |
-| `statusChange`       | `SessionStatus`                                         | Status transitions (`connecting` / `connected` / `reconnecting` / `ended`)  |
-| `modeChange`         | `AgentMode`                                             | The agent switches between `listening`, `thinking`, and `speaking`          |
-| `userTranscript`     | `{ segmentId, text, final }`                            | The user's speech is transcribed; interim updates replace the whole segment |
-| `agentResponseDelta` | `{ segmentId, delta, text }`                            | The agent speaks: `delta` is the new text, `text` the segment so far       |
-| `agentResponse`      | `{ segmentId, text }`                                   | An agent segment is finalized                                               |
-| `message`            | `{ role: "user" \| "agent", text }`                     | A finalized message from either side, a ready-made chat feed               |
-| `toolCallStarted`    | `{ callId, toolName, source, input, inputTruncated }`   | A tool call begins; `input` is a JSON string (truncated at 4 KB)            |
-| `toolCallCompleted`  | `{ callId, toolName, source, output, outputTruncated }` | A tool call succeeds                                                        |
-| `toolCallFailed`     | `{ callId, toolName, source, error }`                   | A tool call fails                                                           |
-| `error`              | `FishAgentError`                                        | A session or tool error occurs; see [Errors](#errors)                      |
+| Event                     | Payload                                                 | Fires when                                                                  |
+| ------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `connect`                 | `{ sessionId }`                                         | The session is connected and live                                           |
+| `disconnect`              | `{ reason: EndReason }`                                 | The session has ended                                                       |
+| `statusChange`            | `SessionStatus`                                         | Status transitions (`connecting` / `connected` / `reconnecting` / `ended`)  |
+| `modeChange`              | `AgentMode`                                             | The agent switches between `listening`, `thinking`, and `speaking`          |
+| `userTranscript`          | `{ segmentId, text, final }`                            | The user's speech is transcribed; interim updates replace the whole segment |
+| `userTranscriptDiscarded` | `{ segmentId }`                                         | From 1.3.0: an interim user segment will not be finalized; remove it        |
+| `agentResponseDelta`      | `{ segmentId, delta, text }`                            | The agent speaks: `delta` is the new text, `text` the segment so far        |
+| `agentResponse`           | `{ segmentId, text }`                                   | An agent segment is finalized                                               |
+| `message`                 | `{ role: "user" \| "agent", text }`                     | A finalized message from either side, a ready-made chat feed                |
+| `toolCallStarted`         | `{ callId, toolName, source, input, inputTruncated }`   | A tool call begins; `input` is a JSON string (truncated at 4 KB)            |
+| `toolCallCompleted`       | `{ callId, toolName, source, output, outputTruncated }` | A tool call succeeds                                                        |
+| `toolCallFailed`          | `{ callId, toolName, source, error }`                   | A tool call fails                                                           |
+| `error`                   | `FishAgentError`                                        | A session or tool error occurs; see [Errors](#errors)                       |
 
 ```javascript Subscribe to events
 session.on("userTranscript", ({ segmentId, text, final }) => {
   upsertBubble("user", segmentId, text, final);
+});
+
+session.on("userTranscriptDiscarded", ({ segmentId }) => {
+  removeBubble("user", segmentId);
 });
 
 session.on("agentResponseDelta", ({ segmentId, text }) => {
@@ -166,6 +171,7 @@ session.on("disconnect", ({ reason }) => showCallEnded(reason));
 Transcripts on both sides arrive as **segments**, one segment per utterance or response, identified by `segmentId`:
 
 - **User segments**: interim results **replace the entire segment text** (they never append). Render by upserting on `segmentId`; `final: true` marks the segment as finalized.
+- **Dropped user segments**: from 1.3.0, when the next user segment starts while an earlier one is still not final, the earlier one will not be finalized. Its words were not a turn of the user's, for example the agent's own voice picked up by the microphone. `userTranscriptDiscarded` tells you to remove its bubble. `getTranscript()` no longer returns it, and it does not become a `message`. A final segment is never dropped. If a final for it arrives after all (streams can be processed out of order), `userTranscript` delivers it again with `final: true`.
 - **Agent segments**: text streams in sync with audio playback: what you display matches what the user has actually heard. If the agent is interrupted, the segment finalizes containing only the words that were spoken. A reply that spans several speech segments (for example around a tool call) arrives as several segments.
 - The `message` event delivers only finalized messages from both sides, in order. Use it when you want a simple transcript list without handling interim updates.
 
