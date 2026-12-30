@@ -84,6 +84,7 @@ curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
 - **Entries**: Each entry needs a `language` and a `voice_id`. `voice_id` takes the same values as `voice.voice_id`.
 - **Updates**: The list is replaced as a whole, and `[]` clears it.
 - **Speaking language**: It is never on the list. When you set `voice.speaking_language` to a listed language, that entry is removed and the agent speaks the language in `voice.voice_id`, so send the voice for it in the same request.
+- **Removed languages**: When a language leaves the list, its [first message and disclosure text](#first-message-and-disclosure-in-each-language) are deleted with it.
 
 </Tab>
 </Tabs>
@@ -190,7 +191,7 @@ When your backend knows the language before the conversation starts, set it on t
 
 | `overrides.voice` carries | The session |
 |---|---|
-| `speaking_language` | Opens in that language, without the agent's additional languages. |
+| `speaking_language` | Opens in that language, without the agent's additional languages. If the language is one of the agent's additional languages, the session speaks in the voice the agent has for it. Otherwise it speaks in the agent's own voice. |
 | `speaking_language` and `additional_voices` | Opens in that language and can switch to the listed ones. |
 | `additional_voices` | Opens in the agent's speaking language. The list replaces the agent's, and `[]` leaves the session without additional languages. |
 | `voice_id` | Speaks its opening language in that voice. The agent's additional languages keep their voices. |
@@ -210,13 +211,81 @@ The languages and voices a session ends up with have to fit its speech model too
 
 ## Text you write
 
-The agent writes its replies in the language of the conversation. Text you wrote yourself is spoken exactly as written, whatever language the session is in.
+The agent writes its replies in the language of the conversation. Text you wrote yourself is spoken exactly as written. A fixed first message and a disclosure can have a text for each of the agent's languages. Other fixed lines have one text, whatever language the session is in.
 
 | Text | How to fit it to the language |
 |---|---|
-| [First message](/agents/build/configuration#first-message) | Use **Prompt** mode, so the agent writes its opening in the session's language, or send the text for one session in `overrides.prompt.first_message`. |
-| [Disclosure](/agents/build/configuration#disclosure) and other fixed lines | Send the text for one session in `overrides`, or fill it with [dynamic variables](/agents/build/dynamic-variables). |
+| [First message](/agents/build/configuration#first-message) | [Write one for each language](#first-message-and-disclosure-in-each-language), use **Prompt** mode so the agent writes its opening in the session's language, or send the text for one session in `overrides.prompt.first_message`. |
+| [Disclosure](/agents/build/configuration#disclosure) in **Text** mode | [Write one for each language](#first-message-and-disclosure-in-each-language), or send the text for one session in `overrides.prompt.disclosure.text`. |
+| Other fixed lines | Send the text for one session in `overrides`, or fill it with [dynamic variables](/agents/build/dynamic-variables). |
 | Call summary | Written in `analysis.summary.language`, English by default, whatever language the call was in. See [Post-call analysis](/agents/monitor/post-call-analysis#summary). |
+
+### First message and disclosure in each language
+
+Each [additional language](#additional-languages) can have its own fixed first message and its own disclosure text. A session says the ones for the language it opens in.
+
+| The session | What it says |
+|---|---|
+| Sends its own `first_message` or `disclosure.text` in `overrides` | The text it sent |
+| Opens in the agent's speaking language | The default text |
+| Opens in an additional language that has a text | The text for that language |
+| Opens in any other language | The default text |
+
+The first message and the disclosure are chosen separately. Only the variables in the chosen text need a value. Neither is said again when the agent switches languages during the call. An audio clip is the same in every language.
+
+<Tabs className="console-api">
+<Tab title="Console" icon="browser">
+
+Once the agent has additional languages, the text box of a **Fixed message** and of a **Text** disclosure has a language menu.
+
+- **First message**: Choosing a language with no text translates the default text into it. Check the translation and edit it as needed.
+- **Disclosure**: Choosing a language with no text leaves the box empty, and callers hear the default text. Write the text yourself, or select **Translate from** to start from a translation.
+- **Translate to all**: Translates the default text into every additional language again. It replaces texts you edited by hand.
+
+When you change the default text, the other languages keep theirs and are marked as changed since. When you make an additional language the speaking language, its texts become the default ones. The old default texts stay with the previous language when it becomes an additional one.
+
+</Tab>
+<Tab title="API" icon="code">
+
+Set `prompt.first_message_by_language` and `prompt.disclosure.text_by_language`. The languages have to be in the agent's `voice.additional_voices`, which you can set in the same request.
+
+```bash
+curl --request PATCH "https://api.fish.audio/v1/agent/agents/$AGENT_ID/config" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "prompt": {
+      "first_message": "Hi! How can I help you today?",
+      "first_message_by_language": [
+        {
+          "language": "es",
+          "text": "¡Hola! ¿En qué puedo ayudarte hoy?"
+        }
+      ],
+      "disclosure": {
+        "mode": "text",
+        "text": "This call is recorded.",
+        "text_by_language": [
+          {
+            "language": "es",
+            "text": "Esta llamada se graba."
+          }
+        ]
+      }
+    }
+  }'
+```
+
+- **Entries**: Each entry needs a `language` and a `text`. A language can appear once and cannot be the speaking language. Otherwise the request returns `422` and names the entry.
+- **Length**: Up to 10,000 characters for a first message and 2,000 for a disclosure.
+- **Updates**: Each list is replaced as a whole, and `[]` clears it. Send the entries you want to keep.
+- **`outdated`**: Set to `true` on every entry when you change the default text without sending the list. It does not change what callers hear. An entry you send without it is stored as `false`.
+- **Speaking language**: When you set `voice.speaking_language` to an additional language, its entries are deleted. To keep using those texts, send them as `first_message` and `disclosure.text` in the same request.
+
+The lists cannot be sent in a session's `overrides`.
+
+</Tab>
+</Tabs>
 
 ## Going further
 
