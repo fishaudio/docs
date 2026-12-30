@@ -796,7 +796,7 @@ A session with a successful transfer ends with `end_reason` `escalated`, however
 | `consult_closed`  | Warm   | The consult call ended before the calls were merged. `consult_end_reason` is `transfer_target_hangup` when your team member hung up and `connection_lost` when the line dropped.            |
 | `consult_timeout` | Warm   | Your team member answered but neither took nor declined the call within the [confirm timeout](#timeouts).                                                                                   |
 | `merge_failed`    | Warm   | The caller and your team member could not be connected.                                                                                                                                     |
-| `refer_failed`    | Cold   | The carrier refused the handoff, or the destination did not answer while the caller was still on the line. See [Why a call did not connect](#why-a-call-did-not-connect).                   |
+| `refer_failed`    | Cold   | The carrier refused the handoff, the destination did not answer while the caller was still on the line, or the call ended before the carrier confirmed the handoff. See [Why a call did not connect](#why-a-call-did-not-connect). |
 | `caller_hangup`   | Warm   | The caller hung up while on hold.                                                                                                                                                           |
 | `cancelled`       | Either | The transfer stopped before it started, for example because the caller hung up during the announcement or the call was already ending.                                                      |
 | `unavailable`     | Warm   | The warm transfer could not be set up, so nobody was dialed.                                                                                                                                |
@@ -814,6 +814,8 @@ A session with a successful transfer ends with `end_reason` `escalated`, however
 | `failed`      | Any other failure                                  | Every other code                                          |
 
 `sip_status` is the carrier's final SIP response code as received, and `null` when the carrier gave none. When a cold handoff rings past the time limit with the caller still on the line, the attempt is `refer_failed` with `dial_status` `no_answer` and no `sip_status`.
+
+Some phone systems never confirm a cold handoff. If the call ends without a confirmation, the attempt is `refer_failed` with both `dial_status` and `sip_status` `null`: whether the destination picked up is unknown. The session keeps the reason the call really ended, such as `user_hangup`, and is not `escalated`.
 
 ### Reason codes on the tool result
 
@@ -833,7 +835,7 @@ The `_transfer_call` tool call that started a failed attempt has a `tool_result`
 
 A cold transfer only sees the carrier's answer to the handoff, so on the destination's side it can only be `not_placed`, `busy` or `no_answer`. The caller hanging up takes precedence over the carrier's code: a caller who hangs up while a cold destination rings is `caller_hangup`, not `no_answer`, even though the carrier answers `487`. Leave `caller_hangup` out when you count unreachable destinations.
 
-`error_detail` also carries `sip_status`, the carrier's SIP response code when it gave one and `null` otherwise, and `status_message`, a readable explanation. The result's `error` text starts with `transfer_failed: <status_code> — `, so rules that match the text keep working. New codes may be added, so don't reject ones you don't recognize. Results recorded before reason codes existed have `error_detail` `null`. See [Item types](/agents/monitor/conversation-history#item-types) for the rest of the `tool_result`.
+`error_detail` also carries `sip_status`, the carrier's SIP response code when it gave one and `null` otherwise, and `status_message`, a readable explanation. The result's `error` text starts with `transfer_failed: <status_code> — `, so rules that match the text keep working. New codes may be added, so don't reject ones you don't recognize. `error_detail` is `null`, and `error` has no such prefix, when the call ended before the carrier confirmed a cold handoff: the `error` text then says that the outcome is unknown. Results recorded before reason codes existed also have `error_detail` `null`. See [Item types](/agents/monitor/conversation-history#item-types) for the rest of the `tool_result`.
 
 ### After a successful transfer
 
