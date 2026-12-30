@@ -35,7 +35,12 @@ When none is connected, carry on without it: find voices with `GET /model` and r
 ## Global facts
 
 - Base URL `https://api.fish.audio`, WebSocket base `wss://api.fish.audio`.
-- Every request from a server: `Authorization: Bearer <FISH_API_KEY>`. Read the key from the environment. Keys: [API Keys page](https://fish.audio/app/api-keys?utm_source=docs&utm_medium=agent&utm_content=skill-fish-audio-api).
+- Every request from a server: `Authorization: Bearer <FISH_API_KEY>`. Read the key from the environment. Create a key at:
+
+  ```text
+  https://fish.audio/app/api-keys?utm_source=docs&utm_medium=agent&utm_content=skill-fish-audio-api
+  ```
+
 - A browser or mobile app must not hold the key. Mint a one-time token on your server; a browser WebSocket, which cannot send headers, passes it as the subprotocol list `["bearer", token]` and the model as `?model=`: `https://docs.fish.audio/developer-guide/getting-started/ephemeral-tokens.md`.
 - The model goes in the `model` **HTTP header**, not in the body. Send it on every speech, transcription and Voice Design request.
 - A successful `POST /v1/tts` returns audio bytes, not JSON. Check the status before you write the file (`curl --fail`), or an error body is saved as audio.
