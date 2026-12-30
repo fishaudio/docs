@@ -107,6 +107,7 @@ const parsers = {
     return error && run("gofmt", ["-e"], `package p\n${code}`) ? error : null;
   },
   bash: code => run("bash", ["-n"], code),
+  text: () => null, // a URL on its own line: nothing to parse
   json: code => {
     try {
       JSON.parse(code);
