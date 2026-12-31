@@ -66,7 +66,21 @@ Each row carries the session facts:
       "started_at": "2026-07-22T09:14:02.000000Z",
       "ended_at": "2026-07-22T09:16:05.000000Z",
       "duration_seconds": 123,
-      "metadata": { "crm_ticket": "T-4821" }
+      "metadata": { "crm_ticket": "T-4821" },
+      "cost": {
+        "total_usd": "0.164",
+        "status": "final",
+        "breakdown": [
+          { "category": "agent_minutes", "model": null, "amount_usd": "0.1435" },
+          { "category": "telephony", "model": null, "amount_usd": "0.0205" }
+        ],
+        "paid_by": {
+          "trial_credit_usd": "0",
+          "subscription_credit_usd": "0",
+          "api_credit_usd": "0.164",
+          "overage_usd": "0"
+        }
+      }
     }
   ],
   "has_more": true,
@@ -74,7 +88,7 @@ Each row carries the session facts:
 }
 ```
 
-`caller_number` and `dialed_number` are set for phone sessions only (E.164) and are `null` for web sessions. `caller_id_withheld` is `true` when the carrier hid the caller's number, and then `caller_number` is `null` too (`anonymous` and Twilio's placeholder numbers count as hidden). It is `false` on phone and WhatsApp sessions whose caller number was shown, on outbound calls, and on calls made before the field existed, and `null` on web and other non-call sessions. `sip_call_id` is the SIP `Call-ID` of the call's INVITE. It is `null` on web sessions and on outbound calls that were never answered. See [Match calls with your SIP records](/agents/telephony/byo-sip#match-calls-with-your-sip-records). `call_sid` is the carrier's id of the call: Twilio's CallSid on a call through a Twilio number. On an inbound call it is the same value the [inbound call webhook](/agents/monitor/webhooks#inbound-call-webhook) sends. It is `null` on web sessions, on calls through your own SIP trunk, and on outbound calls that were never answered. `name` is the display name you passed when creating the session (`null` when omitted), `end_user_id` is the end-user identifier you passed (`null` when omitted), and `metadata` echoes back whatever you attached when creating the session. `conversation_status` says how the conversation went (see [Conversation status](#conversation-status)). Whether a session has a recording you can download is answered by the [recording endpoint](#download-recordings).
+`caller_number` and `dialed_number` are set for phone sessions only (E.164) and are `null` for web sessions. `caller_id_withheld` is `true` when the carrier hid the caller's number, and then `caller_number` is `null` too (`anonymous` and Twilio's placeholder numbers count as hidden). It is `false` on phone and WhatsApp sessions whose caller number was shown, on outbound calls, and on calls made before the field existed, and `null` on web and other non-call sessions. `sip_call_id` is the SIP `Call-ID` of the call's INVITE. It is `null` on web sessions and on outbound calls that were never answered. See [Match calls with your SIP records](/agents/telephony/byo-sip#match-calls-with-your-sip-records). `call_sid` is the carrier's id of the call: Twilio's CallSid on a call through a Twilio number. On an inbound call it is the same value the [inbound call webhook](/agents/monitor/webhooks#inbound-call-webhook) sends. It is `null` on web sessions, on calls through your own SIP trunk, and on outbound calls that were never answered. `name` is the display name you passed when creating the session (`null` when omitted), `end_user_id` is the end-user identifier you passed (`null` when omitted), and `metadata` echoes back whatever you attached when creating the session. `conversation_status` says how the conversation went (see [Conversation status](#conversation-status)). Whether a session has a recording you can download is answered by the [recording endpoint](#download-recordings). `cost` is what the session cost (see [Session cost](#session-cost)).
 
 ### Status and end reason
 
@@ -523,6 +537,78 @@ When `transferred_call_ended_at` is `null`, the other two are `null` as well. A 
 ### Correlate with live events
 
 `call_id` is the same identifier your client receives in the SDK's `toolCallStarted` / `toolCallCompleted` / `toolCallFailed` events. Log it live, and you can align in-call UI with the post-call record: jump from a tool chip in your interface straight to the matching `tool_call` / `tool_result` pair in history. See the [Web SDK](/agents/deploy/web-sdk).
+
+## Session cost
+
+Every row of the list and the session detail carry the same `cost`: the total, what it was spent on, and which balance paid for it. Amounts are US dollars, written as decimal strings so no precision is lost.
+
+| Field        | Meaning                                                                                                                                                                                                                                                               |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `total_usd`  | The total charged so far                                                                                                                                                                                                                                              |
+| `status`     | `pending` while more charges can still arrive, `final` once every charge of the session is in                                                                                                                                                                         |
+| `breakdown`  | What the money was spent on. `category` is `agent_minutes`, `llm_tokens` (one entry per `model`), or `telephony` (the phone surcharge and transfers). More categories may be added, so keep a fallback for one you don't recognize. Empty when nothing was charged. |
+| `paid_by`    | The balances that paid: trial credit, subscription credit (the usage an Enterprise contract includes counts here), API credit, and Enterprise overage                                                                                                                |
+
+The entries of `breakdown` add up to `total_usd`, and so do the four amounts of `paid_by`.
+
+<Warning>
+  Bill your customers from sessions whose `cost.status` is `final`. Most
+  sessions are final within two minutes of ending. After a [cold
+  transfer](/agents/telephony/transfers), the time the caller spends with the
+  person is charged later, up to about an hour after the call.
+</Warning>
+
+- **What `cost` leaves out**: phone number rental, text messages, Simulation tests, and Builder previews don't belong to a session, so the costs of your sessions add up to less than your bill.
+- **Custom LLM**: your own [LLM endpoint](/agents/build/custom-llm) bills you directly, so its tokens are not in `cost`.
+- **After content is deleted**: a session keeps its `cost` when its content passes your [data retention period](#set-data-retention-over-the-api) or when you delete it. Its `end_user_id` and `metadata` are gone, so if you bill by them, keep your own record of which `session_id` belongs to which customer.
+- **`null`**: `cost` is `null` while billing is unavailable. It does not mean the session was free. Read the session again later.
+
+### Cost per customer
+
+`GET /v1/agent/billing/session-usage` adds up sessions, billed minutes, and cost for you. Group by `end_user_id`, or by one field of the `metadata` you attach when [creating the session](/agents/deploy/authenticated-sessions):
+
+```bash API (curl)
+curl --get "https://api.fish.audio/v1/agent/billing/session-usage" \
+  --header "Authorization: Bearer $FISH_API_KEY" \
+  --data-urlencode "from=2026-12-01" \
+  --data-urlencode "to=2026-12-31" \
+  --data-urlencode "timezone=America/New_York" \
+  --data-urlencode "group_by=metadata.store_id"
+```
+
+```json
+{
+  "from": "2026-12-01",
+  "to": "2026-12-31",
+  "timezone": "America/New_York",
+  "group_by": "metadata.store_id",
+  "groups": [
+    {
+      "value": "store_17",
+      "sessions": 18,
+      "billed_minutes": "42.5",
+      "cost": {
+        "total_usd": "1.9125",
+        "status": "final",
+        "breakdown": [
+          { "category": "agent_minutes", "model": null, "amount_usd": "1.4875" },
+          { "category": "telephony", "model": null, "amount_usd": "0.425" }
+        ],
+        "paid_by": {
+          "trial_credit_usd": "0",
+          "subscription_credit_usd": "0",
+          "api_credit_usd": "1.9125",
+          "overage_usd": "0"
+        }
+      }
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null
+}
+```
+
+A session counts on the day it was created, with its whole cost. Sessions without a value are in one group with `value: null`, always the last. When `has_more` is `true`, pass `next_cursor` as `cursor` to get the next page. A range covers up to 90 days. See the [API reference](/api-reference/endpoint/agent/get-agent-session-usage) for every parameter.
 
 ## Download recordings
 

@@ -2084,7 +2084,7 @@
     "/v1/agent/sessions/delete": {
       "post": {
         "summary": "Delete Agent Sessions",
-        "description": "Delete sessions of your team together with their transcript, recording\nand post-call analysis. Send between 1 and 100 session IDs: one ID deletes\none session, several delete a batch. Deletion cannot be undone.\n\nThe call returns 200 with one result per ID, in `results`. Each result\ncarries an `outcome`: `deleted` (also for a session deleted earlier),\n`not_found` (your team has no session with this ID), `in_progress` (the\ncall, or the work that follows it, is still running: end the session\nfirst or try again shortly) or `failed` (the session was left unchanged,\ntry again). One session that cannot be deleted does not stop the others.\n\nA deleted session stays in `GET /v1/agent/sessions` and in its `total`.\nThe list and `GET /v1/agent/sessions/{session_id}` return it with\n`conversation_status` `deleted` and `deleted_at` set. It keeps\n`session_id`, `agent_id`, `agent_name`, `status`, `source`, `direction`,\n`created_at` and `campaign`, and every other field is null or empty. Its recording\nand an analysis rerun answer 410. A list filter on a field the deleted\nsession no longer shows (`conversation_status`, `end_reason`,\n`rejection_reason`, `caller_number`, `end_user_id`, `sip_call_id`,\n`call_sid`) does not match it. Billing and usage records are kept:\ndeleting a session does not change what the call cost.",
+        "description": "Delete sessions of your team together with their transcript, recording\nand post-call analysis. Send between 1 and 100 session IDs: one ID deletes\none session, several delete a batch. Deletion cannot be undone.\n\nThe call returns 200 with one result per ID, in `results`. Each result\ncarries an `outcome`: `deleted` (also for a session deleted earlier),\n`not_found` (your team has no session with this ID), `in_progress` (the\ncall, or the work that follows it, is still running: end the session\nfirst or try again shortly) or `failed` (the session was left unchanged,\ntry again). One session that cannot be deleted does not stop the others.\n\nA deleted session stays in `GET /v1/agent/sessions` and in its `total`.\nThe list and `GET /v1/agent/sessions/{session_id}` return it with\n`conversation_status` `deleted` and `deleted_at` set. It keeps\n`session_id`, `agent_id`, `agent_name`, `status`, `source`, `direction`,\n`created_at`, `campaign` and `cost`, and every other field is null or\nempty. Its recording and an analysis rerun answer 410. A list filter on a field the deleted\nsession no longer shows (`conversation_status`, `end_reason`,\n`rejection_reason`, `caller_number`, `end_user_id`, `sip_call_id`,\n`call_sid`) does not match it. Billing and usage records are kept:\ndeleting a session does not change what the call cost.",
         "security": [
           {
             "BearerAuth": []
@@ -2695,6 +2695,18 @@
                       "description": "What the silence rate took off the session's bill, in USD as a decimal string with six decimals, for example `0.066500`: the price of silence_duration_seconds at the session's own agent minute, less what they were billed. Null whenever silence_duration_seconds is null.",
                       "title": "Silence Saved Amount"
                     },
+                    "cost": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/SessionCost"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "description": "What the session cost so far and which money paid it, summed from the session's charge records. `status` is `pending` until every charge for the session has settled and `final` once it will no longer change; cold transfer post-REFER charges can take up to about an hour after the call ends to settle. Null while billing is under maintenance or otherwise unavailable."
+                    },
                     "participant_identity": {
                       "anyOf": [
                         {
@@ -2760,7 +2772,7 @@
                         }
                       ],
                       "default": null,
-                      "description": "When your team deleted the session, as an RFC 3339 timestamp in UTC. Null on a session that was not deleted. A deleted session stays in the list and in `total`. Its `conversation_status` is `deleted` and it keeps `session_id`, `agent_id`, `agent_name`, `status`, `source`, `direction`, `created_at` and `campaign`. Every other field is null or empty, and its detail has no items, analysis or recording.",
+                      "description": "When your team deleted the session, as an RFC 3339 timestamp in UTC. Null on a session that was not deleted. A deleted session stays in the list and in `total`. Its `conversation_status` is `deleted` and it keeps `session_id`, `agent_id`, `agent_name`, `status`, `source`, `direction`, `created_at`, `campaign` and `cost`. Every other field is null or empty, and its detail has no items, analysis or recording.",
                       "title": "Deleted At"
                     },
                     "keypad_menu": {
@@ -4405,6 +4417,282 @@
           }
         ],
         "operationId": "agents.sessions.rerun_analysis"
+      }
+    },
+    "/v1/agent/billing/session-usage": {
+      "get": {
+        "summary": "Get Session Usage",
+        "description": "Summarize your team's agent sessions across every workspace, grouped by\n`end_user_id` or one literal `metadata.<field_name>`. Sessions are matched\nby creation time within `[from, to]` in `timezone` (matching\n`GET /v1/agent/sessions`). Each group returns its session count, billed\nagent minutes, and aggregated cost. Groups are sorted ascending by `value`,\nwith `null` appearing once at the end. Requires an API key with\n`agents:read`. Never returns partial results when billing is under\nmaintenance, unavailable, or a query exceeds its time budget.",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "description": "First day, `YYYY-MM-DD` in `timezone`.",
+            "required": true,
+            "schema": {
+              "title": "From",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "description": "Last day, `YYYY-MM-DD` in `timezone`, included. At most 90 days from `from`, both days counted, and not after today.",
+            "required": true,
+            "schema": {
+              "title": "To",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "timezone",
+            "description": "IANA timezone used to interpret `from` and `to`.",
+            "required": true,
+            "schema": {
+              "title": "Timezone",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "group_by",
+            "description": "`end_user_id` or `metadata.<field_name>`. Metadata field names are matched literally, including `.` and `$`, and have at most 512 characters.",
+            "required": true,
+            "schema": {
+              "title": "Group By",
+              "type": "string"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "description": "Opaque pagination cursor from a previous response.",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Cursor"
+            },
+            "deprecated": false
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "description": "Maximum number of groups per page (1-100).",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            },
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of session usage grouped by ``end_user_id`` or one metadata field.",
+                  "properties": {
+                    "from": {
+                      "description": "First day of the window, as requested.",
+                      "format": "date",
+                      "title": "From",
+                      "type": "string"
+                    },
+                    "to": {
+                      "description": "Last day of the window, as requested.",
+                      "format": "date",
+                      "title": "To",
+                      "type": "string"
+                    },
+                    "timezone": {
+                      "description": "IANA timezone used to bound the window.",
+                      "title": "Timezone",
+                      "type": "string"
+                    },
+                    "group_by": {
+                      "description": "Grouping field, as requested.",
+                      "title": "Group By",
+                      "type": "string"
+                    },
+                    "groups": {
+                      "description": "Usage groups on this page, ordered ascending with `null` last.",
+                      "items": {
+                        "$ref": "#/components/schemas/PublicSessionUsageGroup"
+                      },
+                      "title": "Groups",
+                      "type": "array"
+                    },
+                    "has_more": {
+                      "description": "Whether another page follows this one.",
+                      "title": "Has More",
+                      "type": "boolean"
+                    },
+                    "next_cursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opaque cursor to fetch the next page, or `null` at the end.",
+                      "title": "Next Cursor"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to",
+                    "timezone",
+                    "group_by",
+                    "groups",
+                    "has_more",
+                    "next_cursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No permission -- see authorization schemes",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request forbidden -- authorization will not help",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "message": {
+                      "title": "Message",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Reason"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Agent Billing"
+        ]
       }
     },
     "/v1/agent/agents": {
@@ -47619,6 +47907,18 @@
             "description": "What the silence rate took off the session's bill, in USD as a decimal string with six decimals, for example `0.066500`: the price of silence_duration_seconds at the session's own agent minute, less what they were billed. Null whenever silence_duration_seconds is null.",
             "title": "Silence Saved Amount"
           },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionCost"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the session cost so far and which money paid it, summed from the session's charge records. `status` is `pending` until every charge for the session has settled and `final` once it will no longer change; cold transfer post-REFER charges can take up to about an hour after the call ends to settle. Null while billing is under maintenance or otherwise unavailable."
+          },
           "participant_identity": {
             "anyOf": [
               {
@@ -47684,7 +47984,7 @@
               }
             ],
             "default": null,
-            "description": "When your team deleted the session, as an RFC 3339 timestamp in UTC. Null on a session that was not deleted. A deleted session stays in the list and in `total`. Its `conversation_status` is `deleted` and it keeps `session_id`, `agent_id`, `agent_name`, `status`, `source`, `direction`, `created_at` and `campaign`. Every other field is null or empty, and its detail has no items, analysis or recording.",
+            "description": "When your team deleted the session, as an RFC 3339 timestamp in UTC. Null on a session that was not deleted. A deleted session stays in the list and in `total`. Its `conversation_status` is `deleted` and it keeps `session_id`, `agent_id`, `agent_name`, `status`, `source`, `direction`, `created_at`, `campaign` and `cost`. Every other field is null or empty, and its detail has no items, analysis or recording.",
             "title": "Deleted At"
           },
           "keypad_menu": {
@@ -67285,6 +67585,151 @@
           "name"
         ],
         "title": "ModelProtectedNameError",
+        "type": "object"
+      },
+      "SessionCost": {
+        "description": "A session's cost, settlement status, category breakdown, and funding sources.",
+        "properties": {
+          "total_usd": {
+            "description": "Total session cost so far, in USD as a plain decimal string.",
+            "title": "Total Usd",
+            "type": "string"
+          },
+          "status": {
+            "description": "`pending` while the session is not finished or any charge (minutes, `tokens_v2` LLM tokens, or cold transfer) is still unsettled; `final` once the cost will no longer change. Cold transfer post-REFER legs typically settle around half an hour and up to about an hour after the call ends.",
+            "enum": [
+              "pending",
+              "final"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "breakdown": {
+            "description": "Cost lines by category and model, summing to `total_usd`.",
+            "items": {
+              "$ref": "#/components/schemas/SessionCostLine"
+            },
+            "title": "Breakdown",
+            "type": "array"
+          },
+          "paid_by": {
+            "$ref": "#/components/schemas/SessionCostPaidBy",
+            "description": "Balances that paid for the session, summing to `total_usd`."
+          }
+        },
+        "required": [
+          "total_usd",
+          "status",
+          "breakdown",
+          "paid_by"
+        ],
+        "title": "SessionCost",
+        "type": "object"
+      },
+      "SessionCostPaidBy": {
+        "description": "The balances that paid for a session's cost. The four fields sum to ``total_usd``.",
+        "properties": {
+          "trial_credit_usd": {
+            "description": "The part trial credit paid, in USD as a plain decimal string.",
+            "title": "Trial Credit Usd",
+            "type": "string"
+          },
+          "subscription_credit_usd": {
+            "description": "The part subscription credit paid, in USD as a plain decimal string, including an Enterprise contract's included usage.",
+            "title": "Subscription Credit Usd",
+            "type": "string"
+          },
+          "api_credit_usd": {
+            "description": "The part API credit paid, in USD as a plain decimal string.",
+            "title": "Api Credit Usd",
+            "type": "string"
+          },
+          "overage_usd": {
+            "description": "The part billed as Enterprise contract overage, in USD as a plain decimal string.",
+            "title": "Overage Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_credit_usd",
+          "subscription_credit_usd",
+          "api_credit_usd",
+          "overage_usd"
+        ],
+        "title": "SessionCostPaidBy",
+        "type": "object"
+      },
+      "SessionCostLine": {
+        "description": "One category line in a session's cost breakdown.",
+        "properties": {
+          "category": {
+            "description": "Cost category. Current values: `agent_minutes`, `llm_tokens`, and `telephony`. New values may be added, so treat an unknown value as a category you do not recognise rather than an error.",
+            "title": "Category",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Public `llm.model` id for `llm_tokens` lines, or null outside `llm_tokens` and when the stored model does not match a configurable public model id. Lines that map to the same model are merged.",
+            "title": "Model"
+          },
+          "amount_usd": {
+            "description": "Line amount in USD as a plain decimal string without trailing zeros.",
+            "title": "Amount Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "amount_usd"
+        ],
+        "title": "SessionCostLine",
+        "type": "object"
+      },
+      "PublicSessionUsageGroup": {
+        "description": "Aggregated usage and cost for one ``group_by`` value.",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stringified group value, sorted ascending. `null` collects sessions that are unset, empty, purged, closed for serving, deleted, or whose metadata value is an object, an array or longer than 512 characters, and always appears once at the end.",
+            "title": "Value"
+          },
+          "sessions": {
+            "description": "Total sessions in the window belonging to this group, matching the `total` count of `GET /v1/agent/sessions` for the same range.",
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "billed_minutes": {
+            "description": "Billed agent minutes from `agent_minutes` charge records divided by 60, rounded to four decimal places as a plain decimal string.",
+            "title": "Billed Minutes",
+            "type": "string"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/SessionCost",
+            "description": "Aggregated cost for every session in this group. `status` is `pending` if any session in the group is still unsettled; cold transfer post-REFER charges can take up to about an hour after a call ends to settle."
+          }
+        },
+        "required": [
+          "value",
+          "sessions",
+          "billed_minutes",
+          "cost"
+        ],
+        "title": "PublicSessionUsageGroup",
         "type": "object"
       }
     }
