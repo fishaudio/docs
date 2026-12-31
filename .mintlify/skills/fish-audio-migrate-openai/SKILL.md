@@ -81,7 +81,11 @@ curl --fail https://api.fish.audio/compat/v1/audio/speech \
   --output speech.mp3
 ```
 
-Add `FISH_API_KEY` by name, without a value, wherever the project documents or passes its environment (`.env.example`, README, deployment config). The user creates the key at `https://fish.audio/app/api-keys?utm_source=docs&utm_medium=agent&utm_content=skill-fish-audio-migrate-openai` and sets it.
+Add `FISH_API_KEY` by name, without a value, wherever the project documents or passes its environment (`.env.example`, README, deployment config). The user sets it, with a key created at:
+
+```text
+https://fish.audio/app/api-keys?utm_source=docs&utm_medium=agent&utm_content=skill-fish-audio-migrate-openai
+```
 
 ## 3. Set the options of each call
 

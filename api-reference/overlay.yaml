@@ -342,6 +342,8 @@ actions:
       CampaignContactEntity: { title: CampaignContactSummary }
       DoNotCallEntryEntity: { title: DoNotCallEntry }
       IntegrationCredentialEntity: { title: IntegrationCredential }
+      IntegrationCredentialFieldEntity: { title: IntegrationCredentialField }
+      IntegrationCredentialFormEntity: { title: IntegrationCredentialForm }
       IntegrationOptionChoiceEntity: { title: IntegrationOptionChoice }
       IntegrationOptionEntity: { title: IntegrationOption }
       IntegrationProviderToolEntity: { title: IntegrationProviderTool }
@@ -946,6 +948,8 @@ actions:
       AgentKeypadMenuOption: { properties: { key: { x-sensitive: false } } }
       AgentKeypadMenuOptionPatch: { properties: { key: { x-sensitive: false } } }
       AgentSessionKeypadMenu: { properties: { key: { x-sensitive: false } } }
+      IntegrationCredentialFieldEntity: { properties: { key: { x-sensitive: false } } }
+      IntegrationCredentialFormEntity: { properties: { auth_kind: { x-sensitive: false } } }
       IntegrationOptionEntity: { properties: { key: { x-sensitive: false } } }
       PublicAgentTemplateField: { properties: { key: { x-sensitive: false } } }
       PublicAgentTemplateRef: { properties: { key: { x-sensitive: false } } }
@@ -1075,6 +1079,122 @@ actions:
       PublicAgentLLMFallback: { x-former-names: [AgentLLMFallbackPayload] }
       PublicAgentLLMFallbackModel: { x-former-names: [AgentLLMFallbackModelPayload] }
       PublicAgentLLMCustomConfig: { x-former-names: [AgentLLMCustomPayload] }
+  - description: >-
+      The SDKs connect a provider with a single token, as released: `credential`
+      is required, and the API still takes it. The API also takes a form of
+      several fields (`credentials`, `auth_kind`) instead of it, never both.
+      That needs a method of its own in the SDKs; until it has one, these two
+      bodies leave the form out. What the API changes in them goes here too: a
+      test in contract.test.mjs fails until it does.
+    target: $.components.schemas
+    update:
+      IntegrationTokenConnectionCreate:
+        title: IntegrationConnectionCreate
+        description: |-
+          Connect a provider with a pasted token. The provider goes in the body,
+          and unknown fields are rejected.
+        type: object
+        additionalProperties: false
+        required: [credential, provider_key]
+        properties:
+          name:
+            $ref: "#/components/schemas/PublicIntegrationConnectionCreate/properties/name"
+          credential:
+            type: string
+            minLength: 1
+            maxLength: 4096
+            description: "The token of a provider that takes a single one."
+          options:
+            $ref: "#/components/schemas/PublicIntegrationConnectionCreate/properties/options"
+          provider_key:
+            type: string
+            minLength: 1
+            maxLength: 64
+            description: "A provider that takes a single token, such as `calendly`: its `credential.fields` in {{sdk:agents.integrations.providers.list}} has one entry. One that connects through OAuth, such as `google_calendar` and `calcom`, cannot be created here."
+          workspace_id:
+            $ref: "#/components/schemas/PublicIntegrationConnectionCreate/properties/workspace_id"
+            description: The workspace the connection is created in. Defaults to the default workspace of the API key's owner.
+      IntegrationTokenReplacePayload:
+        title: IntegrationCredentialReplacePayload
+        description: |-
+          Swap the stored token of a connection in place: the connection id and
+          every agent attachment survive; the new token must belong to the same
+          provider account.
+        type: object
+        additionalProperties: false
+        required: [credential]
+        properties:
+          credential:
+            type: string
+            minLength: 1
+            maxLength: 4096
+            description: "The new token."
+  - target: $.paths['/v1/agent/integration-providers'].get
+    update:
+      description: |-
+        List the third-party providers an agent can connect to: how each one
+        authenticates, what the connect form asks for, the tools it adds to an
+        agent and the options it offers. `auth_kind` is how a new connection is
+        made. With `api_key` or `bearer_token` you send a token in
+        {{sdk:agents.integrations.connections.create}}. With `basic_auth` or
+        `oauth2_client_credentials` the provider takes a form of several fields,
+        which no method here sends yet: `credential.fields` lists them, and
+        `credential.alternatives` the other forms the provider takes. With
+        `oauth2_authorization_code` the user signs in at the provider, which no
+        method here starts. A remote MCP server (`auth_kind` `mcp`) connects in
+        the dashboard, by its address, and lists its own tools, so `tools` is
+        empty for it here. A provider that moved from a token to OAuth keeps its
+        `credential`, for the connections that were made with a token: they keep
+        working and can still replace it. The catalogue is short, so it comes back
+        in one page: `has_more` is always false.
+  - target: $.paths['/v1/agent/integration-connections'].post
+    update:
+      description: |-
+        Connect a provider with a token you paste, such as Calendly or Cursor.
+        Fish checks the token with the provider first, read-only, and stores it
+        encrypted only if the check passes. The connection is created in
+        `workspace_id`, or in the default workspace of the API key's owner when
+        you leave it out, and comes back without the token. A `workspace_id` that
+        is not one of your team's returns 404.
+
+        A provider whose form has several fields, such as Freshdesk, cannot be
+        connected with this method: it returns 422 with reason
+        `credentials_required`.
+
+        A provider whose `auth_kind` in {{sdk:agents.integrations.providers.list}}
+        is `oauth2_authorization_code` cannot be created here. Google Calendar and
+        Cal.com connect through OAuth: asking for one here returns 422 with
+        reason `oauth_provider`. A Cal.com connection that was made with an API key
+        keeps working, and {{sdk:agents.integrations.connections.update_credentials}}
+        still takes a new key for it. A `provider_key` Fish does not know also
+        returns 422, as does a token the provider refuses: the response carries
+        `reason` (for example `not_connected` or `permission_denied`) and a
+        `message` you can show.
+
+        Each team can make 30 of these calls per minute; the 31st within the same
+        minute returns 429 and the count starts again the next minute.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IntegrationTokenConnectionCreate" }
+  - target: $.paths['/v1/agent/integration-connections/{connection_id}/credentials'].put
+    update:
+      description: |-
+        Swap the token of a connection made with a single token, in place. The
+        connection keeps its id and stays attached to its agents. Fish checks the
+        new token with the provider first, read-only: it must belong to the same
+        provider account, otherwise the call returns 422 with reason
+        `account_mismatch` and the old token stays. A connection made with a form
+        of several fields returns 422 with reason `credentials_required`.
+        Reconnect Google Calendar in the dashboard. A connection of another team
+        returns 404.
+
+        Each team can make 30 of these calls per minute; the 31st within the same
+        minute returns 429 and the count starts again the next minute.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IntegrationTokenReplacePayload" }
   - description: >-
       A model that only teams already on it may use, so the API no longer lists it.
     target: >-
