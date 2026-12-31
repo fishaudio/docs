@@ -169,7 +169,7 @@ for attempt in range(5):
 
 ## Handling errors in the SDKs
 
-The tables show the errors from `fish-audio-sdk` 1.22.0 (Python), `fish-audio` 0.21.0 (JavaScript) and `fish-audio-go` v1.16.0 (Go).
+The tables show the errors from `fish-audio-sdk` 1.24.0 (Python), `fish-audio` 0.24.0 (JavaScript) and `fish-audio-go` v1.19.0 (Go). Where a row gives two names, the second is the older name of the same class: it still works, and earlier versions have only that one.
 
 <Tabs>
   <Tab title="Python">
@@ -178,7 +178,7 @@ The tables show the errors from `fish-audio-sdk` 1.22.0 (Python), `fish-audio` 0
     | `400` | `BadRequestError` |
     | `401` | `AuthenticationError` |
     | `402` | `PaymentRequiredError` |
-    | `403` | `PermissionError` |
+    | `403` | `PermissionDeniedError`, or `fishaudio.PermissionError` |
     | `404` | `NotFoundError` |
     | `409` | `ConflictError` |
     | `422` | `UnprocessableEntityError` |
@@ -199,12 +199,12 @@ The tables show the errors from `fish-audio-sdk` 1.22.0 (Python), `fish-audio` 0
     | `404` | `NotFoundError` |
     | `409` | `ConflictError` |
     | `422` | `UnprocessableEntityError` |
-    | `429` | `TooManyRequestsError` |
+    | `429` | `RateLimitError`, or `TooManyRequestsError` |
     | `5xx` | `ServerError` |
     | Any other status, also a redirect the SDK does not follow | `APIError` (`425`: `TooEarlyError`) |
     | Base of the classes above | `APIError`, a `FishAudioError` |
-    | Connection failure on any HTTP method | `FishAudioConnectionError`, a `FishAudioError` with no `statusCode` |
-    | Timeout before headers or while reading a successful, buffered response | `FishAudioTimeoutError`, a `FishAudioError` with no `statusCode` |
+    | Connection failure on any HTTP method | `APIConnectionError`, or `FishAudioConnectionError`; a `FishAudioError` with no `statusCode` |
+    | Timeout before headers or while reading a successful, buffered response | `FishAudioTimeoutError`, a `FishAudioError` with no `statusCode`; not an `APIConnectionError`, unlike in Python and Go |
     | Timeout while reading an HTTP error body | The status error with `FishAudioTimeoutError` as `cause` |
 
     For `textToSpeech.convert()`, the timeout ends when the audio headers arrive. A lost connection while you read the audio gives the runtime's own error. See [Exceptions](/api-reference/sdk/javascript/api-reference#exceptions).
@@ -215,10 +215,10 @@ The tables show the errors from `fish-audio-sdk` 1.22.0 (Python), `fish-audio` 0
     | `400` | `*BadRequestError` |
     | `401` | `*AuthenticationError` |
     | `402` | `*PaymentRequiredError` |
-    | `403` | `*PermissionError` |
+    | `403` | `*PermissionDeniedError`, or `*PermissionError` |
     | `404` | `*NotFoundError` |
     | `409` | `*ConflictError`, which wraps `*APIError` |
-    | `422` | `*ValidationError` |
+    | `422` | `*UnprocessableEntityError`, or `*ValidationError` |
     | `429` | `*RateLimitError` |
     | `5xx` | `*ServerError` |
     | Any other status; on HTTP calls also a redirect `net/http` did not follow | `*APIError` |
@@ -228,7 +228,7 @@ The tables show the errors from `fish-audio-sdk` 1.22.0 (Python), `fish-audio` 0
   </Tab>
 </Tabs>
 
-The classes for `400`, `402` and `422` and the connection errors are in Python since `fish-audio-sdk` 1.10.0; before, those statuses raised `APIError` and a connection failure raised httpx's own error. `ConflictError` (`409`) is in Python since 1.13.0 and in JavaScript since `fish-audio` 0.11.0. JavaScript has a class per status since `fish-audio` 0.6.0, and `APIError` since 0.21.0 (before, the status classes extended `FishAudioError` directly, and any other status gave a plain `FishAudioError`). Go has `*BadRequestError` and `*PaymentRequiredError` since `fish-audio-go` v1.7.0 (before, `400` and `402` returned `*APIError`), `*APIConnectionError` since v1.9.0 (before, a connection failure returned the `net/http` error, wrapped), and since v1.16.0 an `*APIError` for a redirect `net/http` did not follow (before, text to speech could return its body as audio). The base class carries the status and the response body: in Python, `e.status` and `e.body`, the raw text; in Go, `StatusCode` and `Body`, the raw text; in JavaScript, `err.statusCode` and `err.body`, the parsed JSON when the response is JSON; for any other response it may not be an object, so check it before you read fields.
+The classes for `400`, `402` and `422` and the connection errors are in Python since `fish-audio-sdk` 1.10.0; before, those statuses raised `APIError` and a connection failure raised httpx's own error. `ConflictError` (`409`) is in Python since 1.13.0 and in JavaScript since `fish-audio` 0.11.0. JavaScript has a class per status since `fish-audio` 0.6.0, and `APIError` since 0.21.0 (before, the status classes extended `FishAudioError` directly, and any other status gave a plain `FishAudioError`). Go has `*BadRequestError` and `*PaymentRequiredError` since `fish-audio-go` v1.7.0 (before, `400` and `402` returned `*APIError`), `*APIConnectionError` since v1.9.0 (before, a connection failure returned the `net/http` error, wrapped), and since v1.16.0 an `*APIError` for a redirect `net/http` did not follow (before, text to speech could return its body as audio). `PermissionDeniedError` is in Python since 1.24.0, `RateLimitError` and `APIConnectionError` in JavaScript since 0.24.0, and `*PermissionDeniedError` and `*UnprocessableEntityError` in Go since v1.19.0. The base class carries the status and the response body: in Python, `e.status` and `e.body`, the raw text; in Go, `StatusCode` and `Body`, the raw text; in JavaScript, `err.statusCode` and `err.body`, the parsed JSON when the response is JSON; for any other response it may not be an object, so check it before you read fields.
 
 <CodeGroup>
 ```python Python
@@ -255,8 +255,8 @@ except APIError as e:
 ```javascript JavaScript
 // Save as errors.mjs: top-level await needs an ES module
 import {
+  APIConnectionError,
   FishAudioClient,
-  FishAudioConnectionError,
   FishAudioError,
   FishAudioTimeoutError,
   UnprocessableEntityError,
@@ -271,7 +271,7 @@ try {
     console.error(err.errors ?? err.message);
   } else if (
     err instanceof FishAudioTimeoutError ||
-    err instanceof FishAudioConnectionError
+    err instanceof APIConnectionError
   ) {
     // The API may have generated the audio. A retry could cost you twice.
     console.error(err.message);
@@ -305,7 +305,7 @@ Every status error carries what the API sent besides the status. The machine cod
     | Body `reason`, else `code` | `e.reason` |
     | Wait asked for, in seconds | `e.retry_after` |
     | Request ID | `e.request_id` |
-    | Field errors of a `422` | `e.errors` |
+    | Field errors of a `422` | `e.errors`. When it is empty, read `e.message`; the `detail` list of [Voice Design](#response-shapes) is in `e.data["detail"]` |
   </Tab>
   <Tab title="JavaScript">
     | What | Property |
@@ -316,7 +316,7 @@ Every status error carries what the API sent besides the status. The machine cod
     | Body `reason`, else `code` | `err.reason` |
     | Wait asked for, in seconds | `err.retryAfter` |
     | Request ID | `err.requestId` |
-    | Field errors of a `422` | `err.errors` |
+    | Field errors of a `422` | `err.errors`. When it is not set, read `err.message` |
   </Tab>
   <Tab title="Go">
     | What | Field of `*APIError` |
@@ -327,7 +327,7 @@ Every status error carries what the API sent besides the status. The machine cod
     | Body `reason`, else `code` | `Reason` |
     | Wait asked for | `RetryAfter.Get()`, a `time.Duration` |
     | Request ID | `RequestID` |
-    | Field errors of a `422` | `Errors` |
+    | Field errors of a `422` | `Errors`. When it is empty, read `Message` |
   </Tab>
 </Tabs>
 
@@ -391,5 +391,7 @@ func main() {
 
 <Note>
   Audio playback via `play()` needs `ffmpeg`. If it's missing, the Python SDK raises
-  `DependencyError`. Install `ffmpeg` or save the audio to a file instead.
+  `DependencyError`. Install `ffmpeg` or save the audio to a file instead. When an installed
+  player fails, `fishaudio.stream()` in [Python](/developer-guide/sdk-guide/python/errors#keep-the-audio-when-playback-fails)
+  and `play()` in [JavaScript](/api-reference/sdk/javascript/api-reference#playbackerror) raise `PlaybackError` with the complete audio.
 </Note>

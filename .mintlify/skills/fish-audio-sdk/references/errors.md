@@ -12,7 +12,7 @@ From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudi
 | `BadRequestError`          | 400 (bad parameter, unknown `reference_id`); 1.10.0+    | (APIError)                                             |
 | `AuthenticationError`      | 401 (bad key; a missing key raises `ValueError` when the client is made) | (APIError)                                             |
 | `PaymentRequiredError`     | 402 (no API credit, or the key's spend limit); 1.10.0+  | (APIError)                                             |
-| `PermissionError`          | 403                                                     | (APIError)                                             |
+| `PermissionDeniedError`    | 403; 1.24.0+ (before: `PermissionError`, still the same class; import it, or you catch Python's builtin) | (APIError)            |
 | `NotFoundError`            | 404 (e.g. `voices.get()` with an unknown id)            | (APIError)                                             |
 | `ConflictError`            | 409; 1.13.0+                                            | (APIError)                                             |
 | `UnprocessableEntityError` | 422 (e.g. `voices.list(page_size=0)`); 1.10.0+          | (APIError)                                             |
@@ -25,6 +25,7 @@ From `fish-audio-sdk` 1.10.0, every API or connection failure raises a `FishAudi
 | `ASRRealtimeError`         | a realtime STT session ended with an error              | `.error_type`, `.code`, `.request_id`, `.close_code`   |
 | `TTSStreamError`           | a timestamps TTS stream failed after its headers; 1.21.0+ | `.kind`: `server_error`, `malformed_event`, `incomplete`, `closed` |
 | `DependencyError`          | missing system tool (e.g. ffmpeg for `play()`)          | `.dependency`, `.install_command`                      |
+| `PlaybackError`            | `fishaudio.stream()`: mpv cannot start or fails; raised once the audio has ended; 1.24.0+ | `.audio`: the complete audio, so save it |
 
 Before 1.10.0: 400/402/422 were plain `APIError`; connection failures and timeouts raised httpx errors (`httpx.ConnectError`, `httpx.ReadTimeout`, ...); a refused `tts.stream_websocket` handshake raised `httpx_ws.WebSocketUpgradeError`. Those catches still work on 1.10.0 but are deprecated. A recoverable realtime STT error is not raised: it is an `error` event and the session continues, except after `server_restarting`: the connection then closes, so open a new session.
 
@@ -75,9 +76,9 @@ audio = client.tts.convert(
 
 ```ts
 import {
+  APIConnectionError, // 0.24.0+; before, FishAudioConnectionError
   APIError,
   FishAudioClient,
-  FishAudioConnectionError,
   FishAudioError,
   FishAudioTimeoutError,
   UnprocessableEntityError,
@@ -100,7 +101,7 @@ try {
   } else if (err instanceof APIError) {
     // the API answered (0.21.0+); or instanceof UnauthorizedError, NotFoundError, ...
     console.error(err.statusCode, err.errorCode, err.traceId); // quote both to support
-  } else if (err instanceof FishAudioConnectionError) {
+  } else if (err instanceof APIConnectionError) {
     console.error("no answer:", err.message); // the connection failed before convert() returned
   } else if (err instanceof FishAudioError) {
     console.error(err.message); // for example, your abortSignal aborted the request
@@ -118,10 +119,11 @@ What the JS client actually throws for ordinary HTTP requests (`convert`, `voice
 | `UnprocessableEntityError`                            | 422; for a JSON response `.body` is `{ status, message, errors?: [{ field, in, code, message }] }`, and `errors` is not always present; a response that is not JSON leaves `.body` a string. Read it with the guarded fallback in the example above |
 | `ConflictError`                                       | 409 (0.11.0+)                                                                                |
 | `TooEarlyError`                                       | 425, not retried (0.6.0+)                                                                    |
-| `TooManyRequestsError` / `ServerError`                | 429 / 500–599, after the SDK's own retries (0.6.0+)                                         |
+| `RateLimitError` / `ServerError`                      | 429 / 500–599, after the SDK's own retries (0.6.0+). `RateLimitError` is 0.24.0+; before: `TooManyRequestsError`, still the same class |
 | `APIError` (0.21.0+; before, a plain `FishAudioError`) | any other non-2xx status, also a redirect the SDK does not follow; base of the status classes above; read `.statusCode` (always a number), `.errorCode`, `.traceId`, `.body`, `.rawResponse` |
-| `FishAudioTimeoutError` (extends `FishAudioError`)    | `timeoutInSeconds` ran out before the response arrived; no `statusCode` (0.6.0+). From 0.11.0 it also covers reading a body that is read whole (`voices.*`, `speechToText.convert`, `user.*`); for `textToSpeech.convert`, which returns a stream, it ends at the response headers. An error response whose body stalls still throws the error for its status, with the timeout as `cause` |
-| `FishAudioConnectionError` (extends `FishAudioError`) | the connection failed or broke before the call returned; no `statusCode`, `.cause` has the reason (thrown by `client.agents` and `client.request()` from 0.11.0, by the reads of `voices` and `user` from 0.13.0, by `convert` and voice writes from 0.14.0; before, a plain `FishAudioError`). If it breaks while you read the stream of `textToSpeech.convert`, the read throws the runtime's own error (in Node, a `TypeError`), not a `FishAudioError` |
+| `FishAudioTimeoutError` (extends `FishAudioError`)    | `timeoutInSeconds` ran out before the response arrived; no `statusCode` (0.6.0+). Not an `APIConnectionError`, unlike in Python and Go: catch both. From 0.11.0 it also covers reading a body that is read whole (`voices.*`, `speechToText.convert`, `user.*`); for `textToSpeech.convert`, which returns a stream, it ends at the response headers. An error response whose body stalls still throws the error for its status, with the timeout as `cause` |
+| `APIConnectionError` (extends `FishAudioError`)       | the name is 0.24.0+; before: `FishAudioConnectionError`, still the same class. The connection failed or broke before the call returned; no `statusCode`, `.cause` has the reason (thrown by `client.agents` and `client.request()` from 0.11.0, by the reads of `voices` and `user` from 0.13.0, by `convert` and voice writes from 0.14.0; before, a plain `FishAudioError`). If it breaks while you read the stream of `textToSpeech.convert`, the read throws the runtime's own error (in Node, a `TypeError`), not a `FishAudioError` |
+| `PlaybackError` (extends `FishAudioError`; 0.24.0+)   | `play()`: `ffplay` failed or stopped early; thrown once the audio has ended, with the complete audio in `.audio`, so save it. A missing `ffplay` throws a plain `FishAudioError` and leaves the stream unread |
 | `FishAudioError` with no `statusCode`                 | your `abortSignal` aborted the request, or the client was made without an API key           |
 
 > Every class above extends `FishAudioError`. `.errorCode` is the `x-fish-error-code` header, else the body's `reason`, else its `code`; `.traceId` is the `x-fish-trace-id` header, also on `RealtimeTTSError` and `TTSStreamError` (0.21.0+). `instanceof` does not hold between the package's CommonJS and ES module builds, so check `err.statusCode` when an error can cross that boundary.
@@ -131,7 +133,7 @@ Realtime speech-to-text (`speechToText.convertRealtime`) throws from the `for aw
 | Error                                                                        | When                                                                                                                           |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `BadRequestError` / `UnauthorizedError` / `ForbiddenError` / `NotFoundError` | the WebSocket handshake was refused with 400 / 401 / 403 / 404 (an invalid API key gives `UnauthorizedError`)                  |
-| `PaymentRequiredError` / `TooManyRequestsError` / `ServerError` / ...        | the handshake was refused with 402 / 429 / 5xx (0.10.0+; before, a plain `FishAudioError`); read `.statusCode` and `.body`     |
+| `PaymentRequiredError` / `RateLimitError` / `ServerError` / ...              | the handshake was refused with 402 / 429 / 5xx (0.10.0+; before, a plain `FishAudioError`); read `.statusCode` and `.body`     |
 | `RealtimeSTTError` (extends `FishAudioError`)                                | the session failed or the connection was lost; read `.errorType`, `.closeCode`, `.requestId`, and `.statusCode` when it is set |
 
 All of these extend `FishAudioError`. `err.statusCode` is set when the handshake is refused. On a `RealtimeSTTError` it can be `undefined`: a lost connection has a `closeCode` but no HTTP status, so handle connection errors without relying on a status.

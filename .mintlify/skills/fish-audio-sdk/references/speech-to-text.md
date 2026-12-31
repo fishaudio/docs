@@ -6,7 +6,7 @@ Both SDKs wrap `POST /v1/asr`: one audio file per request, and the response arri
 
 - `transcribe-2-pro` (recommended): recordings up to 60 minutes, including multi-speaker conversations. `text` contains inline `<|speaker:N|>` markers and bracketed emotion or vocal-event cues such as `[laughter]` or `[高兴]`, and the API returns structured `speaker_turns` when you request timestamps, unless `diarize=false`. It adds the request fields `text_format` (written or spoken numbers), `verbatim`, and `keyterms`, and the `language` hint is passed to the model. Both SDKs send those three fields: Python `asr.transcribe()` from `fish-audio-sdk` 1.9.0, JS `speechToText.convert()` from `fish-audio` 0.6.0.
 - `transcribe-1-pro`: the previous Pro model, with the same response format. It ignores `text_format`, `verbatim`, and `keyterms`, and its language hint does not steer the transcript.
-- `transcribe-1`: retired on December 31, 2026. The requests it served, including those whose `model` header is missing or not an exact match, are served by `transcribe-2-pro`. Both SDKs warn when a transcription names no model (Python `fish-audio-sdk` 1.9.0+, JS `fish-audio` 0.6.0+).
+- `transcribe-1`: retired on December 31, 2026. The requests it served, including those whose `model` header is missing or not an exact match, are served by `transcribe-2-pro`. Both SDKs warn when you pass `transcribe-1`. A transcription that names no model gives no warning (Python `fish-audio-sdk` 1.24.0+, JS `fish-audio` 0.24.0+; versions from Python 1.9.0 and JS 0.6.0 up to those warn), so always pass the model.
 
 Select `transcribe-2-pro` with the `model` header (select `transcribe-1-pro` the same way):
 
@@ -25,7 +25,7 @@ client = FishAudio()  # reads FISH_API_KEY
 with open("audio.wav", "rb") as f:
     result = client.asr.transcribe(
         audio=f.read(),
-        model="transcribe-2-pro",  # without a model: the API default, and a FutureWarning
+        model="transcribe-2-pro",  # without a model: the API default
         language="en",  # optional hint; omit to auto-detect
         # long Pro recordings can take several minutes
         request_options=RequestOptions(timeout=900),
@@ -44,7 +44,7 @@ Keyword params:
 | `audio`              | `bytes`                  | — (required) | Raw file bytes; the format is detected from the content. The SDK sends them as MessagePack.                                                    |
 | `language`           | `str`                    | auto-detect  | Optional hint (`"en"`, `"zh"`, `"ja"`). `transcribe-2-pro` passes it to the model and also takes ISO 639-3 codes, English names, and locales; on `transcribe-1-pro`, use a lowercase ISO 639-1 code; detection still runs, and the hint does not force the transcript language. |
 | `include_timestamps` | `bool`                   | `True`       | `True` (default) requests word-level timestamps, which adds processing time; pass `False` when you only need text (`segments` is then empty).  |
-| `model`              | `str \| None`            | `None`       | Sent as the `model` header (1.5.0+). With `None`, a `model` header from `request_options` or from your own `httpx_client` is sent as it is; with none at all, the request runs on the API default (`transcribe-2-pro`) and emits a `FutureWarning`.                                                 |
+| `model`              | `str \| None`            | `None`       | Sent as the `model` header (1.5.0+). With `None`, a `model` header from `request_options` or from your own `httpx_client` is sent as it is; with none at all, the request runs on the API default (`transcribe-2-pro`), without a warning since 1.24.0.                                                 |
 | `tag_audio_events`, `diarize`, `num_speakers`, `min_speakers`, `max_speakers` | `bool`, `bool \| "auto"`, `int` | `None` | Pro model options (1.9.0+). `None` is not sent. `diarize=False, tag_audio_events=False` gives a plain transcript. |
 | `text_format`, `verbatim`, `keyterms` | `"written" \| "spoken"`, `bool`, `list[str]` | `None` | `transcribe-2-pro` options (1.9.0+). `None` is not sent. With `keyterms`, `text_format="spoken"` is not always followed. |
 | `request_options`    | `RequestOptions \| None` | `None`       | Per-request `timeout` and headers.                                                                                                             |
@@ -261,7 +261,7 @@ for await (const event of stream) {
 - `requestOptions`: `abortSignal` (ends the session; the loop throws the signal's reason), `timeoutInSeconds` (opening the connection, default 30), and from 0.4.0 `headers` (sent on the WebSocket handshake). See `https://docs.fish.audio/api-reference/sdk/javascript/api-reference#request-options`.
 - Events: `session_started`, `speech_start`, `user_turn_taken`, `draft`, `eager_end_of_turn`, `turn_resumed`, `user_backchannel`, `committed` (`text`, `user_turn`, `reason`, `audio_start_ms`, `audio_end_ms`; exactly one per turn), `vad`, `eot_prob`, `configured`, `progress`, `error` (recoverable only; after `server_restarting` the connection closes, so open a new session), `session_done`.
 - Control methods: `finalize()`, `agentSpeaking(boolean)`, `addContext(items, { resetHistory? })`, `configure(update)`, `keepalive()` (the SDK sends none; a session closes after 30 s without client messages), `send(message)`, `close()`.
-- Errors thrown from the loop: `RealtimeSTTError` (session failed or connection lost; `errorType`, `statusCode`, `requestId`, `closeCode`, `recoverable`), the status class (`UnauthorizedError`, and from 0.10.0 `PaymentRequiredError`, `TooManyRequestsError`, ...; before, a plain `FishAudioError`) with `statusCode` when the handshake is refused, or the audio source's own error.
+- Errors thrown from the loop: `RealtimeSTTError` (session failed or connection lost; `errorType`, `statusCode`, `requestId`, `closeCode`, `recoverable`), the status class (`UnauthorizedError`, and from 0.10.0 `PaymentRequiredError`, `RateLimitError` (before 0.24.0: `TooManyRequestsError`), ...; before, a plain `FishAudioError`) with `statusCode` when the handshake is refused, or the audio source's own error.
 - Stopping: a loop you stop yourself ends without an error and keeps only what arrived, so treat the transcript as complete only when `session_done` arrived. Leaving the loop or `close()` closes the connection and calls `return()` on the source's iterator without awaiting it. An async generator blocked on a read is not interrupted by that, so race its read against an `AbortSignal`, release the device in its `finally`, and abort the signal in a `finally` around the loop. Full pattern: `https://docs.fish.audio/api-reference/sdk/javascript/api-reference#close-the-session-and-stop-the-audio-source`.
 
 ## Limits and formats (both SDKs)

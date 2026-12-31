@@ -205,8 +205,9 @@ Match with `errors.As`. Every HTTP error status is an `*fishaudio.APIError` (`St
 | 400 | `*BadRequestError` (also an unknown `ReferenceID`) |
 | 401 | `*AuthenticationError` |
 | 402 | `*PaymentRequiredError` (no API credit, or the key's spend limit) |
-| 403, 404, 409 | `*PermissionError`, `*NotFoundError`, `*ConflictError` |
-| 422 | `*ValidationError` |
+| 403 | `*PermissionDeniedError` (v1.19.0+; before: `*PermissionError`, still the same type) |
+| 404, 409 | `*NotFoundError`, `*ConflictError` |
+| 422 | `*UnprocessableEntityError` (v1.19.0+; before: `*ValidationError`, still the same type) |
 | 429 | `*RateLimitError` |
 | 5xx | `*ServerError` |
 | no answer | `*APIConnectionError`; `Timeout()` tells a timeout apart |

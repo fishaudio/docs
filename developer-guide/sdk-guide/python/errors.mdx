@@ -20,7 +20,7 @@ Since `fish-audio-sdk` 1.10.0, every failure of the API or of the connection rai
 | `BadRequestError` | `400` | Invalid parameter, or an unknown `reference_id` in text to speech. Since 1.10.0 |
 | `AuthenticationError` | `401` | Invalid API key. A missing key raises `ValueError` when the client is made |
 | `PaymentRequiredError` | `402` | No API credit left, or the API key reached its spend limit. Add API credit on [API Billing](https://fish.audio/app/developers/billing/?utm_source=docs&utm_medium=content&utm_content=python-sdk-errors), or raise the key's limit on [API Keys](https://fish.audio/app/api-keys?utm_source=docs&utm_medium=content&utm_content=python-sdk-errors). Since 1.10.0 |
-| `PermissionError` | `403` | Key lacks permission for the resource |
+| `PermissionDeniedError` | `403` | Key lacks permission for the resource. Since 1.24.0; before, `PermissionError`, which still works: it is the same class. Import that name from `fishaudio.exceptions`, or you catch Python's built-in `PermissionError` |
 | `NotFoundError` | `404` | Voice model id not found, for example in `client.voices.get()` |
 | `ConflictError` | `409` | The request conflicts with the current state; `.reason` says with what, such as `draft_changed`. Since 1.13.0 |
 | `UnprocessableEntityError` | `422` | Invalid query parameter, such as `voices.list(page_size=0)`. Since 1.10.0 |
@@ -33,6 +33,7 @@ Since `fish-audio-sdk` 1.10.0, every failure of the API or of the connection rai
 | `TTSStreamError` | `tts.stream_with_timestamps()` or `tts.convert_with_timestamps()` failed after its response headers arrived | Check `.kind`, not the message: `server_error`, `malformed_event`, `incomplete` or `closed`. Since 1.21.0 |
 | `ASRRealtimeError` | a realtime speech-to-text session ended with an error | Subclass of `WebSocketError`; carries `.error_type`, `.code`, `.request_id`, and `.close_code`, each `None` when not sent. A recoverable error does not raise: it arrives as an `error` event and the session goes on |
 | `DependencyError` | a required system tool is missing (e.g. ffmpeg for `play()`) | Carries `.dependency` and `.install_command` |
+| `PlaybackError` | `fishaudio.stream()` cannot start mpv, or mpv fails to play the audio | Carries the complete audio in `.audio`: see [Keep the audio when playback fails](#keep-the-audio-when-playback-fails). Since 1.24.0 |
 
 Every `FishAudioError` has `e.trace_id` and `e.error_code` (either can be `None`) since 1.10.0. An error inside a realtime session carries the trace id of that session. `e.error_code` is the `x-fish-error-code` header, and since 1.22.0 else the body's `reason`, else its `code`, so unreadable audio gives `invalid_audio`.
 
@@ -54,7 +55,9 @@ Every `FishAudioError` has `e.trace_id` and `e.error_code` (either can be `None`
   as `TTSConfig(format="bad")` or `TTSConfig(chunk_length=99)`, raise
   pydantic's `ValidationError` before any request is sent; it is not a
   `FishAudioError`. A `speed=` outside 0.5 to 2.0 raises a plain `ValueError`
-  since 1.22.0; `except ValueError` catches both. Values the SDK passes on,
+  since 1.22.0, and so does a `timeout` or `poll_interval` of `NaN` in
+  `client.agents.tests.batches.wait()` since 1.24.0; `except ValueError`
+  catches all of these. Values the SDK passes on,
   such as `format="bad"` given straight to `tts.convert()`, are checked by the API and come back as an
   `APIError`: `400` from text to speech (also for a `reference_id` that doesn't
   exist), `422` for an invalid query parameter such as
@@ -125,6 +128,27 @@ async def main():
 asyncio.run(main())
 ```
 </CodeGroup>
+
+## Keep the audio when playback fails
+
+`fishaudio.stream()` plays audio with mpv while it arrives. Since 1.24.0, when mpv cannot start or fails, `stream()` reads the audio to its end and raises `PlaybackError` with the complete audio:
+
+```python
+from fishaudio import FishAudio, PlaybackError, save, stream
+
+client = FishAudio()
+
+with client.tts.stream(text="Hello!", model="s3-pro") as audio_stream:
+    try:
+        stream(audio_stream)
+    except PlaybackError as e:
+        print(e)
+        save(e.audio, "hello.mp3")
+```
+
+- **A warning can come first.** If mpv cannot start, or has stopped when the next audio is sent to it, a `UserWarning` says so while the audio still arrives. With audio that never ends, the error never comes: stop it yourself after the warning.
+- **When mpv is not installed,** `stream()` raises `DependencyError` before it reads any audio.
+- **`play()` does not raise `PlaybackError`.** It reads an iterator to its end before it looks for a player. Pass it the bytes of `tts.convert()` instead, so that you still have the audio when it fails.
 
 ## Contacting support
 

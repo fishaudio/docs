@@ -186,7 +186,7 @@ export function extractExamples(file, text) {
 const PAGE_NAMES = {
   python:
     "client FishAudio AsyncFishAudio Prosody ReferenceAudio TTSConfig save os asyncio audio_bytes sample send_to_websocket send_to_player update_captions play_audio text_chunks stream_text llm_tokens traceparent current_traceparent",
-  js: "client fishAudio audioFile request textStream audio traceparent currentTraceparent readFile writeFile createReadStream FishAudioClient play FishAudioError FishAudioTimeoutError RealtimeSTTError RealtimeTTSError RealtimeEvents NotFoundError UnauthorizedError BadRequestError ForbiddenError TooManyRequestsError PaymentRequiredError UnprocessableEntityError ServerError",
+  js: "client fishAudio audioFile request textStream audio traceparent currentTraceparent readFile writeFile createReadStream FishAudioClient play FishAudioError FishAudioTimeoutError RealtimeSTTError RealtimeTTSError RealtimeEvents NotFoundError UnauthorizedError BadRequestError ForbiddenError TooManyRequestsError RateLimitError APIConnectionError PlaybackError PaymentRequiredError UnprocessableEntityError ServerError",
 };
 PAGE_NAMES.ts = PAGE_NAMES.js;
 
@@ -630,7 +630,7 @@ async function runOne(ex, workRoot, fixtures, idx) {
     Object.entries(process.env).filter(([k]) => CHILD_ENV.test(k))
   );
   Object.assign(env, {
-    // setup.sh puts a silent ffplay there, for examples that play audio.
+    // setup.sh puts a silent ffplay and mpv there, for examples that play audio.
     PATH: `${path.join(workRoot, "bin")}${path.delimiter}${process.env.PATH}`,
     REFERENCE_ID: process.env.REFERENCE_ID || DEFAULT_VOICE,
     EXAMPLES_HTTP_LOG: path.join(dir, "http-errors.log"),
