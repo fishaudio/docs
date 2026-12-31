@@ -15,6 +15,8 @@ The tables show the first sentence of each description for the standard connecti
 
 `design_voice` makes a voice from a text description and returns samples to listen to, and `save_designed_voice` keeps the one you pick. Designing is free during the current promotion on paid plans, up to 100 times a day.
 
+<div className="tool-names">
+
 | Tool                  | What it does                                                                                                                                                                                                                                | Read-only | Charges credits |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | --------------- |
 | `search_voices`       | Search public voices (TTS models) on Fish Audio, or list your own with self=true (includes private and team-shared voices).                                                                                                                 | Yes       |                 |
@@ -24,13 +26,33 @@ The tables show the first sentence of each description for the standard connecti
 | `design_voice`        | Design a new voice from a text description and get 2 samples to listen to.                                                                                                                                                                  |           |                 |
 | `save_designed_voice` | Save a sample from `design_voice` as a voice usable with `text_to_speech`.                                                                                                                                                                  |           |                 |
 
+</div>
+
 To narrow a public search, pass `source` to `search_voices`. Use one of `pvc`, `licensed`, `voice_design` or `normal`, or a list such as `["licensed", "voice_design"]` to match either source. Filtering happens before pagination. Your own library (`self: true`) ignores this filter. Omit it for recent voices.
 
 To find more voices by one creator, copy the `author.id` from a result and use it as `author_id` with a nonempty `query`. You can combine these with `source` and `language`. Leave out `self` and `recent` for this search.
 
+Use `tag` for one tag or an array of tags. `title_language` filters the title language independently of the spoken `language`. Both filters work on public and workspace voices. With `self: true`, add `visibility` (`private`, `unlist` or `public`). For example, ask for private workspace voices tagged “calm” with English titles.
+
+For public searches, `licensed: true` requires licensing rights secured by Fish Audio. `source: "licensed"` filters by origin. Use `score`, `created_at` or `task_count` with `licensed: true`. Omit these filters when listing recently used voices.
+
+## Pronunciation dictionaries
+
+Use the regular Fish Audio connection to inspect the selected team's dictionaries. These tools only read data. Listing dictionaries or versions returns `next_cursor` for the next page. You can also request a numbered `page` starting at 1. Use one pagination method at a time.
+
+| Tool                                        | What it does                                                  | Read-only | Charges credits |
+| ------------------------------------------- | ------------------------------------------------------------- | --------- | --------------- |
+| `list_pronunciation_dictionaries`           | List pronunciation dictionaries in the connected team.        | Yes       |                 |
+| `get_pronunciation_dictionary`              | Read dictionary metadata and its latest version ID.           | Yes       |                 |
+| `list_pronunciation_dictionary_versions`    | List versions of one pronunciation dictionary.                | Yes       |                 |
+| `get_pronunciation_dictionary_version`      | Read pronunciation rules in a version.                        | Yes       |                 |
+| `compare_pronunciation_dictionary_versions` | Compare version_id against base_version_id in one dictionary. | Yes       |                 |
+
+To review changes, use two version IDs from the same dictionary. Pass the older one as `base_version_id` and the newer one as `version_id`. For rules and comparisons, pass `next_offset` as `offset` until `has_more` is false.
+
 ## Speech and transcription
 
-Long text may come back as several clips. How much text one call can take depends on your plan, and `get_credit_balance` shows the limit. A long text can take minutes: after about 45 seconds `text_to_speech` returns a task id, and `get_speech` returns the audio when it is ready. If a call's response is lost, `list_speech_history` finds it, so the agent does not pay for it twice.
+Long text may come back as several clips. How much text one call can take depends on your plan, and `get_credit_balance` shows the limit. Long requests can take minutes. After about 45 seconds, `text_to_speech` can return a running task. If the request times out or the response is lost, check `list_speech_history` before doing anything else. Use `get_speech` with the matching `task_id`. A timeout doesn't mean generation stopped. Repeating `text_to_speech` may incur another charge.
 
 | Tool                     | What it does                                                                                                                                      | Read-only | Charges credits |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | --------------- |
@@ -43,11 +65,19 @@ Long text may come back as several clips. How much text one call can take depend
 
 ### Adjust speech speed and volume
 
-With `text_to_speech`, choose `s2.1-pro`, `s3-pro` or `drama-3`. Set `speed` from 0.5 to 2 (default 1) and `volume` from −20 to +20 dB (default 0). Negative values make the voice quieter. Changing either setting requires a paid plan or API credit.
+`text_to_speech` defaults to `s3-pro`. You can also choose `s2.1-pro` or `drama-3`. When confirming a quote or retrying, specify the original model. Changing the model generates new audio and can incur a new charge.
+
+Set `speed` from 0.5 to 2 (default 1) and `volume` from −20 to +20 dB (default 0). Negative values make the voice quieter. Changing either setting requires a paid plan or API credit.
 
 You can ask for a free quote before generating audio.
 
 > Use `text_to_speech` with `speed: 0.9`, `volume: -3` and `dry_run: true` for “The blue fish swims.” Show the estimate and stop there.
+
+### Choose a file transcription model
+
+Use `speech_to_text` with `model=flash` for basic transcription at about 500 Creative credits per audio minute. For a language hint, word timestamps or advanced options, choose `pro` (the default) or `transcribe-2-pro` at about 3,000 Creative credits per audio minute.
+
+If your team has insufficient Creative credits or you don't have a Creative seat, the tool can charge your team's API balance. All three choices then use your team's [Transcribe 2 Pro rate](/developer-guide/models-pricing/pricing-and-rate-limits#automatic-speech-recognition-asr-models), with audio duration rounded up to whole seconds. Check `billing_source` and `usd_charged` on the result for an API charge.
 
 ### Transcribe a file with multiple speakers
 
@@ -114,7 +144,7 @@ Both tools return an upload link, and the agent then uploads the file to it. In 
 
 Check the [model list and reference prices](/overview/mcp/models) for model IDs, supported operations, output sizes, counts, and durations. Ask your assistant for a fresh estimate before generating.
 
-Jobs run in the background, and finished results also appear in your [image and video history](https://fish.audio/app/image-video/history/). The agent can use a result from the same workspace as the input to another generation, for example to animate an image it made or to lip-sync a video to `text_to_speech` audio, without downloading it.
+Jobs run in the background, and finished results also appear in your [image and video history](https://fish.audio/app/image-video/history/?utm_source=docs&utm_medium=content&utm_content=mcp-tools). The agent can use a result from the same workspace as the input to another generation, for example to animate an image it made or to lip-sync a video to `text_to_speech` audio, without downloading it.
 
 To transfer motion to a character, run `extract_video_depth` and poll `get_video_depth_extraction`. In the same workspace, call `generate_video` with model `happy-wan` and capability `reference`. Pass `depth_video.object_key` as `videoRef` and the character images as `ref`. Use `reference_video` only when supplying a video alone.
 
@@ -138,11 +168,11 @@ For a talking avatar, set the `sourceAudio` input's `object_key` to the `audio_u
 
 ## Audiobooks
 
-A project holds chapters, and chapters hold blocks (a paragraph or heading), each with its own voice. These tools edit the same projects as the [Audiobooks editor](https://fish.audio/app/audiobooks), and edits show up in an open editor. Audiobooks was formerly called Story Studio. The tool descriptions still use the old name, and the tool names start with `studio_`. Importing and editing are free; audio [costs credits](/overview/mcp#credits), and the agent quotes it first.
+A project holds chapters, and chapters hold blocks (a paragraph or heading), each with its own voice. These tools edit the same projects as the [Audiobooks editor](https://fish.audio/app/audiobooks?utm_source=docs&utm_medium=content&utm_content=mcp-tools), and edits show up in an open editor. Audiobooks was formerly called Story Studio. The tool descriptions still use the old name, and the tool names start with `studio_`. Importing and editing are free; audio [costs credits](/overview/mcp#credits), and the agent quotes it first.
 
 A block needs new audio when it has none or its text, voice, or settings changed. If a block is changed back to an earlier version, `studio_generate` reuses that audio for free. No tool deletes projects or chapters; delete them in the editor.
 
-A [voice acting](https://fish.audio/app/voice-acting) project is made of scenes, lines, and roles. `studio_import_script` reads a script into a draft for you to review, and `studio_create_project` then creates the project from it. `studio_perform` and `studio_retake` record lines with Drama 3, quoting the credits first. `studio_share` creates a public link where anyone who has it can listen to an export and comment line by line.
+A [voice acting](https://fish.audio/app/voice-acting?utm_source=docs&utm_medium=content&utm_content=mcp-tools) project is made of scenes, lines, and roles. `studio_import_script` reads a script into a draft for you to review, and `studio_create_project` then creates the project from it. `studio_perform` and `studio_retake` record lines with Drama 3, quoting the credits first. `studio_share` creates a public link where anyone who has it can listen to an export and comment line by line.
 
 | Tool                     | What it does                                                                                                                                                                                                                                                                                                                                                              | Read-only | Charges credits |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | --------------- |
@@ -172,7 +202,7 @@ A [voice acting](https://fish.audio/app/voice-acting) project is made of scenes,
 
 ## Asset library
 
-Your workspace's [Asset Library](https://fish.audio/app/assets) holds saved images, audio, and video in folders, plus avatars, which pair a portrait image with an optional default voice. These tools never delete anything; delete files in the web app.
+Your workspace's [Asset Library](https://fish.audio/app/assets?utm_source=docs&utm_medium=content&utm_content=mcp-tools) holds saved images, audio, and video in folders, plus avatars, which pair a portrait image with an optional default voice. These tools never delete anything; delete files in the web app.
 
 | Tool                      | What it does                                                                                | Read-only | Charges credits |
 | ------------------------- | ------------------------------------------------------------------------------------------- | --------- | --------------- |

@@ -15,8 +15,8 @@ name: Examples
 # - By hand: everything; `sdk_ref` runs the READMEs of an SDK branch instead
 #   of main, to try a README change before it is merged.
 #
-# Daily and by hand, it also checks that the SDKs' shared developer docs
-# (docs/dev) are identical.
+# Daily and by hand, it also checks what the main JavaScript examples produce
+# (tests/js), and that the SDKs' shared developer docs (docs/dev) are identical.
 #
 # A failed scheduled run is mailed by GitHub to whoever last changed the cron
 # line below, and shows in the Actions tab.
@@ -53,7 +53,6 @@ env:
     developer-guide/compat
     snippets/first-request
     developer-guide/sdk-guide
-    developer-guide/best-practices
     developer-guide/core-features
     developer-guide/models-pricing
     features
@@ -219,6 +218,38 @@ jobs:
           targets=(sdk/README.md)
           if [ -f sdk/docs/guide.md ]; then targets+=(sdk/docs/guide.md); fi
           exec node scripts/examples/run-examples.mjs --require-examples "${targets[@]}"
+
+  js-output:
+    name: JavaScript example output
+    # The docs job checks that an example runs without an error; tests/js checks
+    # what it made: audio that decodes, 8 kHz for telephony, captions with cues,
+    # a transcript with the words that were said. Never on pull requests.
+    # After the other jobs, so they do not share the test account's rate limit.
+    needs: [plan, docs, readme]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.plan.outputs.key == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install ffprobe
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+
+      - name: Install the released SDK
+        run: npm install --prefix tests/js --no-audit --no-fund
+
+      - name: Run the examples and check their output
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+        run: node tests/js/run.mjs
 
   dev-docs:
     name: SDK developer docs are identical

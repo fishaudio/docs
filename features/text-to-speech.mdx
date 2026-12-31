@@ -13,7 +13,7 @@ import FirstRequestGo from "/snippets/first-request/go.mdx";
 Generate natural speech from text with the recommended `s3-pro` model, or with `s2.1-pro`, `drama-3`, `s2-pro`, and the deprecated `s1`, from the API directly, the Python library, or JavaScript.
 
 <CardGroup cols={3}>
-  <Card title="Use it in the web app" icon="browser" href="https://fish.audio/app/text-to-speech">
+  <Card title="Use it in the web app" icon="browser" href="https://fish.audio/app/text-to-speech?utm_source=docs&utm_medium=card&utm_content=text-to-speech">
     No code: type, pick a voice, generate.
   </Card>
   <Card title="API reference" icon="brackets-curly" href="/api-reference/endpoint/openapi-v1/text-to-speech">
@@ -51,7 +51,7 @@ Send text, get back audio with `s3-pro`, billed to your API credit. The [Quick S
   </Tab>
 
   <Tab title="Python">
-    Install the SDK first: `pip install fish-audio-sdk`.
+    Install the SDK first: `pip install fish-audio-sdk` in a [virtual environment](/developer-guide/sdk-guide/quickstart#1-install).
 
     <FirstRequestPython />
   </Tab>
@@ -71,11 +71,11 @@ Send text, get back audio with `s3-pro`, billed to your API credit. The [Quick S
 
 import { AudioClip } from "/snippets/audio-clip.jsx";
 
-<AudioClip src="/samples/tts-quick-start.mp3" title="Output of the request above (s3-pro, default voice)" />
+<AudioClip src="/samples/tts-quick-start.mp3" title="Output of the request above (s3-pro, no reference_id)" />
 
 ## Use a specific voice
 
-Pass a **voice model id** (`reference_id`). Find ids in the [Voice Library](/overview/platform) or create your own via [Voice Cloning](/features/voice-cloning).
+Pass a **voice model id** (`reference_id`) to choose the voice and keep it the same on every request. Find ids in the [Voice Library](/overview/platform) or create your own via [Voice Cloning](/features/voice-cloning).
 
 <CodeGroup>
 ```python Python
@@ -117,6 +117,26 @@ In the API, select with the `model` request header; requests without it use `s3-
 
 An unknown model name, such as a typo (`s3-pro-fre`), is not an error: the request is served and billed as `s3-pro`. Check the spelling, above all for `s3-pro-free`.
 
+### Text length
+
+The maximum size of `text` in one `POST /v1/tts` request depends on the model. It is counted in UTF-8 bytes, [as in pricing](/developer-guide/models-pricing/pricing-and-rate-limits#how-text-is-counted).
+
+| Model | Maximum per request | About |
+|---|---|---|
+| `s3-pro`, `s2.1-pro`, `drama-3`, `s2-pro` | 262,144 bytes (256 KiB) | 47,000 English words or 87,000 Chinese characters |
+| `s3-pro-free`, `s2.1-pro-free` | 65,536 bytes (64 KiB) | 11,800 English words or 21,800 Chinese characters |
+
+A longer `text` returns a `400` with both sizes:
+
+```json
+{
+  "message": "text length (262145 bytes) exceeds maximum allowed (262144 bytes)",
+  "status": 400
+}
+```
+
+To generate more, split the text at paragraph breaks, or between sentences when a single paragraph is over the maximum, and send each part with the same `reference_id`. [Consistent voice across long text](/developer-guide/sdk-guide/cookbook/long-text-one-voice) has the code for paragraphs.
+
 ### Output formats
 
 `mp3` (default), `wav`, `pcm`, `opus`. Set `format` (and optionally `mp3_bitrate`, `sample_rate`).
@@ -144,7 +164,7 @@ curl --request POST https://api.fish.audio/v1/tts \
 
 ### Speed & prosody
 
-Adjust speech speed (0.5–2.0) and volume.
+Adjust speech speed (0.5–2.0) and volume. `s3-pro-free` and `s2.1-pro-free` accept only the defaults, speed 1.0 and volume 0; any other value returns a `400`.
 
 <CodeGroup>
 ```python Python
@@ -211,7 +231,7 @@ if result.duration is not None:
 
 - `start` and `end` are seconds from the start of `result.audio`, also for long text that is generated in several chunks.
 - A segment is usually one word without punctuation. Text written without spaces, such as Chinese, comes back one character per segment, and numbers follow the spoken reading after [normalization](#language): `$42.50` gives the segments `42` and `50`. Don't expect segments to match your input text.
-- When the API can't time the text, for example text that is only punctuation or a sound tag such as `[sigh]`, the audio is still complete, but `segments` is `[]` and `duration` is `None`. In a long text, only some parts can lack timings: `segments` then has the timed words, and `duration` is `None` if the end of the audio has no timings. `duration` is the length the API reports, not one measured from the audio.
+- When the API can't time the text, for example text that is only a sound tag such as `[sigh]`, the audio is still complete, but `segments` is `[]` and `duration` is `None`. In a long text, only some parts can lack timings: `segments` then has the timed words, and `duration` is `None` if the end of the audio has no timings. `duration` is the length the API reports, not one measured from the audio.
 
 To use audio and timings while they arrive, call `tts.stream_with_timestamps()`. Each event carries the next piece of audio in `event.audio`, which can be empty, and `stream.segments` holds the timings received so far on the timeline of the complete audio:
 
@@ -263,7 +283,7 @@ Pick a format for your delivery channel, and tune bitrate to trade size against 
 | Format | Notes |
 |---|---|
 | `mp3` (default) | good size/quality balance; set `mp3_bitrate` to `64`, `128`, or `192` |
-| `wav` | uncompressed, highest quality; set `sample_rate` (e.g. `44100`) |
+| `wav` | uncompressed, highest quality; set `sample_rate` (e.g. `44100`). If a library cannot read the file or reports a wrong length, see [WAV header](/developer-guide/compat/capabilities#audio-formats) |
 | `pcm` | raw samples, no container; for low-latency playback and telephony pipelines |
 | `opus` | efficient for streaming; bitrate is automatic by default (`-1000`), or set `opus_bitrate` to `24000`, `32000`, `48000`, or `64000` (bps; in the Python SDK's `TTSConfig`, `24`, `32`, `48`, or `64`) |
 

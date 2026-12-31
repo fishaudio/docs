@@ -40,8 +40,9 @@ def print(*args, **kwargs):
 def _run(recipe):
     try:
         recipe()
-    except APIError as e:
-        if e.status == 403:
+    except Exception as e:
+        errors = getattr(e, "exceptions", [e])  # a recipe with a task group raises an ExceptionGroup
+        if any(isinstance(error, APIError) and error.status == 403 for error in errors):
             pytest.skip("realtime speech to text is not enabled for this key's team")
         raise
 """
@@ -54,6 +55,20 @@ SPECS = [
             {"name": "sync stream to file", "block": 0, "file": ("output.mp3", "mp3")},
             {"name": "async stream to file", "block": 1, "file": ("output.mp3", "mp3")},
             {"name": "collect to bytes", "block": 2, "var": ("audio", "mp3")},
+        ],
+    },
+    {
+        "slug": "long-text-one-voice",
+        "path": f"{COOKBOOK}/long-text-one-voice.mdx",
+        "cases": [
+            {
+                "name": "chunks to one WAV",
+                "block": 0,
+                "file": ("audiobook.wav", "wav"),
+                # One request per paragraph, so that the joining runs too.
+                "subs": {"MAX_CHARS = 3000": "MAX_CHARS = 50"},
+                "postamble": "assert len(split_text(text, MAX_CHARS)) == 3",
+            }
         ],
     },
     {
@@ -216,9 +231,20 @@ assert any(line.startswith("closed: 1000") for line in _lines), _lines
         "slug": "realtime-voice-agent",
         "path": f"{COOKBOOK}/realtime-voice-agent.mdx",
         "cases": [
-            {"name": "agent loop on a wav file", "block": 0, "postamble": REALTIME_RUN + """
+            # Silence after the speech, so that the turn is committed and answered before the end.
+            {"name": "agent loop on a wav file", "block": 0, "postamble": SDK_REALTIME_RUN + """
+import asyncio
+with wave.open("speech.wav", "rb") as f:
+    _params, _audio = f.getparams(), f.readframes(f.getnframes())
+with wave.open("speech.wav", "wb") as f:
+    f.setparams(_params._replace(nframes=0))
+    f.writeframes(_audio + bytes(5 * 2 * _params.framerate))
+_run(lambda: asyncio.run(main("speech.wav")))
 assert any("<- committed" in line for line in _lines), _lines
-assert any("closed 1000" in line for line in _lines), _lines
+_agent = [line.split("-> ")[1] for line in _lines if "-> " in line]
+assert _agent[0] == "agent_speaking True" and _agent[-1] == "agent_speaking False", _lines
+assert any(line.startswith("context_add") for line in _agent), _lines
+assert any(line.endswith(" closed") for line in _lines), _lines
 """},
         ],
     },
