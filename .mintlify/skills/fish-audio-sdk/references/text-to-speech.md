@@ -38,7 +38,7 @@ All keyword-only:
 | `speed`           | `float`                             | —             | Shortcut for prosody speed (0.5–2.0). |
 | `language`        | `str \| None`                       | `None`        | BCP-47 tag (`en`, `zh-CN`) for text normalization and word-timestamp alignment, not the voice (1.9.0+). `None` uses `config.language`, and the API then detects it. |
 | `config`          | `TTSConfig`                         | `TTSConfig()` | Reusable bundle of the settings below.                           |
-| `model`           | `"s3-pro" \| "s3-pro-free" \| "s2.1-pro" \| "s2.1-pro-free" \| "s2-pro" \| "drama-3" \| "s1"` or any `str` | `"s3-pro"`  | Synthesis model (default in `fish-audio-sdk` 1.8.0 and later; older versions: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`). `s1` is deprecated and will be retired on December 31, 2026; after that date, requests that specify `s1` are served by `s3-pro`. `speech-1.5` / `speech-1.6` are deprecated. |
+| `model`           | `"s3-pro" \| "s3-pro-free" \| "s2.1-pro" \| "s2.1-pro-free" \| "s2-pro" \| "drama-3" \| "s1"` or any `str` | `"s3-pro"`  | Synthesis model (default in `fish-audio-sdk` 1.8.0 and later; older versions: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`). `s1` was retired on December 31, 2026; requests that specify it are served by `s3-pro`. `speech-1.5` / `speech-1.6` are deprecated. |
 | `request_options` | `RequestOptions \| dict \| None`    | `None`        | Per-request timeout / headers; see [errors.md](errors.md).      |
 
 Direct params (`reference_id`, `references`, `format`, `latency`, `speed`, `language`) override the matching field on `config` when set.
@@ -96,7 +96,7 @@ with client.tts.stream_with_timestamps(text="Long passage...", format="opus") as
 ```
 
 - Segments are words without punctuation; Chinese comes back one character per segment, Japanese in words; numbers follow the spoken reading (`$42.50` → `42`, `50`). Never match segments against the input text.
-- Text that is only a tag like `[sigh]` can't be timed: audio is complete, `segments == []`, `duration is None`. Guard before formatting `duration`. Text that is only punctuation gets a `400`, except on `s1`.
+- Text that is only a tag like `[sigh]` can't be timed: audio is complete, `segments == []`, `duration is None`. Guard before formatting `duration`. Text that is only punctuation gets a `400`.
 - `stream.collect()` returns the same `TTSTimestampResult`; call it instead of iterating. After iteration has started it raises `RuntimeError`.
 - Leaving the `with` block (e.g. `break`) closes the connection; without `with`, call `stream.close()` (`await stream.aclose()` async).
 - Async: `await client.tts.convert_with_timestamps(...)`; `async with await client.tts.stream_with_timestamps(...) as stream: async for event in stream: ...`.
@@ -106,7 +106,7 @@ with client.tts.stream_with_timestamps(text="Long passage...", format="opus") as
 
 ## JavaScript: `client.textToSpeech`
 
-`convert(request, backend?, requestOptions?)` resolves to a `ReadableStream<Uint8Array>` you can `play()` or pipe to a file. `backend` is the **second positional** argument, **not** a named option. It defaults to `"s3-pro"` in `fish-audio` 0.4.0 and later; older versions default to other models, some to the deprecated `"s1"` (see the table linked under Model & expression notes), so pass it explicitly.
+`convert(request, backend?, requestOptions?)` resolves to a `ReadableStream<Uint8Array>` you can `play()` or pipe to a file. `backend` is the **second positional** argument, **not** a named option. It defaults to `"s3-pro"` in `fish-audio` 0.4.0 and later; older versions default to other models, some to the retired `"s1"` (see the table linked under Model & expression notes), so pass it explicitly.
 
 ```ts
 import { FishAudioClient, play } from "fish-audio";
@@ -140,7 +140,7 @@ await writeFile("out.mp3", audio2);
 
 ## Model & expression notes
 
-- `s3-pro` is the recommended model; pass it explicitly. `s3-pro` is the default of the current SDKs; for older versions see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`. `s1` is the previous generation: S1 is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s3-pro`. Migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`.
+- `s3-pro` is the recommended model; pass it explicitly. `s3-pro` is the default of the current SDKs; for older versions see `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1#default-model-by-sdk-version`. S1 was retired on December 31, 2026; requests that specify `s1` are served by `s3-pro`. Migration: `https://docs.fish.audio/developer-guide/models-pricing/migrate-from-s1`.
 - Emotion and delivery are written inside `text`: `[bracket]` cues, and on `s3-pro` and `drama-3` also paired tags such as `<whisper>...</whisper>`. Rules per model: "Expression" in `SKILL.md`. Cue list: `https://docs.fish.audio/developer-guide/core-features/emotions.md`.
 - On `s3-pro` the service manages sampling and chunking: `temperature`, `top_p` and `repetition_penalty` are accepted but do not change the audio. Change the delivery with cues instead.
 - `s3-pro` removes this Markdown before it reads the text: bold, italics, inline code, headings, `-`/`*`/`+` list markers, quotes, images, and links that start with `http://`, `https://`, `www.` or `mailto:` (the link text is spoken). It leaves numbered lists, tables, code blocks and bare URLs as written, so rewrite or remove those first. Do the same with other links, such as `[text](/path)`: their `[text]` is taken as a `[bracket]` cue and is not spoken.

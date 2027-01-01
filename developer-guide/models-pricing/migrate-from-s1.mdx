@@ -1,7 +1,7 @@
 ---
 title: "Migrate from S1"
 sidebarTitle: "Migrate from S1"
-description: "Fish Audio S1 will be retired on December 31, 2026. Move your text-to-speech requests from s1 to s3-pro."
+description: "Fish Audio S1 was retired on December 31, 2026, and s1 requests are served by s3-pro. Move your text-to-speech requests from s1 to s3-pro."
 icon: "arrow-right-arrow-left"
 ---
 
@@ -9,19 +9,14 @@ import Support from "/snippets/support.mdx";
 
 This guide is for you if your text-to-speech requests set the model to `s1`.
 
-## What is changing
+## What changed
 
-S1 is deprecated and will be retired on December 31, 2026. After that date, requests that specify `s1` are served by `s3-pro`.
+S1 was retired on December 31, 2026. Requests that specify `model: s1` are served by `s3-pro` and billed as `s3-pro`, at the same list price, $15.00 / M UTF-8 bytes. See [Pricing & Rate Limits](/developer-guide/models-pricing/pricing-and-rate-limits).
 
-We recommend that you switch before then, so you can test your output on your own schedule. This guide moves you to [S3 Pro](/developer-guide/models-pricing/models/s3-pro) (`s3-pro`), our recommended model and the one that serves `s1` requests after retirement.
-
-## What happens if you do nothing
-
-After December 31, 2026, requests that specify `model: s1` are automatically served by `s3-pro` and billed as `s3-pro`. Both models have the same list price, $15.00 / M UTF-8 bytes. See [Pricing & Rate Limits](/developer-guide/models-pricing/pricing-and-rate-limits).
-
-Your audio can still change, because S3 Pro treats some input and defaults differently than S1:
+This guide moves your code to [S3 Pro](/developer-guide/models-pricing/models/s3-pro) (`s3-pro`), our recommended model, so that the model you name is the one that runs. Your audio can differ from what S1 produced, because S3 Pro treats some input and defaults differently:
 
 - Emotion tags use `[brackets]`. The API does not convert S1-style `(happy)` tags.
+- Text with no words, such as only punctuation (`...`), returns `400` on the HTTP endpoints. S1 accepted it.
 - Loudness normalization is applied to the output.
 - Sampling and chunking parameters, such as `repetition_penalty`, are managed automatically by the service.
 
@@ -33,7 +28,7 @@ The steps below cover each of these changes.
 
 In the API, you select the model with the `model` request header. Change `s1` to `s3-pro` wherever you set the model, including SDK and integration settings.
 
-If you call an SDK without passing a model, the SDK version decides which model your requests use. Look up your version in the table below: where it says `s1`, your requests use S1 although your code never names it. Upgrade the SDK, or pass `s3-pro` explicitly. For the JavaScript SDK, upgrading to `fish-audio` 0.4.0 is recommended; check the [upgrade notes](/api-reference/sdk/javascript/api-reference#upgrade-notes) for breaking changes first. If you stay on `fish-audio` 0.1.0 or earlier, its `Backends` type does not list `s3-pro`, so TypeScript rejects the plain string: pass `"s3-pro" as Backends`.
+If you call an SDK without passing a model, the SDK version decides which model your requests name. Look up your version in the table below: where it says `s1`, your requests name S1 although your code never does, and are served by S3 Pro. Upgrade the SDK, or pass `s3-pro` explicitly. For the JavaScript SDK, upgrading to `fish-audio` 0.4.0 is recommended; check the [upgrade notes](/api-reference/sdk/javascript/api-reference#upgrade-notes) for breaking changes first. If you stay on `fish-audio` 0.1.0 or earlier, its `Backends` type does not list `s3-pro`, so TypeScript rejects the plain string: pass `"s3-pro" as Backends`.
 
 ### Default model by SDK version
 
@@ -100,13 +95,19 @@ S3 Pro: [happy] What a beautiful day! [laughing] I did not expect that.
 
 For more on `[bracket]` tags and examples, see [Emotion Control](/developer-guide/core-features/emotions).
 
+### Skip text with no words
+
+On S3 Pro, `POST /v1/tts` and the HTTP with-timestamps routes return `400` with the message `Text contains no speakable content` when `text` is empty or has only spaces, punctuation, emoji, or speaker tags. S1 accepted such text.
+
+If your code sends each piece of a long text or of a language model's reply as its own HTTP request, a piece can be only `...` or an emoji. Don't send a piece that has no letters or digits outside its speaker tags. On the [realtime WebSocket](/features/text-to-speech/realtime), keep punctuation and spaces: the server uses them to find the end of a sentence.
+
 ### Generate multi-speaker dialogue in one request
 
 With S1, multi-speaker audio meant generating each speaker's segment separately and stitching the audio together. S3 Pro supports multi-speaker dialogue natively in one request: add `<|speaker:N|>` markers to `text`, and pass `reference_id` as an array with one voice ID per speaker. For details and an example, see `reference_id` in the [Text to Speech API reference](/api-reference/endpoint/openapi-v1/text-to-speech).
 
 ### Check output loudness
 
-`normalize_loudness` in the `prosody` object defaults to `true`. It had no effect on S1, but it is applied on S3 Pro, so your output loudness can change after you migrate.
+`normalize_loudness` in the `prosody` object defaults to `true`. It had no effect on S1, but it is applied on S3 Pro, so your output loudness can differ from what S1 produced.
 
 If you need to turn it off, set `prosody.normalize_loudness` to the boolean `false`:
 
@@ -119,6 +120,6 @@ If you need to turn it off, set `prosody.normalize_loudness` to the boolean `fal
 
 ### Check sampling settings
 
-`repetition_penalty` and the other sampling settings apply to S1. On `s3-pro`, sampling and chunking parameters are managed automatically by the service, so settings you tuned for S1 no longer change your audio. Listen to your output after you migrate.
+`repetition_penalty` and the other sampling settings applied to S1. On `s3-pro`, sampling and chunking parameters are managed automatically by the service, so settings you tuned for S1 no longer change your audio. Listen to your output after you migrate.
 
 <Support />
