@@ -43,7 +43,11 @@ When none is connected, carry on without it: list voices with the SDK and read t
 
 ## Quick start
 
-All three clients read the key from `FISH_API_KEY`. Get one at `https://fish.audio/app/api-keys?utm_source=docs&utm_medium=agent&utm_content=skill-fish-audio-sdk` and never write it into source.
+All three clients read the key from `FISH_API_KEY`. Never write it into source. Create a key at:
+
+```text
+https://fish.audio/app/api-keys?utm_source=docs&utm_medium=agent&utm_content=skill-fish-audio-sdk
+```
 
 ```python
 from fishaudio import FishAudio

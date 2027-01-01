@@ -23,7 +23,11 @@ npm install fish-audio
 
 ## Authentication
 
-Get an API key at `https://fish.audio/app/api-keys?utm_source=docs&utm_medium=agent&utm_content=skill-fish-audio-sdk`. Both SDKs read `FISH_API_KEY` from the environment automatically.
+Both SDKs read `FISH_API_KEY` from the environment automatically. Create a key at:
+
+```text
+https://fish.audio/app/api-keys?utm_source=docs&utm_medium=agent&utm_content=skill-fish-audio-sdk
+```
 
 ```bash
 export FISH_API_KEY=your_api_key_here

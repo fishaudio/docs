@@ -15,7 +15,7 @@ Response: streaming audio bytes (`Transfer-Encoding: chunked`) in the format set
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `text` | string | — (required) | The text to synthesize. Use speaker tags `<\|speaker:0\|>`, `<\|speaker:1\|>` for multi-speaker. |
+| `text` | string | — (required) | The text to synthesize. Use speaker tags `<\|speaker:0\|>`, `<\|speaker:1\|>` for multi-speaker. Maximum per request, in UTF-8 bytes: 65,536 on `s3-pro-free` and `s2.1-pro-free`, 262,144 on `s3-pro`, `s2.1-pro`, `drama-3` and `s2-pro`. A longer text gets a `400`: split it and send several requests. |
 | `reference_id` | string \| string[] \| null | null | Voice model ID. Array = multi-speaker. |
 | `references` | ReferenceAudio[] \| ReferenceAudio[][] | unset | Leave it out when you have none: `null` gets a `400`. Inline zero-shot cloning samples. Send with `application/msgpack`: `audio` is raw bytes, and a base64 string in JSON gets a `400`. 2D array for multi-speaker. |
 | `temperature` | number 0–1 | 0.7 | Expressiveness. No effect on `s3-pro`. |
