@@ -37,7 +37,7 @@ client = FishAudio(api_key="your_api_key")
 
 ### Tokens for browsers and apps
 
-A browser, mobile or desktop app must not hold your API key. Your server mints a one-time `ek-fish-` token for it instead: the token works for one request or one WebSocket connection, and expires unused after `ttl_seconds`. Minting needs a Scoped API key with `tokens:mint` and the scopes the token gets; a Classic key gets `PermissionError` (403).
+A browser, mobile or desktop app must not hold your API key. Your server mints a one-time `ek-fish-` token for it instead: the token works for one request or one WebSocket connection, and expires unused after `ttl_seconds`. Minting needs a Scoped API key with `tokens:mint` and the scopes the token gets; a Classic key gets `PermissionDeniedError` (403).
 
 Your endpoint, after it has checked the user's session:
 
@@ -250,16 +250,15 @@ The API can return audio without timings, for example when the text is only a so
 
 A stream that fails after its headers raises `TTSStreamError`, a `FishAudioError`. Check its `kind`: `"server_error"` (the API reported an error in the stream), `"malformed_event"` (an event the SDK cannot read), `"incomplete"` (the body ended in the middle of an event, so the audio is incomplete) or `"closed"` (`collect()` on a stream closed before it was read; `collect()` after iteration started raises `RuntimeError`, as before). The API sends no final event, so a body cut between two complete events cannot be detected. When you iterate, the audio that arrived before the error is yours: keep what the stream yielded and catch the error after the loop. `convert_with_timestamps()` and `collect()` drop it. A 2xx that is not `text/event-stream`, such as a proxy's sign-in page, raises `APIError` from the call, with the status and content type; the SDK does not read its body.
 
-`s1` and `transcribe-1` are deprecated and will be retired on December 31, 2026. After that date, requests that specify them are served by `s3-pro` and `transcribe-2-pro`. Using a deprecated model emits a `FutureWarning`; with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. A file transcription (`asr.transcribe()`) that names no model runs on the API's default model (`transcribe-1` until it is retired, `transcribe-2-pro` after) and emits a `FutureWarning`, shown as the deprecation warnings above are; pass a model (the `model` argument or a `model` header) to silence it. Write the model ID exactly, for example `transcribe-2-pro`: the API runs a name it does not know on its default model, and the SDK does not check names. A model that only an httpx request hook or auth flow adds is not seen, so such a request still gets the warning; if you also turn warnings into errors, pass `model` in the call. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
+`s1` and `transcribe-1` have been retired: requests that specify them may be served and billed as another model. Use `s3-pro` and `transcribe-2-pro` instead. Passing a retired or deprecated model to the SDK emits a `FutureWarning` (a model header set only on your own HTTPX client is not checked); with Python's default warning filters it is shown once per calling line. A coroutine scheduled with `asyncio.create_task` or `gather` runs from asyncio's code, so its warning points there and is shown once in all. A file transcription (`asr.transcribe()`) that names no model runs on the API's default model, which the API can change; pass a model (the `model` argument or a `model` header) to choose it yourself. Write the model ID exactly, for example `transcribe-2-pro`: the API runs a name it does not know on its default model, and the SDK does not check names. See [Model Deprecations](https://docs.fish.audio/developer-guide/models-pricing/deprecations).
 
 [Learn more](https://docs.fish.audio/features/text-to-speech)
 
 ### Speech-to-Text
 
 ```python
-# transcribe-2-pro is the recommended model; without model, the request runs on transcribe-1,
-# which is deprecated and will be retired on December 31, 2026 (then served by transcribe-2-pro),
-# and emits a FutureWarning.
+# transcribe-2-pro is the recommended model; without model, the request runs on the API's
+# default model, which the API can change.
 with open("meeting.wav", "rb") as f:
     result = client.asr.transcribe(audio=f.read(), model="transcribe-2-pro")
 
@@ -466,7 +465,20 @@ asyncio.run(main())
 
 `AsyncFishAudio` needs an async iterable, or a single `str`. A list or another sync iterable raises `TypeError` when you call `stream_websocket`: use `FishAudio` for it, or yield its items from an async generator.
 
-To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source and closes it if it is a generator. An async pull that is still running is cancelled. `aclose()` returns within about 1.5 seconds, and your source's `finally` that runs because of the close or that cancel continues after that if it is slow, for as long as the event loop runs (`asyncio.run()` cancels what is left when your `main()` returns). A `finally` that was already running inside that pull (your generator had passed its last `yield`) receives the cancel itself: if that cleanup must finish, run it under `asyncio.shield()`. You can also close the stream from elsewhere while a loop is waiting for audio: `stream.close()` from any thread (for example a timer that enforces a time limit) or `await stream.aclose()` from another task. `close()` returns at once; the loop stops waiting within a quarter second (or once a handshake in progress finishes), ends without an error, closes the connection itself and hands out no audio that arrived after the call. `aclose()` returns once that is done, or, when the server is not reading, after the same bounded wait (about 1.5 seconds) as leaving the loop; the close then finishes in the background. Once the stream has been closed, the loop ends without an error, whatever ends the session. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketConnectionError`) and an exception from your own text source end the loop with that exception, whichever ends the session first: once the server has finished, a later error from your source is logged at debug level, not raised.
+To stop early, for example when the user starts talking over the audio, leave the loop and close the stream: the SDK stops pulling from your text source and closes it if it is a generator. Create a new generator for each call: one that has already finished raises `RuntimeError`. An async pull that is still running is cancelled. `aclose()` returns within about 1.5 seconds, and your source's `finally` that runs because of the close or that cancel continues after that if it is slow, for as long as the event loop runs (`asyncio.run()` cancels what is left when your `main()` returns). A `finally` that was already running inside that pull (your generator had passed its last `yield`) receives the cancel itself: if that cleanup must finish, run it under `asyncio.shield()`. You can also close the stream from elsewhere while a loop is waiting for audio: `stream.close()` from any thread (for example a timer that enforces a time limit) or `await stream.aclose()` from another task. `close()` returns at once; the loop stops waiting within a quarter second (or once a handshake in progress finishes), ends without an error, closes the connection itself and hands out no audio that arrived after the call. `aclose()` returns once that is done, or, when the server is not reading, after the same bounded wait (about 1.5 seconds) as leaving the loop; the close then finishes in the background. Once the stream has been closed, the loop ends without an error, whatever ends the session. A sync text source blocked in `next()` cannot be interrupted: its thread runs until `next()` returns and can keep the process from exiting meanwhile. Errors from the server, a lost connection (`WebSocketConnectionError`) and an exception from your own text source end the loop with that exception, whichever ends the session first: once the server has finished, a later error from your source is logged at debug level, not raised.
+
+What you can rely on, sync and async:
+
+- **A broken message is an error.** An audio event without audio, a message that has no event name, or a finish for any reason but `stop` raises `WebSocketError` at once. Only events with a name the SDK does not know are skipped.
+- **When a write of your text fails,** you first get the audio the SDK had already received, then the error.
+- **Your text source is left alone** until the start of the session has been sent, and also after that if the SDK has read a rejection by then. Once the session has ended, no new item is requested.
+
+What the SDK cannot promise:
+
+- There is no time limit for an answer. If the server stays silent on an open connection, the loop waits: close the stream from a timer.
+- Leaving the loop with `break` does not end the session while you still hold the stream: close it.
+- A read of your text source that is already running when the session ends can still take one item, which is dropped. An async read is cancelled; a sync `next()` cannot be interrupted.
+- The first ending counts. If the server reports that it is finished before your source has ended, the rest of your text is not read and the stream ends normally, unless a write of your text had already failed.
 
 #### Voice agents: when the reply pauses
 
@@ -926,7 +938,9 @@ audio = client.tts.convert(text="Hello!", request_options=RequestOptions(timeout
 
 While a WebSocket is open, the SDK waits 20 seconds, sends a ping, waits up to 20 seconds for the answer, and starts again. Without an answer, it closes the connection and raises `WebSocketConnectionError`. The timeout is about the ping, not about how long the API takes to generate the speech.
 
-With `AsyncFishAudio`, take the audio as it arrives. A loop that waits between chunks, or code that blocks the event loop, can keep the SDK from reading the answer to a ping. If you use the audio more slowly than it arrives, put the chunks in a queue without a size limit and use them in another task. Run code that blocks with `asyncio.to_thread()`.
+You can use the audio more slowly than it arrives: `tts.stream_websocket()` holds up to 512 chunks for you. When that many are waiting, the SDK stops reading, and does not see the answer to a ping. If more can be waiting, put the chunks in a queue without a size limit and use them in another task or thread. With `FishAudio`, `WebSocketOptions(queue_size=...)` changes the number; with `AsyncFishAudio` it has no effect and gives a `FutureWarning`.
+
+With `AsyncFishAudio`, code that blocks the event loop also keeps the SDK from reading. Run it with `asyncio.to_thread()`.
 
 To wait longer for the answer, raise the timeout:
 
@@ -1158,7 +1172,7 @@ except FishAudioError as e:
 | 400 | `BadRequestError` |
 | 401 | `AuthenticationError` |
 | 402 | `PaymentRequiredError` |
-| 403 | `PermissionError` |
+| 403 | `PermissionDeniedError` |
 | 404 | `NotFoundError` |
 | 409 | `ConflictError` |
 | 422 | `UnprocessableEntityError` |
@@ -1170,6 +1184,8 @@ except FishAudioError as e:
 | The server ends a text-to-speech WebSocket stream with an error | `WebSocketError` |
 | The server ends a realtime transcription with an error | `ASRRealtimeError` |
 | A text-to-speech stream with timestamps fails after its headers: an error event, an event the SDK cannot read, a body that ends in the middle of an event, or `collect()` on a closed stream | `TTSStreamError`, with `kind` |
+| `fishaudio.stream()` or `play()` needs a program or package that is not installed, such as mpv | `DependencyError` |
+| `fishaudio.stream()` cannot start mpv, or mpv fails to play the audio | `PlaybackError`, with the complete audio in `audio`. It is raised once the audio stream has ended; if mpv cannot be started, or has stopped when the next audio is sent to it, a `UserWarning` says so before that |
 | A text-to-speech call with timestamps gets a 2xx that is not `text/event-stream` | `APIError`, with the status and content type (the body is not read) |
 | A WebSocket stream gets a message larger than `max_message_size_bytes` | `WebSocketError` on text to speech, `ASRRealtimeError` on transcription, naming the option |
 | A realtime transcription gets a text message where the SDK expects binary | `WebSocketError`, not `WebSocketConnectionError`: the connection is not lost |
@@ -1177,18 +1193,26 @@ except FishAudioError as e:
 | Left as they were: a response body httpx cannot decode (for example broken gzip) | `httpx.DecodingError` |
 | Left as they were: a WebSocket message the SDK cannot decode | the decoder's own error, not a `FishAudioError`: for example `ormsgpack.MsgpackDecodeError`, or pydantic's `ValidationError` for a transcription event that does not match its model |
 
+`PermissionDeniedError` has this name since 1.24.0; before, it was `PermissionError`. The old name still works: it is the same class.
+
 Reads are sent again after a failed connection, 408, 429 or 5xx, at most `RequestOptions(max_retries=...)` times (2 by default), but not after a timeout or when the API asks for a wait of more than 60 s (`e.retry_after`). Reads are `voices.list()`, `voices.get()`, `account.get_credits()`, `account.get_package()`, `account.get_billing_usage()`, the reads of `client.agents` and `client.request("GET", ...)`. The SDK never sends text to speech (`tts.convert()`, `tts.stream()` and the timestamp calls), transcription and voice writes again itself, whatever `max_retries` says: the error is raised at the first failure. The SDK's own httpx client does not follow redirects; an `httpx_client` of your own that follows redirects (`follow_redirects=True`), runs an auth flow (such as `httpx.DigestAuth`) or has a transport that retries (such as `httpx.HTTPTransport(retries=3)`, which retries failed connection attempts) can still send a write again below the SDK. When the connection of a text-to-speech call (`tts.convert()`, `tts.stream()`, `tts.convert_with_timestamps()`, `tts.stream_with_timestamps()`), `asr.transcribe()` or a voice write breaks or times out after the request left the client, the error's message ends with one sentence that says what to do for that kind of call: text to speech, "The API may have generated the audio; sending it again is safe, but may bill it twice."; `voices.create()`, "The API may have created the voice: list your voices before you create it again, or you may get two." (look in `voices.list(self_only=True)`); `voices.update()`, "The API may have applied the change; sending it again is safe."; `voices.delete()`, "It may already be deleted; sending it again is safe, and returns 404 if it was."; `asr.transcribe()`, "The API may have transcribed the audio; sending it again is safe, but may bill it twice." A write of `client.agents` gets the sentence of its kind in the same way; one where the SDK cannot say what a repeat would do, and any write sent with `client.request()`, says "The API may have processed POST /v1/agent/sessions: check before you send it again.", with its own method and path. For a stream this includes a break between chunks, and the error carries the response's `trace_id`: when you iterate the stream yourself, the chunks that arrived before the break are yours; `collect()` raises and drops them.
 
 The limit on the size of a received WebSocket message (`WebSocketOptions(max_message_size_bytes=...)`) is enforced only with httpx-ws 0.10 or newer; older versions accept larger messages.
 
-Code written for earlier versions keeps working, for now. Where the SDK used to let an httpx or httpx-ws error through, the error it raises now is also an instance of that error's class and keeps its attributes:
+Code written for earlier versions keeps working, for now. Where the SDK used to let an httpx, httpx-ws or `OSError` error through, the error it raises now is also an instance of that error's class and keeps its attributes:
 
 - A connection that fails, breaks or times out is also the httpx class raised before, for example `httpx.ConnectError`, `httpx.ConnectTimeout` or `httpx.ReadError`, with `e.request`.
 - A refused `tts.stream_websocket` handshake is also an `httpx_ws.WebSocketUpgradeError`, with `e.response`. A refused `asr.stream_websocket` handshake raises the status class alone, as before.
 - A `tts.stream_websocket` stream that loses its connection is also an `httpx_ws.WebSocketNetworkError` when that was the cause.
 - A `WebSocketConnectionError` is an `httpx.TransportError`, so `except httpx.TransportError` (or `httpx.HTTPError`) around a WebSocket stream now catches a lost connection too. Its `e.request` is the handshake request.
+- A `PlaybackError` because mpv could not be started, or stopped before it was sent all the audio, is also the `OSError` raised before, for example `BrokenPipeError`. Of its attributes only `e.errno` is kept; the others, such as `filename`, are on `e.__cause__`.
 
-Catching those httpx and httpx-ws classes is deprecated and will stop working in a later release. Catch the SDK's classes instead:
+Two cases are new, both in `fishaudio.stream()`:
+
+- When mpv fails after it was sent all the audio, `stream()` used to return the audio. It now raises `PlaybackError`; the audio is in `e.audio`.
+- When mpv cannot be started or stops early, the error now comes only after the audio stream has been read to its end, so take the audio from `e.audio`. With a stream that never ends, stop it yourself (Ctrl-C) after the warning.
+
+Catching those httpx, httpx-ws and `OSError` classes is deprecated and will stop working in a later release. Catch the SDK's classes instead:
 
 | Deprecated | Use instead |
 |---|---|
@@ -1197,6 +1221,7 @@ Catching those httpx and httpx-ws classes is deprecated and will stop working in
 | `except httpx.ConnectError` / `httpx.ReadError` / `httpx.RemoteProtocolError` | `except APIConnectionError` |
 | `except httpx.ConnectTimeout` / `httpx.ReadTimeout` | `except APITimeoutError` |
 | `except httpx_ws.WebSocketNetworkError` around `tts.stream_websocket` | `except WebSocketConnectionError` |
+| `except OSError` / `BrokenPipeError` around `fishaudio.stream()` | `except PlaybackError` |
 
 `APIConnectionError` stays an `httpx.TransportError` and `APITimeoutError` an `httpx.TimeoutException`, so `except httpx.TransportError`, `httpx.TimeoutException` and `httpx.HTTPError` are not deprecated.
 
