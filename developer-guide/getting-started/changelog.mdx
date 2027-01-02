@@ -18,9 +18,17 @@ rss: true
 
   When the player fails to play the audio, `fishaudio.stream()` in Python and `play()` in JavaScript now raise `PlaybackError` with the complete audio in `audio`, so you can save it. Only this error carries the audio. When the player is not installed, both still raise at once and leave your audio unread: `DependencyError` in Python, a plain `FishAudioError` in JavaScript. In both SDKs, `tests.batches.wait()` refuses a time limit of `NaN` before the first request; before, it waited without a limit.
 
+  Other fixes:
+
+  - **Python, realtime**: in a sync session, an exception that your signal handler raises, such as a `TimeoutError` for a deadline, now ends the session; before, it could be lost. Async `tts.stream_websocket()` stays connected when you read the audio slowly, and holds up to 512 unread chunks instead of one. In `fishaudio`, a text generator that has already finished or been closed raises `RuntimeError`, where the call used to end with no audio and no error.
+  - **Python, retries**: a very long run of retries no longer raises `OverflowError`.
+  - **Python, older `fish_audio_sdk` package**: realtime text-to-speech calls that could wait forever now end. They refuse a used text generator too.
+  - **JavaScript**: when a realtime text-to-speech stream ends, the SDK calls `return()` on an async text source at once, instead of waiting for its next item first.
+  - **Go**: when a `TTS.StreamWebSocket` stream ends early, text that waits in your channel stays there. Only in the moment the stream ends can one waiting text still be taken.
+
   The warnings for `s1` and `transcribe-1` in Python and JavaScript now say that the models have been retired. A file transcription without a model no longer warns, and the request is the same as before: pass `model` to choose the model yourself.
 
-  Upgrade notes: in Python and Go, code that compares the error's type name as text needs the new name. `PlaybackError` comes once the audio has ended, not as soon as the player fails. In Python, `stream()` now also raises it when mpv fails after it was sent all the audio; before, it returned the audio. Code that matches the text of the `s1` and `transcribe-1` warnings needs the new text; in JavaScript, match the code `FISH_AUDIO_DEPRECATED_MODEL`, which is unchanged.
+  Upgrade notes: in Python and Go, code that compares the error's type name as text needs the new name. `PlaybackError` comes once the audio has ended, not as soon as the player fails. In Python, `stream()` now also raises it when mpv fails after it was sent all the audio; before, it returned the audio. Code that matches the text of the `s1` and `transcribe-1` warnings needs the new text; in JavaScript, match the code `FISH_AUDIO_DEPRECATED_MODEL`, which is unchanged. In Python and Go, create a new text generator or channel for each realtime text-to-speech call. In Python, leave `queue_size` out of `WebSocketOptions` on async calls: it never had an effect there and now emits a `FutureWarning`. In the older `fish_audio_sdk` package, an error in your text source, such as a `None` from an LLM stream, now stops the call at once and can drop audio you have not received yet.
 
   [Handling errors in the SDKs](/api-reference/errors#handling-errors-in-the-sdks) | [Keep the audio in Python](/developer-guide/sdk-guide/python/errors#keep-the-audio-when-playback-fails) | [`PlaybackError` in JavaScript](/api-reference/sdk/javascript/api-reference#playbackerror) | Release notes: [Python](https://github.com/fishaudio/fish-audio-python/releases/tag/fish-audio-sdk-v1.24.0), [JavaScript](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.24.0), [Go](https://github.com/fishaudio/fish-audio-go/releases/tag/v1.19.0)
 </Update>
@@ -516,6 +524,8 @@ rss: true
 <Update label="JavaScript SDK 0.4.0: S3 Pro by default" description="December 2, 2026" tags={["Fish Audio"]}>
   ## JavaScript SDK 0.4.0: S3 Pro by default
 
+  Update: `s1` and `transcribe-1` have since been retired; see [Model Deprecations](/developer-guide/models-pricing/deprecations).
+
   `fish-audio` 0.4.0 changes the default text-to-speech model from `s2.1-pro` to `s3-pro`, for `textToSpeech.convert()` and `textToSpeech.convertRealtime()`. On `s3-pro` the service manages `chunk_length`, `temperature` and `top_p` itself. To keep `s2.1-pro`, pass it as the model: `convert(request, "s2.1-pro")` or `convertRealtime(request, textStream, "s2.1-pro")`. The `Backends` type names `s3-pro` and `s3-pro-free`, and the `STTModel` type names `transcribe-2-pro`, the recommended speech-to-text model. `s1` and `transcribe-1` retire on December 31, 2026.
 
   `TTSRequest.language` takes a BCP-47 tag such as `es-MX`, which changes how numbers, dates, units and symbols are spelled out, not the voice. Both realtime connections take per-call `headers`, and the client's `headers` are now sent on the realtime text-to-speech handshake too, except `Authorization` and `model`. The stream of `speechToText.convertRealtime()` has `rawResponse`, so `stream.rawResponse?.headers.get("x-fish-trace-id")` gives a session's trace ID, and the error of a refused realtime transcription carries `rawResponse` too. `STTResponse` has `request_id`.
@@ -722,7 +732,7 @@ rss: true
 <Update label="transcribe-1 retirement" description="October 29, 2026" tags={["Fish Audio"]}>
   ## transcribe-1 retirement
 
-  `transcribe-1` was retired on December 31, 2026, together with S1. The requests it served are served and billed as `transcribe-2-pro`, not as `transcribe-1-pro`, the successor first announced here: see the [update of December 2](#transcribe-1-retirement-requests-move-to-transcribe-2-pro). This includes requests with no `model` header, or one that does not match exactly, and requests through the OpenAI-, Groq-, OpenRouter-, and ElevenLabs-compatible endpoints.
+  `transcribe-1` was retired on December 31, 2026, together with S1. The requests it served are served and billed as `transcribe-2-pro`, not as `transcribe-1-pro`, the successor first announced here: see the [update of December 2](#transcribe-1-retirement%3A-requests-move-to-transcribe-2-pro). This includes requests with no `model` header, or one that does not match exactly, and requests through the OpenAI-, Groq-, OpenRouter-, and ElevenLabs-compatible endpoints.
 
   To migrate, send the `model: transcribe-2-pro` header on `POST /v1/asr`. For plain transcripts without speaker markers or event cues, also send `diarize=false` and `tag_audio_events=false`.
 
@@ -770,7 +780,7 @@ rss: true
 <Update label="Fish Audio S1 retirement" description="October 8, 2026" tags={["Fish Audio"]}>
   ## Fish Audio S1 retirement
 
-  S1 was retired on December 31, 2026. Requests that specify `s1` are served and billed as `s3-pro`, at the same list price, not as `s2.1-pro`, the successor first announced here: see the [update of December 2](#s1-retirement-requests-move-to-s3-pro).
+  S1 was retired on December 31, 2026. Requests that specify `s1` are served and billed as `s3-pro`, at the same list price, not as `s2.1-pro`, the successor first announced here: see the [update of December 2](#s1-retirement%3A-requests-move-to-s3-pro).
 
   To migrate, switch the model ID to `s3-pro` and convert `(parenthesis)` emotion tags to `[bracket]` tags.
 
@@ -851,6 +861,8 @@ rss: true
 
 <Update label="Fish Audio S1" description="June 2025" tags={["Fish Audio"]}>
   ## Fish Audio S1
+
+  Update: `s1` has since been retired; see [Model Deprecations](/developer-guide/models-pricing/deprecations).
 
   Historic rebrand from Fish Speech to Fish Audio. #1 ranking on TTS-Arena2 with industry-leading performance.
 
