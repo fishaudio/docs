@@ -36,11 +36,13 @@ else
 fi
 go get github.com/openai/openai-go/v3@latest
 go mod tidy
-# Playback is the reader's device: a silent ffplay that takes the audio and
-# exits, so that examples which play audio run without a sound card.
+# Playback is the reader's device: a silent ffplay and mpv that take the audio
+# and exit, so that examples which play audio run without a sound card.
 mkdir -p "$W/bin"
-printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' > "$W/bin/ffplay"
-chmod +x "$W/bin/ffplay"
+for player in ffplay mpv; do
+  printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' > "$W/bin/$player"
+  chmod +x "$W/bin/$player"
+done
 
 GOBIN="$W/bin" go install golang.org/x/tools/cmd/goimports@v0.39.0
 

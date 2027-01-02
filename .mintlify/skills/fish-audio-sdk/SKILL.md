@@ -11,7 +11,7 @@ description: Write Python, JavaScript/TypeScript (Node.js) or Go code with the o
 | JavaScript / TypeScript | `npm install fish-audio` | `import { FishAudioClient } from "fish-audio"` | Node.js 20+ |
 | Go | `go get github.com/fishaudio/fish-audio-go` | `fishaudio "github.com/fishaudio/fish-audio-go"` | Go 1.22+ |
 
-This skill describes `fish-audio-sdk` 1.23, `fish-audio` 0.23 and `fish-audio-go` 1.18. If a project pins an older version, upgrade it, or read the version notes in the references. The Python package also ships an older `fish_audio_sdk` module: use only `fishaudio`.
+This skill describes `fish-audio-sdk` 1.24, `fish-audio` 0.24 and `fish-audio-go` 1.19. If a project pins an older version, upgrade it, or read the version notes in the references. The Python package also ships an older `fish_audio_sdk` module: use only `fishaudio`.
 
 ## References
 

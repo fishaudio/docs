@@ -5,7 +5,7 @@ description: "Complete reference for the Fish Audio JavaScript and TypeScript SD
 icon: "book"
 ---
 
-This page describes `fish-audio` 0.23.1. Release notes are on [GitHub](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.23.1).
+This page describes `fish-audio` 0.24.0. Release notes are on [GitHub](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.24.0).
 
 ## Install
 
@@ -159,7 +159,7 @@ Returns: `TTSTimestampStream`, with `segments` (the timings so far), `rawRespons
 - Leaving the loop, `stream.close()` or `abortSignal` closes the connection, and no more events arrive.
 - `stream.collect()` returns the result of `convertWithTimestamps()`. Call it instead of iterating, not after.
 - Like `convert()`, both methods are sent again after `408`, `429` or `5xx`, which can bill the speech twice. Pass `maxRetries: 0` to send once.
-- A failure after the response headers throws [`TTSStreamError`](#ttsstreamerror), a lost connection `FishAudioConnectionError`.
+- A failure after the response headers throws [`TTSStreamError`](#ttsstreamerror), a lost connection `APIConnectionError`.
 
 ### convertRealtime()
 Realtime streaming TTS over WebSocket.
@@ -209,7 +209,7 @@ console.log(res.text);
 Parameters: `request` (STTRequest), `requestOptions?` (for example `timeoutInSeconds`) <br />
 Returns: `STTResponse`
 
-`model` is sent as the `model` header. Without it, and without a `model` header in `requestOptions.headers`, the request is served and billed as `transcribe-2-pro`, and the SDK emits a Node.js `DeprecationWarning` (code `FISH_AUDIO_DEPRECATED_MODEL`) once. See [Speech to Text](/features/speech-to-text).
+`model` is sent as the `model` header. Without it, and without a `model` header in `requestOptions.headers`, the request runs on the API's default model, `transcribe-2-pro`. `transcribe-1` is retired: sending it emits a Node.js `DeprecationWarning` (code `FISH_AUDIO_DEPRECATED_MODEL`). See [Speech to Text](/features/speech-to-text).
 
 ### convertRealtime()
 Transcribe live audio over a WebSocket, turn by turn, with `transcribe-stream-2` (the default since `fish-audio` 0.9.0) or `transcribe-stream-1`. Send 16-bit little-endian mono PCM in chunks of 20–40 ms as you capture it. The SDK opens the session, sends each chunk as the audio source yields it, and ends the session when the source is exhausted. It runs in Node.js only.
@@ -885,7 +885,7 @@ try {
 
 - **The only Agents writes the SDK retries are `calls.create()` and `campaigns.create()`.** Each reuses its own key. After a timeout or lost connection on a create, check whether the item exists before you create it again. For example, check `agents.tools.list()`.
 - **Pass options in the last argument.** The client's [HTTP defaults and retry rules](#request-options) apply here too. For `agents.tools.test()`, the SDK uses the larger of 330 seconds and the client timeout. Set `timeoutInSeconds` on the call to override it.
-- **For `agents.tests.batches.wait()`, `timeoutInSeconds` limits the whole wait** (1,800 seconds by default). Each HTTP request still uses the client timeout.
+- **For `agents.tests.batches.wait()`, `timeoutInSeconds` limits the whole wait** (1,800 seconds by default; `Infinity` waits without a limit). `NaN`, such as `Number()` of an unset variable, throws a `FishAudioError` before the first request since 0.24.0. Each HTTP request still uses the client timeout.
 - **Node's fetch stops waiting after 300 s**, whatever `timeoutInSeconds` says: 300 s without response headers, or without more of the body, ends the call with `FishAudioTimeoutError`. This can cut `tools.test` short, which may take up to 330 s. To wait longer, raise Node's limits with the `undici` package: `setGlobalDispatcher(new Agent({ headersTimeout: 600_000, bodyTimeout: 600_000 }))`.
 - **`undefined` is left out, `null` is sent** in a JSON body. In a query or an upload, both are left out. A `NaN` or `Infinity` in a JSON body throws a `FishAudioError` that names its key, and nothing is sent.
 - **Types** are in one namespace: `import type { agents } from "fish-audio"`, then `agents.AgentConfig`. Where the API has a list of values, most types also take any other string, so that new values work; a wrong one in a body is answered with a 422 that names the field (`error.errors`).
@@ -1123,7 +1123,7 @@ Speed and volume control (`ProsodyControl`).
 { speed: 1.2, volume: 5 }
 ```
 
-Fields: `speed` (0.5–2.0), `volume` (-20 to 20), `normalize_loudness?` (S2 family only)
+Fields: `speed` (0.5–2.0), `volume` (-20 to 20), `normalize_loudness?` (`s3-pro` and the S2 family)
 
 ### Backends
 The TTS model, sent as the `model` header.
@@ -1132,7 +1132,7 @@ The TTS model, sent as the `model` header.
 type Backends = "s1" | "s2-pro" | "s2.1-pro" | "s2.1-pro-free" | "drama-3" | "s3-pro" | "s3-pro-free" | (string & {});
 ```
 
-The default is `s3-pro`. `s3-pro-free` is its free tier and replaces `s2.1-pro-free`, so send `s3-pro-free` instead of `s2.1-pro-free`. Any other string is accepted, so a model released after this SDK version works without an update. `s1` was retired on December 31, 2026; requests that specify it are served by `s3-pro`. See [Migrate from S1](/developer-guide/models-pricing/migrate-from-s1).
+The default is `s3-pro`. `s3-pro-free` is its free tier and replaces `s2.1-pro-free`, so send `s3-pro-free` instead of `s2.1-pro-free`. Any other string is accepted, so a model released after this SDK version works without an update. `s1` was retired on December 31, 2026; requests that specify it are served by `s3-pro`, and sending it emits a Node.js `DeprecationWarning` (code `FISH_AUDIO_DEPRECATED_MODEL`). See [Migrate from S1](/developer-guide/models-pricing/migrate-from-s1).
 
 ## Response Classes
 
@@ -1275,17 +1275,19 @@ console.error(body?.errors || body?.message || err.body || err.message);
 ```
 
 ### Status error classes
-HTTP status errors extend [`APIError`](#apierror). The SDK throws `BadRequestError` (400), `UnauthorizedError` (401), `PaymentRequiredError` (402), `ForbiddenError` (403), `NotFoundError` (404), `ConflictError` (409), `UnprocessableEntityError` (422), `TooEarlyError` (425), `TooManyRequestsError` (429) and `ServerError` (500–599). Other statuses give an `APIError`.
+HTTP status errors extend [`APIError`](#apierror). The SDK throws `BadRequestError` (400), `UnauthorizedError` (401), `PaymentRequiredError` (402), `ForbiddenError` (403), `NotFoundError` (404), `ConflictError` (409), `UnprocessableEntityError` (422), `TooEarlyError` (425), `RateLimitError` (429) and `ServerError` (500–599). Other statuses give an `APIError`.
+
+`RateLimitError` has this name since 0.24.0. The older name, `TooManyRequestsError`, still works: it is the same class, and `error.name` is still the older name.
 
 The message includes the API's reason, for example `HTTP 404: Model not found`. Without a reason, it uses the status phrase, method and path, for example `HTTP 503: Service Unavailable on POST /v1/tts`. `body` holds the response body when available. `instanceof` does not hold between the package's CommonJS and ES module builds, so check `statusCode` when an error can cross that boundary.
 
 ### FishAudioTimeoutError
-The SDK throws `FishAudioTimeoutError` if the headers arrive too late or it times out reading a successful, buffered response. It extends `FishAudioError` and its `name` is `"TimeoutError"`. For example, `GET /model did not answer within 240 s. Pass a larger timeoutInSeconds to wait longer.`
+The SDK throws `FishAudioTimeoutError` if the headers arrive too late or it times out reading a successful, buffered response. It extends `FishAudioError`, not `APIConnectionError` as in the Python and Go SDKs, so catch it too. Its `name` is `"TimeoutError"`. For example, `GET /model did not answer within 240 s. Pass a larger timeoutInSeconds to wait longer.`
 
 If the SDK times out while reading a successful response, `rawResponse` has the actual headers. If an error body times out, catch the status error instead. For example, a slow `503` body gives you a `ServerError` with a `FishAudioTimeoutError` as `cause`.
 
-### FishAudioConnectionError
-Any HTTP method can throw `FishAudioConnectionError` when the connection fails. It extends `FishAudioError`. Its `cause` is the runtime's error. For example, a dropped connection in Node.js can give `Connection failed on GET /model: fetch failed (other side closed).`
+### APIConnectionError
+Any HTTP method can throw `APIConnectionError` when the connection fails, also when the runtime gives up on opening it. It extends `FishAudioError`. Its `cause` is the runtime's error. For example, a dropped connection in Node.js can give `Connection failed on GET /model: fetch failed (other side closed).`
 
 If a write may have reached the API, a connection error or timeout adds advice for that call. For example, a text-to-speech connection error can start with `Connection failed on POST /v1/tts: fetch failed (other side closed).`
 
@@ -1296,8 +1298,36 @@ If a write may have reached the API, a connection error or timeout adds advice f
 
 See [Request options](#request-options) for which calls the SDK retries before it throws.
 
+`APIConnectionError` has this name since 0.24.0. The older name, `FishAudioConnectionError`, still works: it is the same class, and `error.name` is still the older name.
+
+### PlaybackError
+Since 0.24.0, `play()` throws `PlaybackError` when `ffplay` starts but then fails or stops before the end of the audio. It extends `FishAudioError` and has the complete audio in `audio`. No other error of `play()` carries the audio, so check `instanceof PlaybackError` before you read it:
+
+```typescript
+import { writeFile } from "node:fs/promises";
+import { FishAudioClient, PlaybackError, play } from "fish-audio";
+
+const fishAudio = new FishAudioClient();
+const audio = await fishAudio.textToSpeech.convert(
+  { text: "Hello!" },
+  "s3-pro"
+);
+try {
+  await play(audio);
+} catch (err) {
+  if (!(err instanceof PlaybackError)) throw err;
+  await writeFile("hello.mp3", err.audio);
+}
+```
+
+- It is thrown once the audio has ended. If `ffplay` has stopped when the next audio is sent to it, a process warning with the code `FISH_AUDIO_PLAYBACK_FAILED` says so before that.
+- `play()` keeps the whole audio in memory. Stop audio that never ends yourself, for example with an `abortSignal`; you then get the abort's error, without the audio.
+- Audio without any bytes ends without an error, also when `ffplay` fails.
+- When `ffplay` is missing or cannot start, `play()` throws a plain `FishAudioError` at once and does not read the audio, so you can still save the stream.
+- `ffplay` can accept a short clip that it cannot read, such as raw PCM. `play()` then ends without a sound and without an error.
+
 ### TTSStreamError
-`convertWithTimestamps()` or `streamWithTimestamps()` failed after the response headers arrived. Extends `FishAudioError`, with `rawResponse` and `traceId`. Check `kind`, not the message: `"server_error"` (the API reported an error inside the stream), `"malformed_event"` (an event the SDK cannot read), `"incomplete"` (the stream stopped in the middle of an event) or `"closed"` (`collect()` on a stream closed before its end). A lost connection throws `FishAudioConnectionError` instead.
+`convertWithTimestamps()` or `streamWithTimestamps()` failed after the response headers arrived. Extends `FishAudioError`, with `rawResponse` and `traceId`. Check `kind`, not the message: `"server_error"` (the API reported an error inside the stream), `"malformed_event"` (an event the SDK cannot read), `"incomplete"` (the stream stopped in the middle of an event) or `"closed"` (`collect()` on a stream closed before its end). A lost connection throws `APIConnectionError` instead.
 
 ### RealtimeSTTError
 A realtime speech-to-text session failed. Extends `FishAudioError` with `errorType`, `requestId`, `closeCode` and `recoverable`.
@@ -1309,6 +1339,12 @@ A Duplex API session failed: the server sent an error that ends it, the connecti
 The connection did not open in time, the server sent an error or the connection closed before the stream finished. `RealtimeTTSError` extends `FishAudioError`. It can include `closeCode` (`1006` for a lost connection), and `rawResponse` and `traceId` if the server answered the handshake.
 
 ## Upgrade notes
+
+Upgrading from 0.23.2 to [0.24.0](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.24.0):
+
+- **When `ffplay` fails, `play()` rejects once the audio has ended, not at once.** Code that catches `FishAudioError` keeps working. When the error is a [`PlaybackError`](#playbackerror), take the audio from `error.audio`, not from the stream you passed in. A missing `ffplay` still rejects at once with a plain `FishAudioError` and leaves the stream unread.
+- **`play()` keeps the whole audio in memory while it plays.** Stop audio that never ends yourself, for example with an `abortSignal`.
+- **The `s1` and `transcribe-1` warnings have new text: the models have been retired.** Match the code `FISH_AUDIO_DEPRECATED_MODEL`, which is unchanged, not the text. A transcription without a model no longer emits a warning.
 
 Upgrading from 0.23.0 to [0.23.1](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.23.1):
 
@@ -1366,7 +1402,7 @@ Upgrading from 0.13.2 to [0.14.0](https://github.com/fishaudio/fish-audio-typesc
 - **The client's `timeoutInSeconds` and `maxRetries` now apply to both HTTP `convert()` methods and to voice creation, updates and deletes.** With `maxRetries: 0`, a `503` from text to speech now means one attempt instead of three. To keep the old defaults for a call, pass `{ timeoutInSeconds: 240, maxRetries: 2 }` on it.
 - **These writes now refuse redirects and stop if `Retry-After` or `X-RateLimit-Reset` asks for more than 60 seconds.** Check `baseUrl` for a redirect. For a long wait, read `error.retryAfter`.
 - **Check custom headers and query parameters on these writes.** A per-call header replaces the client value even if the case differs. The SDK omits `null` query values and sets the multipart `Content-Type` and boundary for uploads.
-- **Catch `FishAudioConnectionError` for a lost connection on these writes.** Before you send one again, read the [advice in the message](#fishaudioconnectionerror). A second request can create a duplicate voice or bill you twice for audio.
+- **Catch `FishAudioConnectionError` for a lost connection on these writes.** Before you send one again, read the [advice in the message](#apiconnectionerror). A second request can create a duplicate voice or bill you twice for audio.
 - **A web app can drop the Node.js polyfill and `node-fetch` stub** if it needed them only to bundle `fish-audio` with Vite, esbuild or webpack 5.
 
 Upgrading from 0.12.0 to [0.13.0](https://github.com/fishaudio/fish-audio-typescript/releases/tag/v0.13.0) (including 0.13.1 and 0.13.2):
@@ -1411,7 +1447,7 @@ Upgrading from 0.5.0 to 0.6.0:
 - **HTTP errors have new messages, names and classes.** A check on the text of `error.message` (such as `Status code: 404`, the `Body:` JSON or `"timeout"`) no longer matches: use `instanceof` and `statusCode`, or `body` for the API's fields. `error.name` is now the class name (`NotFoundError`), or `"TimeoutError"` for a timeout. A `catch` that tests `instanceof FishAudioError` catches all of them, as before; a check for `error.constructor === FishAudioError` or `error.name === "Error"` does not. A refused realtime speech-to-text connection gets the same messages and names.
 - **A timeout throws `FishAudioTimeoutError`**, now a subclass of `FishAudioError`. Before, it came as a `FishAudioError` with the message `"timeout"`.
 - **Code that reads `.status` from the result of `voices.delete()` or `voices.update()`, or `.title` and the other fields directly on `voice.samples`, no longer compiles.** Both were wrong at run time. Drop the `.status` check (a failed request throws), and read `samples` (now `ModelSample[]`) by index or loop over them.
-- **A process run with `--throw-deprecation` stops on its first transcription without a model.** Pass a model, as the argument or as a `model` header, to avoid it.
+- **A process run with `--throw-deprecation` stops on its first transcription without a model.** Pass a model, as the argument or as a `model` header, to avoid it. Since 0.24.0, a transcription without a model emits no warning.
 
 Upgrading from 0.4.0 to 0.5.0:
 
@@ -1419,7 +1455,7 @@ Upgrading from 0.4.0 to 0.5.0:
 - **A `textStream` that throws ends the stream** with `ERROR`, then `CLOSE`. Before, the error was swallowed and the partial text was spoken as if the stream had succeeded.
 - **Nothing of a stream is emitted after its `CLOSE`.** After you call `connection.close()`, no more `AUDIO_CHUNK` or `ERROR` is emitted, and the stream's `CLOSE` still arrives once, so cleanup in a `CLOSE` listener runs once. Before, audio and errors already received could still be emitted after `close()`.
 - **An exception thrown by an `AUDIO_CHUNK` listener is thrown from the listener**, no longer emitted as `ERROR`. Catch it inside the listener.
-- **Sending `s1` to text to speech, or `transcribe-1` to speech to text, emits a Node.js `DeprecationWarning`** (code `FISH_AUDIO_DEPRECATED_MODEL`) with the retirement date and the replacement, once per model in each loaded copy of the SDK: a process that loads both the ES module and the CommonJS build can see it twice.
+- **Sending `s1` to text to speech, or `transcribe-1` to speech to text, emits a Node.js `DeprecationWarning`** (code `FISH_AUDIO_DEPRECATED_MODEL`) that names the replacement, once per model in each loaded copy of the SDK: a process that loads both the ES module and the CommonJS build can see it twice.
 - **`APICreditResponse.has_free_credit` is typed `boolean | null`** (was `boolean`), because the API can return `null`. Code that assigns it to a `boolean | undefined` no longer compiles under `strictNullChecks`.
 
 Upgrading from 0.2.0 to 0.4.0 (0.3.0 included). The full list is in the [changelog](https://github.com/fishaudio/fish-audio-typescript/blob/main/CHANGELOG.md):
@@ -1433,7 +1469,7 @@ Upgrading from 0.2.0 to 0.4.0 (0.3.0 included). The full list is in the [changel
 
 Upgrading from 0.1.0 to 0.2.0:
 
-- **The default TTS model is now `s2.1-pro`**, for `textToSpeech.convert()` and `textToSpeech.convertRealtime()`. The published 0.1.0 package sent the deprecated `s1` when you passed no model. To use another model, pass it: `convert(request, "s2-pro")`.
+- **The default TTS model is now `s2.1-pro`**, for `textToSpeech.convert()` and `textToSpeech.convertRealtime()`. The published 0.1.0 package sent `s1`, which has since been retired, when you passed no model. To use another model, pass it: `convert(request, "s2-pro")`.
 - **`opus_bitrate` is in bits per second.** Code that passes `24`, `32`, `48` or `64` no longer compiles: multiply the value by 1000.
 - **`ReferenceAudio.audio` must be a `File`** (a `Blob` also works at runtime, but the TypeScript type is `File`). A `Buffer` or `Uint8Array` passed with a type cast now fails with `ref.audio.arrayBuffer is not a function`. Wrap it: `new File([buffer], "sample.mp3")`.
 - **Model names are no longer cast.** `Backends` names `s2.1-pro`, `s2.1-pro-free` and `drama-3` and accepts any other string, so remove `as Backends` casts. `speech-1.5`, `speech-1.6`, `agent-x0` and `s1-mini` no longer autocomplete.
